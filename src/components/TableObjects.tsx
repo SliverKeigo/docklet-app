@@ -30,6 +30,7 @@ import { activeTab, connectionKindOf, newQueryTab, openTableOf, tableColumns } f
 import type { ConstraintInfo, IndexInfo, TableDetails } from "../types/database";
 import { Button, IconButton } from "../ui/Button";
 import { TextField } from "../ui/form";
+import { appearance, editorLineHeightPx, gridFontFamily, gridFontSize, gridRowHeight, gridStripe } from "../state/appearance";
 import { Badge, Empty, GRID_CLASSES, GRID_FONT_SIZE, GRID_ROW_HEIGHT, Notice } from "../ui/surface";
 import { ConstraintDialog, ForeignKeyDialog, IndexDialog } from "./ObjectDialogs";
 
@@ -102,9 +103,11 @@ function ObjectGrid(props: {
     <DataTable
       class="flex-1"
       accessibilityLabel={props.label}
-      fontSize={GRID_FONT_SIZE}
-      rowHeight={GRID_ROW_HEIGHT}
-      headerHeight={GRID_ROW_HEIGHT}
+      fontFamily={gridFontFamily()}
+      fontSize={gridFontSize()}
+      rowHeight={gridRowHeight()}
+      headerHeight={gridRowHeight()}
+      stripe={gridStripe()}
       resizableColumns
       classes={GRID_CLASSES}
       selection={props.selected() != null ? { row: props.selected()! } : null}
@@ -422,9 +425,11 @@ function SqlView(props: { label: string; sql: string }) {
       readOnly
       highlighting={false}
       decorations={highlight(props.sql)}
-      fontSize={13}
-      lineHeight={20}
-      lineNumbers
+      fontFamily={appearance().editorFont}
+      fontSize={appearance().editorFontSize}
+      lineHeight={editorLineHeightPx()}
+      lineNumbers={appearance().editorLineNumbers}
+      softWrap={appearance().editorSoftWrap}
       classes={{ gutter: "pl-3 pr-3 bg-background", lineNumber: "text-muted-foreground", content: "pl-1 pt-1 font-mono" }}
       value={props.sql}
     />

@@ -1,9 +1,29 @@
 // 设置 (⌘,): the database drivers, each a process installed apart from the
 // app, and the general options. Laid out as macOS settings: a grouped list
 // per section, a row per thing, the rarely needed parts one press away.
-import { colorScheme, openUrl, Scroll, setColorScheme, signal, Text, View } from "nsh";
+import { openUrl, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
+import {
+  ACCENT_OPTIONS,
+  appearance,
+  DEFAULT_APPEARANCE,
+  EDITOR_FONT_OPTIONS,
+  GRID_FONT_OPTIONS,
+  gridFontFamily,
+  gridFontSize,
+  gridRowHeight,
+  nullDisplayText,
+  resetAppearance,
+  THEME_PRESETS,
+  UI_FONT_OPTIONS,
+  updateAppearance,
+  type ColorMode,
+  type EditorLineHeight,
+  type GridDensity,
+  type NullDisplay,
+  type RadiusPreset,
+} from "../state/appearance";
 import { setResultPageSize } from "../state/commands";
 import { errorText } from "../state/live";
 import { drivers as nativeDrivers } from "../state/native";
@@ -14,7 +34,7 @@ import { Icon, type IconName } from "../ui/Icon";
 import { Segmented, SelectField, SwitchField, TextField } from "../ui/form";
 import { Notice, Panel } from "../ui/surface";
 
-type Section = "drivers" | "general";
+type Section = "drivers" | "appearance" | "general";
 
 const STATUS: Record<DriverStatus, [string, string]> = {
   ready: ["可用", "bg-success"],
@@ -345,23 +365,331 @@ function DriversSection() {
 
 const PAGE_SIZES = [100, 500, 1000, 5000];
 
+function SizeStepper(props: { label: string; value: number; min: number; max: number; onChange: (next: number) => void }) {
+  return (
+    <View class="flex-row items-center gap-1 p-0.5 rounded-(--radius) bg-muted border border-border">
+      <BaseButton
+        class="w-6 h-6 items-center justify-center rounded hover:bg-background disabled:opacity-40"
+        accessibilityLabel={`减小${props.label}`}
+        disabled={props.value <= props.min}
+        onPress={() => props.onChange(Math.max(props.min, props.value - 1))}
+      >
+        <Text class="text-ui font-medium text-foreground">−</Text>
+      </BaseButton>
+      <Text class="w-11 text-center text-ui-sm font-mono text-foreground">{`${props.value} px`}</Text>
+      <BaseButton
+        class="w-6 h-6 items-center justify-center rounded hover:bg-background disabled:opacity-40"
+        accessibilityLabel={`增大${props.label}`}
+        disabled={props.value >= props.max}
+        onPress={() => props.onChange(Math.min(props.max, props.value + 1))}
+      >
+        <Text class="text-ui font-medium text-foreground">+</Text>
+      </BaseButton>
+    </View>
+  );
+}
+
+function GroupLabel(props: { title: string }) {
+  return <Text class="pt-1 text-ui-xs font-medium text-muted-foreground">{props.title}</Text>;
+}
+
+function AppearancePreview() {
+  const s = appearance;
+  const gStyle = () => ({
+    fontSize: gridFontSize(),
+    ...(gridFontFamily() ? { fontFamily: gridFontFamily()! } : {}),
+  });
+  return (
+    <Group>
+      <View class="px-3.5 py-2.5 gap-2 bg-background">
+        <View class="flex-row items-center justify-between">
+          <Text class="text-ui-xs font-medium text-muted-foreground">实时预览</Text>
+          <View class="flex-row items-center gap-1.5">
+            <View class="px-2 h-5 justify-center rounded-(--radius) bg-primary">
+              <Text class="text-ui-xs font-medium text-primary-foreground">运行查询</Text>
+            </View>
+            <View class="px-1.5 h-5 justify-center rounded-(--radius) bg-signal/12">
+              <Text class="text-ui-xs font-medium text-signal">主题强调色</Text>
+            </View>
+          </View>
+        </View>
+        <View class="px-3 py-2 rounded-(--radius) border border-border bg-muted/40">
+          <View class="flex-row flex-wrap items-center gap-1">
+            {s().editorLineNumbers ? (
+              <Text class="pr-2 text-muted-foreground" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>
+                1
+              </Text>
+            ) : null}
+            <Text class="text-code-keyword" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>SELECT</Text>
+            <Text class="text-code-column" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>id, name</Text>
+            <Text class="text-code-keyword" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>FROM</Text>
+            <Text class="text-code-table" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>orders</Text>
+            <Text class="text-code-keyword" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>WHERE</Text>
+            <Text class="text-code-column" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>status</Text>
+            <Text class="text-foreground" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>=</Text>
+            <Text class="text-code-string" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>'ACTIVE'</Text>
+          </View>
+        </View>
+        <View class="rounded-(--radius) border border-border overflow-hidden">
+          <View class="flex-row items-center bg-muted/75 border-b border-border px-2.5" style={{ height: gridRowHeight() }}>
+            <Text class="w-16 font-medium text-foreground" style={gStyle()}>ID</Text>
+            <Text class="flex-1 font-medium text-foreground" style={gStyle()}>NAME</Text>
+            <Text class="w-24 font-medium text-foreground" style={gStyle()}>NOTE</Text>
+          </View>
+          <View class="flex-row items-center bg-background border-b border-border/40 px-2.5" style={{ height: gridRowHeight() }}>
+            <Text class="w-16 font-mono text-foreground" style={gStyle()}>1001</Text>
+            <Text class="flex-1 text-foreground" style={gStyle()}>Docklet Pro</Text>
+            <Text class="w-24 text-foreground" style={gStyle()}>已启用</Text>
+          </View>
+          <View
+            class={`flex-row items-center px-2.5 ${s().gridStripe ? "bg-muted/25" : "bg-background"}`}
+            style={{ height: gridRowHeight() }}
+          >
+            <Text class="w-16 font-mono text-foreground" style={gStyle()}>1002</Text>
+            <Text class="flex-1 text-foreground" style={gStyle()}>Analytics DB</Text>
+            <Text class="w-24 text-muted-foreground italic" style={gStyle()}>{nullDisplayText()}</Text>
+          </View>
+        </View>
+      </View>
+    </Group>
+  );
+}
+
+function AppearanceSection() {
+  const s = appearance;
+  const isDefault = () => JSON.stringify(s()) === JSON.stringify(DEFAULT_APPEARANCE);
+
+  return (
+    <View class="gap-3">
+      <SectionTitle title="外观">
+        <Button
+          label="恢复默认外观"
+          icon="undo"
+          variant="ghost"
+          size="sm"
+          disabled={isDefault()}
+          onPress={() => {
+            resetAppearance();
+            status.set("已恢复默认外观");
+          }}
+        />
+      </SectionTitle>
+
+      <AppearancePreview />
+
+      <GroupLabel title="主题与色彩" />
+      <Group>
+        <SettingRow label="配色模式" detail="跟随系统自动切换浅色/深色，或手动固定" first>
+          <Segmented<ColorMode>
+            label="配色模式"
+            value={s().colorMode}
+            options={[
+              { value: "system", label: "跟随系统" },
+              { value: "light", label: "浅色" },
+              { value: "dark", label: "深色" },
+            ]}
+            onChange={(colorMode) => updateAppearance({ colorMode })}
+          />
+        </SettingRow>
+        <View class="px-4 py-3 gap-2 border-t border-border">
+          <Text class="text-ui text-foreground">主题风格</Text>
+          <View class="flex-row flex-wrap gap-2">
+            {THEME_PRESETS.map((preset) => {
+              const active = () => s().themePreset === preset.id;
+              return (
+                <BaseButton
+                  accessibilityLabel={`主题 ${preset.name}`}
+                  class={`w-[100px] p-2 gap-1.5 rounded-(--radius) border transition-colors duration-100 ${
+                    active() ? "border-signal bg-signal/8" : "border-border bg-background hover:bg-accent/50"
+                  }`}
+                  onPress={() => updateAppearance({ themePreset: preset.id })}
+                >
+                  <View class="flex-row h-4 rounded overflow-hidden border border-border/60">
+                    <View class="flex-1" style={{ backgroundColor: preset.swatches[0] }} />
+                    <View class="flex-1" style={{ backgroundColor: preset.swatches[1] }} />
+                    <View class="flex-1" style={{ backgroundColor: preset.swatches[2] }} />
+                    <View class="w-3" style={{ backgroundColor: preset.swatches[3] }} />
+                  </View>
+                  <Text class={`text-ui-xs ${active() ? "font-semibold text-signal" : "font-medium text-foreground"}`}>{preset.name}</Text>
+                </BaseButton>
+              );
+            })}
+          </View>
+        </View>
+        <SettingRow label="强调色" detail="按钮、选中状态与高亮边框的主色调">
+          <View class="flex-row items-center gap-1.5">
+            {ACCENT_OPTIONS.map((opt) => {
+              const active = () => s().accent === opt.id;
+              return (
+                <BaseButton
+                  accessibilityLabel={`强调色 ${opt.label}`}
+                  class={`w-6 h-6 items-center justify-center rounded-full border-2 transition-colors duration-100 ${
+                    active() ? "border-foreground" : "border-transparent hover:border-border"
+                  }`}
+                  onPress={() => updateAppearance({ accent: opt.id })}
+                >
+                  <View class="w-4 h-4 rounded-full items-center justify-center" style={{ backgroundColor: opt.light }}>
+                    {opt.id === "theme" ? <View class="w-1.5 h-1.5 rounded-full bg-white" /> : null}
+                  </View>
+                </BaseButton>
+              );
+            })}
+          </View>
+        </SettingRow>
+        <SettingRow label="界面圆角" detail="按钮、输入框与弹窗卡片的圆角大小">
+          <Segmented<RadiusPreset>
+            label="界面圆角"
+            value={s().radius}
+            options={[
+              { value: "sharp", label: "方正" },
+              { value: "normal", label: "标准" },
+              { value: "rounded", label: "圆润" },
+            ]}
+            onChange={(radius) => updateAppearance({ radius })}
+          />
+        </SettingRow>
+        <SettingRow label="界面字体" detail="侧边栏、菜单与按钮使用的正文无衬线字体">
+          <View class="w-48">
+            <SelectField
+              label="界面字体"
+              value={s().uiFont}
+              items={UI_FONT_OPTIONS}
+              onChange={(uiFont) => updateAppearance({ uiFont })}
+            />
+          </View>
+        </SettingRow>
+      </Group>
+
+      <GroupLabel title="SQL 编辑器" />
+      <Group>
+        <SettingRow label="编辑器字体" detail="SQL 编辑器、DDL 与代码片段使用的等宽字体" first>
+          <View class="w-48">
+            <SelectField
+              label="编辑器字体"
+              value={s().editorFont}
+              items={EDITOR_FONT_OPTIONS}
+              onChange={(editorFont) => updateAppearance({ editorFont })}
+            />
+          </View>
+        </SettingRow>
+        <SettingRow label="编辑器字号" detail="默认 13 px，实时生效">
+          <SizeStepper
+            label="编辑器字号"
+            value={s().editorFontSize}
+            min={11}
+            max={20}
+            onChange={(editorFontSize) => updateAppearance({ editorFontSize })}
+          />
+        </SettingRow>
+        <SettingRow label="行高间距">
+          <Segmented<EditorLineHeight>
+            label="编辑器行高"
+            value={s().editorLineHeight}
+            options={[
+              { value: "compact", label: "紧凑" },
+              { value: "normal", label: "标准" },
+              { value: "relaxed", label: "宽松" },
+            ]}
+            onChange={(editorLineHeight) => updateAppearance({ editorLineHeight })}
+          />
+        </SettingRow>
+        <SettingRow label="制表符缩进">
+          <Segmented<string>
+            label="制表符缩进"
+            value={String(s().editorTabSize)}
+            options={[
+              { value: "2", label: "2 空格" },
+              { value: "4", label: "4 空格" },
+            ]}
+            onChange={(v) => updateAppearance({ editorTabSize: v === "4" ? 4 : 2 })}
+          />
+        </SettingRow>
+        <SettingRow label="显示行号">
+          <SwitchField
+            label="编辑器显示行号"
+            checked={s().editorLineNumbers}
+            onChange={(editorLineNumbers) => updateAppearance({ editorLineNumbers })}
+          />
+        </SettingRow>
+        <SettingRow label="高亮当前行">
+          <SwitchField
+            label="编辑器高亮当前行"
+            checked={s().editorActiveLine}
+            onChange={(editorActiveLine) => updateAppearance({ editorActiveLine })}
+          />
+        </SettingRow>
+        <SettingRow label="自动换行" detail="长 SQL 超出编辑器宽度时自动折行显示">
+          <SwitchField
+            label="编辑器自动换行"
+            checked={s().editorSoftWrap}
+            onChange={(editorSoftWrap) => updateAppearance({ editorSoftWrap })}
+          />
+        </SettingRow>
+      </Group>
+
+      <GroupLabel title="数据表格" />
+      <Group>
+        <SettingRow label="表格字体" detail="表数据与查询结果网格使用的字体" first>
+          <View class="w-48">
+            <SelectField
+              label="表格字体"
+              value={s().gridFont}
+              items={GRID_FONT_OPTIONS}
+              onChange={(gridFont) => updateAppearance({ gridFont })}
+            />
+          </View>
+        </SettingRow>
+        <SettingRow label="表格字号" detail="默认 13 px，同步调整行高">
+          <SizeStepper
+            label="表格字号"
+            value={s().gridFontSize}
+            min={11}
+            max={18}
+            onChange={(gridFontSize) => updateAppearance({ gridFontSize })}
+          />
+        </SettingRow>
+        <SettingRow label="行高密度" detail="紧凑适合浏览大量数据，宽松更易阅读">
+          <Segmented<GridDensity>
+            label="表格行高密度"
+            value={s().gridDensity}
+            options={[
+              { value: "compact", label: "紧凑" },
+              { value: "comfortable", label: "标准" },
+              { value: "spacious", label: "宽松" },
+            ]}
+            onChange={(gridDensity) => updateAppearance({ gridDensity })}
+          />
+        </SettingRow>
+        <SettingRow label="斑马纹交替行" detail="隔行显示浅色底纹，便于横向对齐长记录">
+          <SwitchField
+            label="表格斑马纹"
+            checked={s().gridStripe}
+            onChange={(gridStripe) => updateAppearance({ gridStripe })}
+          />
+        </SettingRow>
+        <SettingRow label="NULL 值显示" detail="单元格为空值时的占位文案">
+          <Segmented<NullDisplay>
+            label="NULL 值显示"
+            value={s().nullDisplay}
+            options={[
+              { value: "NULL", label: "NULL" },
+              { value: "(null)", label: "(null)" },
+              { value: "∅", label: "∅" },
+            ]}
+            onChange={(nullDisplay) => updateAppearance({ nullDisplay })}
+          />
+        </SettingRow>
+      </Group>
+    </View>
+  );
+}
+
 function GeneralSection() {
   return (
     <View class="gap-3">
       <SectionTitle title="通用" />
       <Group>
-        <SettingRow label="外观" first>
-          <Segmented
-            label="外观"
-            value={colorScheme() === "dark" ? "dark" : "light"}
-            options={[
-              { value: "light", label: "浅色" },
-              { value: "dark", label: "深色" },
-            ]}
-            onChange={(scheme) => setColorScheme(scheme)}
-          />
-        </SettingRow>
-        <SettingRow label="每页行数" detail="SELECT 结果按页读取；「全部行」一次取完">
+        <SettingRow label="每页行数" detail="SELECT 结果按页读取；「全部行」一次取完" first>
           <SelectField
             label="查询结果每页行数"
             value={String(resultPageSize())}
@@ -393,14 +721,17 @@ export function SettingsDialog() {
   void loadCatalog();
   const close = () => settingsOpen.set(false);
   return (
-    <Panel label="设置" title="设置" width="lg" height="h-[520px]" closeButton onClose={close}>
+    <Panel label="设置" title="设置" width="xl" height="h-[580px]" closeButton onClose={close}>
       <View class="flex-1 flex-row border-t border-border">
         <View class="w-36 gap-0.5 p-2 border-r border-border bg-sidebar">
           <NavItem icon="database" label="驱动" selected={section() === "drivers"} onPress={() => section.set("drivers")} />
+          <NavItem icon="sun" label="外观" selected={section() === "appearance"} onPress={() => section.set("appearance")} />
           <NavItem icon="settings" label="通用" selected={section() === "general"} onPress={() => section.set("general")} />
         </View>
         <Scroll class="flex-1">
-          <View class="px-6 py-5">{section() === "drivers" ? <DriversSection /> : <GeneralSection />}</View>
+          <View class="px-6 py-5">
+            {section() === "drivers" ? <DriversSection /> : section() === "appearance" ? <AppearanceSection /> : <GeneralSection />}
+          </View>
         </Scroll>
       </View>
     </Panel>

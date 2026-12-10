@@ -100,3 +100,41 @@ test("uninstalling asks first", async () => {
   await app.press("卸载 Oracle 驱动");
   expect(app.texts()).toContain("未安装");
 });
+
+test("appearance settings customize theme, typography, null display and persist", async () => {
+  const prefs: Record<string, string> = {};
+  const modules = withDrivers(
+    {
+      ...vault,
+      "Vault.getPreference": (key: string) => JSON.stringify(prefs[key] ?? null),
+      "Vault.setPreference": (key: string, value: string) => {
+        prefs[key] = value;
+        return "null";
+      },
+    },
+    [oracleDriver()],
+  );
+  const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
+  await app.press("设置");
+  await app.press("外观");
+  expect(app.texts()).toContain("实时预览");
+  expect(app.texts()).toContain("主题风格");
+  expect(app.texts()).toContain("SQL 编辑器");
+  expect(app.texts()).toContain("数据表格");
+
+  await app.press("主题 海洋蓝");
+  await app.press("强调色 翠绿");
+  await app.press("增大编辑器字号");
+  await app.press("(null)");
+  expect(app.texts()).toContain("14 px");
+  expect(app.texts()).toContain("(null)");
+  const saved = JSON.parse(prefs.appearance);
+  expect(saved.themePreset).toBe("ocean");
+  expect(saved.accent).toBe("emerald");
+  expect(saved.editorFontSize).toBe(14);
+  expect(saved.nullDisplay).toBe("(null)");
+
+  await app.press("恢复默认外观");
+  expect(app.texts()).toContain("已恢复默认外观");
+  expect(JSON.parse(prefs.appearance).themePreset).toBe("default");
+});

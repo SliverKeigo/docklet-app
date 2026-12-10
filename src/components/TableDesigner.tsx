@@ -19,6 +19,7 @@ import {
   tabs,
   unstageChange,
 } from "../state/store";
+import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe } from "../state/appearance";
 import { applyStructureChanges, copyText } from "../state/commands";
 import { sessions } from "../state/live";
 import { ENVIRONMENT_META } from "../types/app";
@@ -59,15 +60,15 @@ export function TableDesigner(props: { tabId: string }) {
   const editing = signal<Editing | null>(null);
   const selectedRow = signal<number | null>(null);
 
-  const liveTab = computed(() => tabs().find((t) => t.id === props.tabId) ?? null);
+  const liveTab = computed(() => tabs().find((t) => t.id === props.tabId) ?? null, { equals: Object.is });
   const initialTab = untracked(liveTab)!;
   const tab = () => liveTab() ?? initialTab;
   const isActive = computed(() => activeTabId() === props.tabId);
   const pane = computed(() => tab().pane);
-  const object = () => tab().object!;
+  const object = computed(() => tab().object!, { equals: Object.is });
   const dialect = computed(() => connectionKindOf(tab().connectionId));
-  const columns = computed(() => tableColumns(tab()));
-  const changes = () => tab().changes;
+  const columns = computed(() => tableColumns(tab()), { equals: Object.is });
+  const changes = computed(() => tab().changes, { equals: Object.is });
   const statements = computed(() => (changes().length ? structureSql(object().schema, object().name, changes(), dialect()) : []));
 
   // Keep TableDataView mounted once visited so switching 数据 ↔ 列 ↔ 索引 ↔ DDL
@@ -279,9 +280,11 @@ export function TableDesigner(props: { tabId: string }) {
             <DataTable
               class="flex-1"
               accessibilityLabel="表的列"
-              fontSize={GRID_FONT_SIZE}
-              rowHeight={GRID_ROW_HEIGHT}
-              headerHeight={GRID_ROW_HEIGHT}
+              fontFamily={gridFontFamily()}
+              fontSize={gridFontSize()}
+              rowHeight={gridRowHeight()}
+              headerHeight={gridRowHeight()}
+              stripe={gridStripe()}
               rowHeader
               cellSelectable
               resizableColumns

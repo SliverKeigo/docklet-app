@@ -1,4 +1,4 @@
-import { computed, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, computed, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
 import { DataTable, type DataTableContextMenu, type DataTableRef } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { columnKind } from "../sql/select";
@@ -6,6 +6,7 @@ import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults }
 import { sourceTable } from "../state/copyFormats";
 import { pageable } from "../sql/paging";
 import { cellText } from "../state/gridText";
+import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
 import { activeTab, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
 import type { ScriptStep } from "../types/app";
@@ -24,7 +25,7 @@ import { ValueViewer, type ViewedCell } from "./ValueViewer";
 export function formatValue(value: Value): string {
   switch (value.type) {
     case "null":
-      return "NULL";
+      return nullDisplayText();
     case "bytes":
       return `<${value.value.length} bytes>`;
     default:
@@ -203,11 +204,12 @@ function ResultTable(props: { result: QueryResult; sql: string; paged?: boolean;
         <DataTable
           class="flex-1"
           accessibilityLabel="查询结果"
-          fontSize={GRID_FONT_SIZE}
-          rowHeight={GRID_ROW_HEIGHT}
-          headerHeight={GRID_ROW_HEIGHT}
+          fontFamily={gridFontFamily()}
+          fontSize={gridFontSize()}
+          rowHeight={gridRowHeight()}
+          headerHeight={gridRowHeight()}
           rowHeader={false}
-          stripe
+          stripe={gridStripe()}
           cellSelectable
           cellRangeSelectable
           resizableColumns
@@ -335,6 +337,20 @@ function pagerControls() {
 }
 
 
+/** Live ticking elapsed clock shown while a query runs so long queries never feel frozen. */
+function RunningClock() {
+  const started = Date.now();
+  const elapsed = signal(0);
+  const timer = setInterval(() => elapsed.set(Date.now() - started), 100);
+  cleanup(() => clearInterval(timer));
+  return (
+    <View class="flex-row items-center gap-1.5 px-2 h-5 rounded-full bg-signal/12">
+      <View class="w-1.5 h-1.5 rounded-full bg-signal" />
+      <Text class="text-ui-xs font-mono text-signal">{`正在执行… ${(elapsed() / 1000).toFixed(1)}s`}</Text>
+    </View>
+  );
+}
+
 /**
  * The result panel's tab bar: 结果 / 消息, what the run returned, and the
  * fold button. Folded (⌘J) it is all that shows; a tab opens it again.
@@ -358,7 +374,7 @@ export function ResultHeader() {
       />
       <View class="flex-1 flex-row items-center justify-end gap-2">
         {queryTab()?.running ? (
-          <Text class="text-ui-xs text-muted-foreground">正在执行…</Text>
+          <RunningClock />
         ) : run()?.result ? (
           <RunSummary />
         ) : run()?.error ? (

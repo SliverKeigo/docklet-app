@@ -1,6 +1,7 @@
 import { computed, effect } from "nsh";
 import { Editor, type EditorDecoration, type EditorRef } from "nsh/base";
 import { completions, joinConditionAt, qualifierAt, referencedTables, statementAround } from "../sql/complete";
+import { appearance, editorLineHeightPx } from "../state/appearance";
 import { ensureColumns, ensureDetails, ensureRoutines, loadSchemaObjects } from "../state/live";
 import { highlight, type KnownNames } from "../sql/highlight";
 import { formatSql, offsetOf, positionOf } from "../sql/statements";
@@ -75,14 +76,15 @@ export function SqlEditor() {
       highlighting={false}
       decorations={decorations()}
       placeholder="输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘⇧F 格式化"
-      fontFamily="Menlo"
-      fontSize={13}
-      lineHeight={20}
-      lineNumbers
-      activeLine
+      fontFamily={appearance().editorFont}
+      fontSize={appearance().editorFontSize}
+      lineHeight={editorLineHeightPx()}
+      lineNumbers={appearance().editorLineNumbers}
+      activeLine={appearance().editorActiveLine}
+      softWrap={appearance().editorSoftWrap}
       autoClose
       autoIndent
-      tabSize={2}
+      tabSize={appearance().editorTabSize}
       scrollBeyondLastLine={4}
       completion
       completionTriggerCharacters={["."]}
