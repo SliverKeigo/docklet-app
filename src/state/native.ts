@@ -1,6 +1,6 @@
 // The only place TSX touches `docklet-native`. Parses its JSON into the DTOs of
 // `src/types` and turns rejections into `NativeError` carrying a `DatabaseError`.
-import { Database, Drivers, Files, Vault } from "docklet-native";
+import { Database, Drivers, Files, Updater, Vault } from "docklet-native";
 import type { HistoryEntry, SavedConnection, SqlSnippet, SshTunnelConfig } from "../types/app";
 import type {
   ConnectionConfig,
@@ -301,6 +301,54 @@ export const files = {
   },
   pickSshKey() {
     return call<SavedFile | null>(Files.pickSshKey());
+  },
+  saveText(name: string, filterLabel: string, ext: string, text: string) {
+    return call<SavedFile | null>(Files.saveText(name, filterLabel, ext, text));
+  },
+  saveBinaryBase64(name: string, filterLabel: string, ext: string, base64Data: string) {
+    return call<SavedFile | null>(Files.saveBinaryBase64(name, filterLabel, ext, base64Data));
+  },
+};
+
+export interface AppUpdateCheck {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  notes: string;
+  publishedAt: string;
+  assetName: string | null;
+  downloadUrl: string | null;
+  assetSize: number | null;
+  sha256: string | null;
+}
+
+export interface AppUpdateProgress {
+  active: boolean;
+  received: number;
+  total: number;
+}
+
+export interface DownloadedAppUpdate {
+  path: string;
+  fileName: string;
+  verified: boolean;
+}
+
+/** Manual in-app updater backed by GitHub Releases. */
+export const updater = {
+  check(currentVersion: string) {
+    return call<AppUpdateCheck>(Updater.check(currentVersion));
+  },
+  download(url: string, fileName: string, sha256 = "") {
+    return call<DownloadedAppUpdate>(Updater.download(url, fileName, sha256));
+  },
+  progress(): AppUpdateProgress {
+    if (typeof Updater?.progress !== "function") return { active: false, received: 0, total: 0 };
+    return JSON.parse(Updater.progress()) as AppUpdateProgress;
+  },
+  install(path: string) {
+    return call<null>(Updater.install(path));
   },
 };
 

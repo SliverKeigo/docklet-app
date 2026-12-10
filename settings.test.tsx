@@ -138,3 +138,43 @@ test("appearance settings customize theme, typography, null display and persist"
   expect(app.texts()).toContain("已恢复默认外观");
   expect(JSON.parse(prefs.appearance).themePreset).toBe("default");
 });
+
+test("in-app updater checks GitHub Releases, downloads with verification, and launches installer", async () => {
+  const installedPaths: string[] = [];
+  const modules = withDrivers(
+    {
+      ...vault,
+      "Updater.check": () =>
+        JSON.stringify({
+          currentVersion: "0.1.0",
+          latestVersion: "0.2.0",
+          hasUpdate: true,
+          releaseUrl: "https://github.com/SliverKeigo/docklet-app/releases/tag/v0.2.0",
+          notes: "新增自动排版 ER 图与表结构对比",
+          publishedAt: "2026-12-10T10:00:00Z",
+          assetName: "Docklet-0.2.0-macos-arm64.dmg",
+          downloadUrl: "https://github.com/SliverKeigo/docklet-app/releases/download/v0.2.0/Docklet-0.2.0-macos-arm64.dmg",
+          assetSize: 15 * 1024 * 1024,
+          sha256: "a".repeat(64),
+        }),
+      "Updater.progress": JSON.stringify({ active: false, received: 0, total: 0 }),
+      "Updater.download": () =>
+        JSON.stringify({ path: "/tmp/Docklet-0.2.0-macos-arm64.dmg", fileName: "Docklet-0.2.0-macos-arm64.dmg", verified: true }),
+      "Updater.install": (path: string) => {
+        installedPaths.push(path);
+        return "null";
+      },
+    },
+    [oracleDriver()],
+  );
+  const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
+  await app.press("设置");
+  await app.press("更新");
+  await app.press("检查更新");
+  expect(app.texts()).toContain("发现新版本 v0.2.0");
+  expect(app.texts()).toContain("新增自动排版 ER 图与表结构对比");
+  await app.press("下载新版本");
+  expect(app.texts()).toContain("打开安装包升级");
+  await app.press("打开安装包升级");
+  expect(installedPaths).toEqual(["/tmp/Docklet-0.2.0-macos-arm64.dmg"]);
+});

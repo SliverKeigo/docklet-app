@@ -1,7 +1,7 @@
 // 设置 (⌘,): the database drivers, each a process installed apart from the
 // app, and the general options. Laid out as macOS settings: a grouped list
 // per section, a row per thing, the rarely needed parts one press away.
-import { openUrl, Scroll, signal, Text, View } from "nsh";
+import { appInfo, cleanup, openUrl, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import {
@@ -26,15 +26,15 @@ import {
 } from "../state/appearance";
 import { setResultPageSize } from "../state/commands";
 import { errorText } from "../state/live";
-import { drivers as nativeDrivers } from "../state/native";
+import { drivers as nativeDrivers, updater, type AppUpdateCheck, type AppUpdateProgress, type DownloadedAppUpdate } from "../state/native";
 import { driverRevision, forgetSessionsOf, resultPageSize, settingsOpen, status } from "../state/store";
 import type { CatalogEntry, DriverCheck, DriverInfo, DriverStatus } from "../types/database";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import { Segmented, SelectField, SwitchField, TextField } from "../ui/form";
-import { Notice, Panel } from "../ui/surface";
+import { Badge, Notice, Panel } from "../ui/surface";
 
-type Section = "drivers" | "appearance" | "general";
+type Section = "drivers" | "appearance" | "general" | "update";
 
 const STATUS: Record<DriverStatus, [string, string]> = {
   ready: ["可用", "bg-success"],
@@ -684,6 +684,186 @@ function AppearanceSection() {
   );
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function UpdateSection() {
+  const currentVersion = appInfo().version ?? "0.1.0";
+  const checking = signal(false);
+  const result = signal<AppUpdateCheck | null>(null);
+  const checkError = signal<string | null>(null);
+  const downloading = signal(false);
+  const progress = signal<AppUpdateProgress>({ active: false, received: 0, total: 0 });
+  const downloaded = signal<DownloadedAppUpdate | null>(null);
+  const dlError = signal<string | null>(null);
+
+  let poll: ReturnType<typeof setInterval> | null = null;
+  const stopPoll = () => {
+    if (poll) {
+      clearInterval(poll);
+      poll = null;
+    }
+  };
+  cleanup(stopPoll);
+
+  async function checkNow() {
+    checking.set(true);
+    checkError.set(null);
+    dlError.set(null);
+    try {
+      const info = await updater.check(currentVersion);
+      result.set(info);
+      if (!info.hasUpdate) status.set(`当前已是最新版本 v${info.currentVersion}`);
+    } catch (error) {
+      checkError.set(errorText(error));
+    } finally {
+      checking.set(false);
+    }
+  }
+
+  async function downloadNow() {
+    const info = result();
+    if (!info?.downloadUrl || !info.assetName) return;
+    downloading.set(true);
+    dlError.set(null);
+    downloaded.set(null);
+    progress.set({ active: true, received: 0, total: info.assetSize ?? 0 });
+    stopPoll();
+    poll = setInterval(() => progress.set(updater.progress()), 200);
+    try {
+      const saved = await updater.download(info.downloadUrl, info.assetName, info.sha256 ?? "");
+      downloaded.set(saved);
+      status.set(`已下载新版本「${saved.fileName}」${saved.verified ? "（SHA-256 校验通过）" : ""}`);
+    } catch (error) {
+      dlError.set(errorText(error));
+    } finally {
+      stopPoll();
+      downloading.set(false);
+    }
+  }
+
+  async function installNow() {
+    const item = downloaded();
+    if (!item) return;
+    try {
+      await updater.install(item.path);
+      status.set(`已打开安装包「${item.fileName}」`);
+    } catch (error) {
+      dlError.set(errorText(error));
+    }
+  }
+
+  const pct = () => {
+    const p = progress();
+    const total = p.total || result()?.assetSize || 0;
+    return total > 0 ? Math.min(100, Math.round((p.received / total) * 100)) : 0;
+  };
+
+  return (
+    <View class="gap-3">
+      <SectionTitle title="应用更新">
+        <Button
+          label={checking() ? "检查中…" : "检查更新"}
+          icon="refresh"
+          variant="primary"
+          size="sm"
+          loading={checking()}
+          disabled={checking() || downloading()}
+          onPress={() => void checkNow()}
+        />
+      </SectionTitle>
+
+      <Group>
+        <SettingRow label="当前版本" detail="Docklet 不会在后台自动升级，由你主动决定是否更新" first>
+          <Badge tone="neutral" mono label={`v${currentVersion}`} />
+        </SettingRow>
+        <SettingRow label="发布仓库" detail="GitHub Releases（含 macOS 与 Windows 安装包及 SHA-256 校验）">
+          <Button
+            label="打开发布页"
+            variant="ghost"
+            size="sm"
+            onPress={() => void openUrl(result()?.releaseUrl ?? "https://github.com/SliverKeigo/docklet-app/releases")}
+          />
+        </SettingRow>
+      </Group>
+
+      {checkError() ? <Notice tone="danger" text={checkError()!} /> : null}
+      {dlError() ? <Notice tone="danger" text={dlError()!} /> : null}
+
+      {result() && !result()!.hasUpdate ? (
+        <Notice tone="success" text={`当前版本 v${result()!.currentVersion} 已是最新（最新发布：v${result()!.latestVersion}）。`} />
+      ) : null}
+
+      {result()?.hasUpdate ? (
+        <Group>
+          <View class="p-4 gap-3">
+            <View class="flex-row items-center gap-2">
+              <Badge tone="signal" label={`发现新版本 v${result()!.latestVersion}`} />
+              {result()!.assetSize ? (
+                <Text class="text-ui-xs font-mono text-muted-foreground">{formatBytes(result()!.assetSize!)}</Text>
+              ) : null}
+              {result()!.sha256 ? <Badge tone="success" label="含 SHA-256 校验" /> : null}
+              <View class="flex-1" />
+              {result()!.publishedAt ? (
+                <Text class="text-ui-xs text-muted-foreground">{result()!.publishedAt.slice(0, 10)}</Text>
+              ) : null}
+            </View>
+            {result()!.notes ? (
+              <View class="p-3 rounded-(--radius) border border-border bg-muted/40">
+                <Text class="text-ui-sm text-foreground">{result()!.notes}</Text>
+              </View>
+            ) : null}
+            {downloading() ? (
+              <View class="gap-1.5">
+                <View class="flex-row items-center justify-between">
+                  <Text class="text-ui-xs text-muted-foreground">{`正在下载 ${result()!.assetName ?? "更新包"}…`}</Text>
+                  <Text class="text-ui-xs font-mono text-foreground">
+                    {`${pct()}% · ${formatBytes(progress().received)}${progress().total || result()!.assetSize ? ` / ${formatBytes(progress().total || result()!.assetSize!)}` : ""}`}
+                  </Text>
+                </View>
+                <View class="h-1.5 rounded-full bg-muted overflow-hidden">
+                  <View class="h-full bg-signal rounded-full" style={{ width: `${pct()}%` }} />
+                </View>
+              </View>
+            ) : null}
+            <View class="flex-row items-center gap-2">
+              {downloaded() ? (
+                <>
+                  <Button label="打开安装包升级" icon="check" variant="primary" size="sm" onPress={() => void installNow()} />
+                  <Text class="flex-1 text-ui-xs text-success line-clamp-1">
+                    {`已下载 ${downloaded()!.fileName}${downloaded()!.verified ? " · 校验通过" : ""}`}
+                  </Text>
+                </>
+              ) : result()!.downloadUrl ? (
+                <Button
+                  label={downloading() ? "下载中…" : "下载新版本"}
+                  icon="download"
+                  variant="primary"
+                  size="sm"
+                  loading={downloading()}
+                  disabled={downloading()}
+                  onPress={() => void downloadNow()}
+                />
+              ) : (
+                <Button
+                  label="前往 GitHub 下载"
+                  icon="download"
+                  variant="primary"
+                  size="sm"
+                  onPress={() => void openUrl(result()!.releaseUrl)}
+                />
+              )}
+            </View>
+          </View>
+        </Group>
+      ) : null}
+    </View>
+  );
+}
+
 function GeneralSection() {
   return (
     <View class="gap-3">
@@ -727,10 +907,19 @@ export function SettingsDialog() {
           <NavItem icon="database" label="驱动" selected={section() === "drivers"} onPress={() => section.set("drivers")} />
           <NavItem icon="sun" label="外观" selected={section() === "appearance"} onPress={() => section.set("appearance")} />
           <NavItem icon="settings" label="通用" selected={section() === "general"} onPress={() => section.set("general")} />
+          <NavItem icon="download" label="更新" selected={section() === "update"} onPress={() => section.set("update")} />
         </View>
         <Scroll class="flex-1">
           <View class="px-6 py-5">
-            {section() === "drivers" ? <DriversSection /> : section() === "appearance" ? <AppearanceSection /> : <GeneralSection />}
+            {section() === "drivers" ? (
+              <DriversSection />
+            ) : section() === "appearance" ? (
+              <AppearanceSection />
+            ) : section() === "update" ? (
+              <UpdateSection />
+            ) : (
+              <GeneralSection />
+            )}
           </View>
         </Scroll>
       </View>

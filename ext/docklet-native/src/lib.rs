@@ -15,6 +15,7 @@ mod registry;
 mod results;
 mod snippets;
 mod tunnel;
+mod updater;
 mod vault;
 
 use std::sync::LazyLock;
@@ -49,6 +50,7 @@ fn native(registry: &mut Registry) {
     registry.module::<Vault>();
     registry.module::<Drivers>();
     registry.module::<Files>();
+    registry.module::<Updater>();
 }
 
 #[derive(Serialize)]
@@ -667,6 +669,99 @@ impl Files {
             "path": path.to_string_lossy(),
             "name": file_name(&path),
         })))
+    }
+
+    /// Saves UTF-8 `text` to a user-chosen path with `filter_label` and `ext` (e.g. `md`, `svg`, `json`).
+    pub async fn save_text(name: String, filter_label: String, ext: String, text: String) -> Result<String, String> {
+        let filter = nsh_core::file_dialog::FileFilter::new(filter_label, [ext]);
+        let Some(path) = save_path(name, filter).await? else {
+            return Ok("null".into());
+        };
+        off_thread(move || {
+            reply(files::write_text(&path, &text).map(|()| {
+                serde_json::json!({ "path": path.to_string_lossy(), "name": file_name(&path) })
+            }))
+        })
+        .await
+    }
+
+    /// Saves raw binary bytes (encoded as base64) to a user-chosen path (e.g. `.png` ER diagram export).
+    pub async fn save_binary_base64(name: String, filter_label: String, ext: String, base64_data: String) -> Result<String, String> {
+        let filter = nsh_core::file_dialog::FileFilter::new(filter_label, [ext]);
+        let Some(path) = save_path(name, filter).await? else {
+            return Ok("null".into());
+        };
+        off_thread(move || {
+            let bytes = decode_base64(&base64_data).map_err(|msg| error_json(DatabaseError::Internal { message: msg }))?;
+            reply(std::fs::write(&path, &bytes)
+                .map_err(|e| DatabaseError::Internal { message: format!("无法写入文件：{e}") })
+                .map(|()| serde_json::json!({ "path": path.to_string_lossy(), "name": file_name(&path) })))
+        })
+        .await
+    }
+}
+
+/// Minimal dependency-free standard Base64 decoder (avoids adding another crate to binary size).
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() % 4 != 0 {
+        return Err("Base64 数据长度无效".into());
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0]).ok_or_else(|| "Base64 数据无效".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Base64 数据无效".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2]).ok_or_else(|| "Base64 数据无效".to_string())?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3]).ok_or_else(|| "Base64 数据无效".to_string())?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Manual in-app updater backed by GitHub Releases.
+#[module]
+pub struct Updater;
+
+#[module]
+impl Updater {
+    /// Checks GitHub Releases for a version newer than `current_version`.
+    pub async fn check(current_version: String) -> Result<String, String> {
+        off_thread(move || reply(updater::check(&current_version))).await
+    }
+
+    /// Downloads the release asset and verifies SHA-256 when provided.
+    pub async fn download(url: String, file_name: String, sha256: String) -> Result<String, String> {
+        off_thread(move || {
+            let sum = if sha256.trim().is_empty() { None } else { Some(sha256.as_str()) };
+            reply(updater::download(&url, &file_name, sum))
+        })
+        .await
+    }
+
+    /// Current download progress `{ active, received, total }`.
+    pub fn progress() -> Result<String, String> {
+        reply(Ok::<_, DatabaseError>(updater::progress()))
+    }
+
+    /// Opens the downloaded installer (`.dmg` on macOS, reveals `.zip` on Windows).
+    pub async fn install(path: String) -> Result<String, String> {
+        off_thread(move || reply(updater::open_installer(&path))).await
     }
 }
 

@@ -14,10 +14,15 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
 
 use docklet_driver_api::{ConnectionConfig, DatabaseError, Secret};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+
+/// Tracks which data directories have already completed schema init + migration
+/// in this process, avoiding 5x DDL + filesystem stat overhead on every call.
+static INITIALIZED_DIR: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
 
 /// Optional SSH bastion tunnel config (secrets stored separately in `secrets` under `ssh:<id>`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -95,62 +100,86 @@ pub(crate) fn data_dir() -> Result<PathBuf, DatabaseError> {
     }
 }
 
-/// Opens (creating on first use) the database file and its tables. The file is
-/// made owner-only before SQLite first opens it; its journal takes the same mode.
+/// Opens (creating and migrating once per data directory) the database file.
+/// Uses WAL mode for fast concurrent reads and snappy startup.
 pub(crate) fn open() -> Result<Connection, DatabaseError> {
     let dir = data_dir()?;
-    fs::create_dir_all(&dir)
-        .map_err(|error| internal(format!("cannot create {}: {error}", dir.display())))?;
     let path = dir.join("docklet.db");
-    if !path.exists() {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+    let already_ready = path.exists()
+        && INITIALIZED_DIR
+            .lock()
+            .map(|g| g.as_ref() == Some(&dir))
+            .unwrap_or(false);
+
+    if !already_ready {
+        fs::create_dir_all(&dir)
+            .map_err(|error| internal(format!("cannot create {}: {error}", dir.display())))?;
+        if !path.exists() {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            options
+                .open(&path)
+                .map_err(|error| internal(format!("cannot create {}: {error}", path.display())))?;
         }
-        options
-            .open(&path)
-            .map_err(|error| internal(format!("cannot create {}: {error}", path.display())))?;
     }
+
     let db = Connection::open(&path).map_err(storage)?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(storage)?;
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS connections (
-             id TEXT PRIMARY KEY,
-             position INTEGER NOT NULL,
-             name TEXT NOT NULL,
-             config TEXT NOT NULL,
-             schemas TEXT
-         );
-         CREATE TABLE IF NOT EXISTS passwords (
-             connection_id TEXT PRIMARY KEY,
-             password TEXT NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS secrets (
-             connection_id TEXT PRIMARY KEY,
-             nonce BLOB NOT NULL,
-             ciphertext BLOB NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS drivers (
-             id TEXT PRIMARY KEY,
-             enabled INTEGER NOT NULL,
-             settings TEXT NOT NULL
-         );
-         CREATE TABLE IF NOT EXISTS preferences (
-             key TEXT PRIMARY KEY,
-             value TEXT NOT NULL
-         );",
-    )
-    .map_err(storage)?;
-    // Upgrade older docklet.db tables that predate `meta`.
-    let _ = db.execute("ALTER TABLE connections ADD COLUMN meta TEXT", []);
-    // Deleted plaintext is overwritten, not left in the file's free pages.
-    db.execute_batch("PRAGMA secure_delete = ON;").map_err(storage)?;
-    import_json(&db, &dir)?;
-    encrypt_plaintext(&db, &dir)?;
+
+    if !already_ready {
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA secure_delete = ON;
+             CREATE TABLE IF NOT EXISTS connections (
+                 id TEXT PRIMARY KEY,
+                 position INTEGER NOT NULL,
+                 name TEXT NOT NULL,
+                 config TEXT NOT NULL,
+                 schemas TEXT
+             );
+             CREATE TABLE IF NOT EXISTS passwords (
+                 connection_id TEXT PRIMARY KEY,
+                 password TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS secrets (
+                 connection_id TEXT PRIMARY KEY,
+                 nonce BLOB NOT NULL,
+                 ciphertext BLOB NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS drivers (
+                 id TEXT PRIMARY KEY,
+                 enabled INTEGER NOT NULL,
+                 settings TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS preferences (
+                 key TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
+             );",
+        )
+        .map_err(storage)?;
+        // Upgrade older docklet.db tables that predate `meta`.
+        let _ = db.execute("ALTER TABLE connections ADD COLUMN meta TEXT", []);
+        import_json(&db, &dir)?;
+        encrypt_plaintext(&db, &dir)?;
+        if let Ok(mut guard) = INITIALIZED_DIR.lock() {
+            *guard = Some(dir);
+        }
+    } else {
+        // Check legacy plaintext migration only if a test/older version inserted into `passwords`.
+        let has_plain: i64 = db
+            .query_row("SELECT EXISTS(SELECT 1 FROM passwords LIMIT 1)", [], |r| r.get(0))
+            .unwrap_or(0);
+        if has_plain != 0 {
+            encrypt_plaintext(&db, &dir)?;
+        }
+    }
     Ok(db)
 }
 
