@@ -53,8 +53,8 @@ jobs:
       - name: Check & Test
         if: matrix.run_tests
         run: |
-          nsh check
-          nsh test
+          nsh -v check
+          nsh -v test
 
       - name: Package macOS app
         shell: bash
@@ -67,7 +67,7 @@ jobs:
           OUT_DIR="dist/macos-${{ matrix.arch }}"
           mkdir -p "$OUT_DIR" packages
 
-          nsh package \
+          nsh -v package \
             --target macos \
             --arch "${{ matrix.arch }}" \
             --app-version "$VERSION" \
@@ -141,7 +141,7 @@ jobs:
           $outDir = 'dist\windows-x64'
           New-Item -ItemType Directory -Force -Path $outDir, 'packages' | Out-Null
 
-          nsh package `
+          nsh -v package `
             --target windows `
             --app-version $version `
             -o $outDir
