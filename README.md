@@ -22,6 +22,14 @@
 | [docklet-ext-mysql](https://github.com/SliverKeigo/docklet-ext-mysql) | MySQL / MariaDB 驱动（纯 Rust） |
 | [docklet-ext-sqlite](https://github.com/SliverKeigo/docklet-ext-sqlite) | SQLite 驱动（纯 Rust，内置 SQLite） |
 
+## 下载与发布
+
+推送 `v*` 标签（如 `git tag v0.1.0 && git push --tags`）或在 GitHub Actions 手动触发 **Release** 工作流，即可自动构建并发布以下平台的安装包：
+
+- **macOS Apple Silicon (`arm64`)**：`.dmg` / `.zip`
+- **macOS Intel (`x86_64`)**：`.dmg` / `.zip`
+- **Windows (`x64`)**：`.zip`
+
 ## 开发与测试
 
 需要安装 Rust 工具链与 `nsh` CLI：

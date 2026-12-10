@@ -6,28 +6,28 @@
       "kind": "oracle",
       "name": "Oracle",
       "description": "Oracle Database 10.2 至 23ai（纯 Go 实现，无需 Oracle Instant Client）",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "apiVersion": "0.1.2",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.6/docklet-driver-oracle-0.1.6-darwin-arm64.tar.gz",
-          "sha256": "e9d2f0f9aab5648395c3aa1ee991fad977e010924f4271afdddbaa2179957462",
-          "size": 4834196
+          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.7/docklet-driver-oracle-0.1.7-darwin-arm64.tar.gz",
+          "sha256": "41bd4d8bffb55ddcfd9469dafb66ac14d5a78a9138be8828a1fa0c1ca16d6810",
+          "size": 4834309
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.6/docklet-driver-oracle-0.1.6-darwin-x64.tar.gz",
-          "sha256": "5a9422e4a07644f7ced8e290a52eea78b1f46930cec555e39f6b14ffced8203d",
-          "size": 4964852
+          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.7/docklet-driver-oracle-0.1.7-darwin-x64.tar.gz",
+          "sha256": "8bde425f08aca3040c5bb639570104895022ac268230a190c09b4bc04f9a7caf",
+          "size": 4964827
         },
         "windows-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.6/docklet-driver-oracle-0.1.6-windows-arm64.tar.gz",
-          "sha256": "1435e4c5a9a567335cbfde2a6927b1ab8b06717dd313c8e2e30c0af884fa5b58",
-          "size": 4672870
+          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.7/docklet-driver-oracle-0.1.7-windows-arm64.tar.gz",
+          "sha256": "ee144a9742b333f03d3e55c42329fe12196946d8cc7f6311d3d4c0ec05cf766b",
+          "size": 4672957
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.6/docklet-driver-oracle-0.1.6-windows-x64.tar.gz",
-          "sha256": "39e2547039065624a634769795defe99f45198ffd9caa5a8118eec91d9f3f115",
-          "size": 4988413
+          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.7/docklet-driver-oracle-0.1.7-windows-x64.tar.gz",
+          "sha256": "fc0d6e8444e99a3ba572f7493e40eb8b76cacb36f95d0b56ce08b254432366db",
+          "size": 4988464
         }
       }
     },

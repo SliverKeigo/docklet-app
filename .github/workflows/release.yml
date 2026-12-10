@@ -1,0 +1,187 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "App version (default: 0.0.0-dev)"
+        required: false
+        default: "0.0.0-dev"
+
+permissions:
+  contents: write
+
+env:
+  NSH_VERSION: v0.8.1
+
+jobs:
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            rust_target: aarch64-apple-darwin
+            run_tests: true
+          - arch: x86_64
+            rust_target: x86_64-apple-darwin
+            run_tests: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ext/docklet-native
+          key: macos-${{ matrix.arch }}
+
+      - name: Install NSH
+        run: |
+          NSH_VERSION="${NSH_VERSION}" curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify NSH
+        run: nsh --version
+
+      - name: Check & Test
+        if: matrix.run_tests
+        run: |
+          nsh check
+          nsh test
+
+      - name: Package macOS app
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ inputs.version || '0.0.0-dev' }}"
+          fi
+          OUT_DIR="dist/macos-${{ matrix.arch }}"
+          mkdir -p "$OUT_DIR" packages
+
+          nsh package \
+            --target macos \
+            --arch "${{ matrix.arch }}" \
+            --app-version "$VERSION" \
+            -o "$OUT_DIR"
+
+          APP_PATH="$(find "$OUT_DIR" -maxdepth 2 -name '*.app' -print -quit)"
+          if [ -z "$APP_PATH" ]; then
+            echo "error: .app bundle not found under $OUT_DIR"
+            ls -la "$OUT_DIR"
+            exit 1
+          fi
+
+          # Zip preserves macOS bundle structure and ad-hoc signature.
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "packages/Docklet-${VERSION}-macos-${{ matrix.arch }}.zip"
+
+          # DMG with Applications symlink for drag-and-drop install.
+          DMG_STAGE="dist/dmg-${{ matrix.arch }}"
+          mkdir -p "$DMG_STAGE"
+          cp -R "$APP_PATH" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create \
+            -volname "Docklet ${VERSION}" \
+            -srcfolder "$DMG_STAGE" \
+            -ov \
+            -format UDZO \
+            "packages/Docklet-${VERSION}-macos-${{ matrix.arch }}.dmg"
+
+          ls -lh packages/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docklet-macos-${{ matrix.arch }}
+          path: packages/*
+
+  build-windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ext/docklet-native
+          key: windows-x64
+
+      - name: Install NSH
+        shell: pwsh
+        run: |
+          $env:NSH_VERSION = "${{ env.NSH_VERSION }}"
+          irm https://nsh.dev/install.ps1 | iex
+          $nshBin = Join-Path $env:LOCALAPPDATA 'nsh\bin'
+          Add-Content -Path $env:GITHUB_PATH -Value $nshBin
+
+      - name: Verify NSH
+        shell: pwsh
+        run: nsh --version
+
+      - name: Package Windows app
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $version = '${{ inputs.version }}'
+            if (-not $version) { $version = '0.0.0-dev' }
+          }
+          $outDir = 'dist\windows-x64'
+          New-Item -ItemType Directory -Force -Path $outDir, 'packages' | Out-Null
+
+          nsh package `
+            --target windows `
+            --app-version $version `
+            -o $outDir
+
+          $targetZip = "packages\Docklet-$version-windows-x64.zip"
+          $existingZip = Get-ChildItem -Path $outDir -Filter '*.zip' | Select-Object -First 1
+          if ($existingZip) {
+            Copy-Item $existingZip.FullName $targetZip
+          } else {
+            Compress-Archive -Path "$outDir\*" -DestinationPath $targetZip -Force
+          }
+
+          Get-ChildItem packages | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docklet-windows-x64
+          path: packages/*.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd packages
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" packages/* \
+            --title "Docklet $GITHUB_REF_NAME" \
+            --generate-notes

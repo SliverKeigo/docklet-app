@@ -1,6 +1,6 @@
 {
   "name": "Docklet",
-  "id": "com.example.docklet",
+  "id": "io.github.sliverkeigo.docklet",
   "version": "1.0.0",
   "build": 1,
   "dependencies": {
