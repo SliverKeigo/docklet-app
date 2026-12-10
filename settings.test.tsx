@@ -1,0 +1,102 @@
+// 设置 → 驱动: the installed drivers, stubbed (`testDrivers.ts`): no test
+// reads the real data directory.
+import { expect, open as openApp, test } from "nsh/test";
+import { ensured, oracleDriver, withDrivers } from "./testDrivers";
+import type { DriverInfo } from "./src/types/database";
+
+const vault = {
+  "Vault.listConnections": () => "[]",
+  "Vault.saveConnections": () => "null",
+  "Vault.setPassword": () => "null",
+  "Vault.hasPassword": () => "false",
+  "Vault.deletePassword": () => "null",
+};
+
+const open = (installed?: DriverInfo[]) =>
+  openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": withDrivers(vault, installed) as never } });
+
+test("a driver is set up, checked and turned off in the settings", async () => {
+  const app = await open();
+  await app.press("设置");
+  expect(app.texts()).toContain("Oracle");
+  expect(app.texts()).toContain("可用");
+
+  // Checking before the client is set: the driver says what it misses.
+  await app.press("Oracle 驱动详情");
+  await app.press("检测 Oracle 驱动");
+  expect(app.texts()).toContain("找不到 Oracle Instant Client");
+
+  await app.type("Instant Client 目录", "~/oracle/ic");
+  await app.press("保存设置");
+  expect(app.texts()).toContain("Oracle 驱动的设置已保存");
+  await app.press("检测 Oracle 驱动");
+  expect(app.texts()).toContain("Oracle Instant Client 23.3.0.23.9");
+
+  await app.press("启用 Oracle 驱动");
+  expect(app.texts()).toContain("已停用");
+});
+
+test("without a driver, a new connection says where to install one", async () => {
+  const app = await open([]);
+  await app.press("新建连接");
+  expect(app.texts()).toContain("本机还没有安装 Oracle 驱动，请前往 设置 → 驱动 安装。");
+  await app.press("打开设置");
+  expect(app.texts()).toContain("未安装");
+});
+
+test("the catalog downloads a driver, and offers a newer one", async () => {
+  const app = await open([]);
+  await app.press("设置");
+  await app.press("下载安装 Oracle 驱动");
+  expect(app.texts()).toContain("已安装 Oracle 驱动 0.2.0");
+  expect(app.texts()).toContain("可用");
+
+  const old = await open([oracleDriver({ version: "0.1.0" })]);
+  await old.press("设置");
+  await old.press("更新到 0.2.0 Oracle 驱动");
+  expect(old.texts()).not.toContain("更新到 0.2.0");
+});
+
+test("drivers are not auto-updated at launch", async () => {
+  let updatedAtLaunch = false;
+  const modules = withDrivers(vault, [oracleDriver({ version: "0.1.1" })]) as Record<string, unknown>;
+  modules["Drivers.updateAll"] = () => {
+    updatedAtLaunch = true;
+    return JSON.stringify({ updated: [{ id: "oracle", name: "Oracle", version: "0.2.0" }], busy: [], failed: [] });
+  };
+  const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
+  expect(updatedAtLaunch).toBe(false);
+  expect(app.texts().some((t) => t.includes("已自动更新驱动"))).toBe(false);
+});
+
+test("checking for updates asks GitHub again", async () => {
+  const asked: boolean[] = [];
+  const modules = withDrivers(vault, [oracleDriver({ version: "0.2.0" })]) as Record<string, unknown>;
+  const catalog = modules["Drivers.catalog"] as () => string;
+  modules["Drivers.catalog"] = (refresh: boolean) => (asked.push(refresh), catalog());
+  const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
+  await app.press("设置");
+  await app.press("检查更新");
+  expect(asked).toEqual([false, true]);
+});
+
+test("testing a connection without a driver does not auto-download one", async () => {
+  const app = await open([]);
+  await app.press("新建连接");
+  await app.type("主机", "db.example");
+  await app.type("服务名", "ORCL");
+  await app.type("用户名", "scott");
+  const before = ensured.length;
+  await app.press("测试连接");
+  expect(ensured.slice(before)).toEqual([]);
+  expect(app.texts()).toContain("未安装 Oracle 驱动，请先到 设置 → 驱动 中安装");
+});
+
+test("uninstalling asks first", async () => {
+  const app = await open([oracleDriver()]);
+  await app.press("设置");
+  app.onDialog(() => "卸载");
+  await app.press("Oracle 驱动详情");
+  await app.press("卸载 Oracle 驱动");
+  expect(app.texts()).toContain("未安装");
+});

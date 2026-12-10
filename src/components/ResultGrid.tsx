@@ -1,0 +1,513 @@
+import { computed, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
+import { DataTable, type DataTableContextMenu, type DataTableRef } from "nsh/base";
+import { Menu, type MenuItem } from "nsh/desktop";
+import { columnKind } from "../sql/select";
+import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults } from "../state/commands";
+import { sourceTable } from "../state/copyFormats";
+import { pageable } from "../sql/paging";
+import { cellText } from "../state/gridText";
+import { activeTab, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
+import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
+import type { ScriptStep } from "../types/app";
+import { errorText } from "../state/live";
+import { native } from "../state/native";
+import type { QueryResult, Value } from "../types/database";
+import { gridSelection } from "./gridSelection";
+import { FindBar, gridFind } from "./FindBar";
+import { Dot, Empty, GRID_CLASSES, GRID_FONT_SIZE, GRID_ROW_HEIGHT, Notice, NUMERIC_CELL, ToolbarSeparator } from "../ui/surface";
+import { SelectField } from "../ui/form";
+import { TabBar } from "../ui/TabBar";
+import { SHORTCUTS } from "./MainToolbar";
+import { Button, IconButton } from "../ui/Button";
+import { ValueViewer, type ViewedCell } from "./ValueViewer";
+
+export function formatValue(value: Value): string {
+  switch (value.type) {
+    case "null":
+      return "NULL";
+    case "bytes":
+      return `<${value.value.length} bytes>`;
+    default:
+      return String(value.value);
+  }
+}
+
+/** The grid look shared by the result and structure tables. */
+
+type Pane = "result" | "message";
+
+const NUMERIC_TYPE = /^(NUMBER|INTEGER|INT|SMALLINT|BIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC|BINARY_FLOAT|BINARY_DOUBLE)\b/i;
+
+/** Numbers line up on the right, as in a spreadsheet. */
+export function isNumericColumn(dataType: string, rows: Value[][], index: number): boolean {
+  if (NUMERIC_TYPE.test(dataType)) return true;
+  const values = rows.slice(0, SAMPLE_ROWS).map((row) => row[index]).filter((v) => v && v.type !== "null");
+  return values.length > 0 && values.every((v) => v.type === "int" || v.type === "float");
+}
+
+/** Rows looked at for a column's width and alignment: measuring all of them made big results slow. */
+const SAMPLE_ROWS = 100;
+const MAX_COLUMN_WIDTH = 360;
+
+/** Text width in grid pixels, a wide (CJK) character counting twice. */
+function textWidth(text: string): number {
+  let units = 0;
+  for (const ch of text) units += ch.charCodeAt(0) > 0x2e80 ? 2 : 1;
+  return units * 7.8;
+}
+
+export function columnWidth(name: string, minWidth: number, data: string[][], index: number): number {
+  let widest = textWidth(name) + 20;
+  for (let i = 0; i < data.length && i < SAMPLE_ROWS; i++) widest = Math.max(widest, textWidth(data[i][index] ?? ""));
+  return Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(minWidth, widest + 24)));
+}
+
+/** Grid columns before the result's: the row numbers. */
+const ROW_NUMBER = 1;
+
+/** Rows fetched around the ones in view, above and below, so a scroll rarely waits. */
+const WINDOW_MARGIN = 300;
+
+function ResultTable(props: { result: QueryResult; sql: string; paged?: boolean; footer?: JSX.Element }) {
+  const total = props.result.totalRows ?? props.result.rows.length;
+  // The rows JS holds: a window of a paged result, the rest stay native.
+  const loaded = signal<{ start: number; rows: Value[][] }>({ start: 0, rows: props.result.rows });
+  // By row number, holes where nothing is loaded: selection, find and menus read it.
+  const rows = computed(() => {
+    const window = loaded();
+    if (window.start === 0) return window.rows;
+    const out: Value[][] = [];
+    window.rows.forEach((row, i) => (out[window.start + i] = row));
+    return out;
+  });
+  const covers = (window: { start: number; end: number }, range: { start: number; end: number }) =>
+    range.start >= window.start && Math.min(range.end, total) <= window.end;
+  // The rows in view now, and the window being fetched: a scroll fires many
+  // range events, and one fetch serves all those inside its window.
+  let inView = { start: 0, end: 0 };
+  let fetching: { start: number; end: number } | null = null;
+  async function showRows(range: { start: number; end: number }) {
+    inView = range;
+    const window = loaded();
+    if (total <= props.result.rows.length) return;
+    if (covers({ start: window.start, end: window.start + window.rows.length }, range)) return;
+    if (fetching && covers(fetching, range)) return;
+    const wanted = { start: Math.max(0, range.start - WINDOW_MARGIN), end: Math.min(total, range.end + WINDOW_MARGIN) };
+    fetching = wanted;
+    try {
+      const rows = await native.fetchRows(props.result.queryId, wanted.start, wanted.end);
+      if (fetching === wanted) fetching = null;
+      // Taken unless the view moved past it meanwhile; then a fetch for there is under way.
+      if (covers(wanted, inView) || !fetching) loaded.set({ start: wanted.start, rows });
+    } catch (error) {
+      if (fetching === wanted) fetching = null;
+      status.set(errorText(error));
+    }
+  }
+  const cells = gridSelection(
+    () => ({
+      columns: props.result.columns,
+      rows: rows(),
+      total,
+      load: total > props.result.rows.length ? (top, bottom) => native.fetchRows(props.result.queryId, top, bottom + 1) : undefined,
+      table: sourceTable(props.sql),
+    }),
+    ROW_NUMBER,
+    () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() === "result",
+  );
+  const viewed = signal<ViewedCell | null>(null);
+  function viewCell(row: number | null | undefined, gridColumn: number | null | undefined) {
+    const index = (gridColumn ?? -1) - ROW_NUMBER;
+    const column = props.result.columns[index];
+    const value = row != null ? rows()[row]?.[index!] : undefined;
+    if (column && value) viewed.set({ column, value, row: row! + 1 });
+  }
+  let grid: DataTableRef | undefined;
+  const find = gridFind(
+    () => rows(),
+    ROW_NUMBER,
+    ({ row, column }) => {
+      cells.selection.set({ row, column: column + ROW_NUMBER });
+      grid?.scrollToRow(row);
+      grid?.scrollToColumn(String(column));
+    },
+    () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() === "result",
+  );
+  // Only the null cells, computed once per result: not on every render of the tab.
+  const nullClasses = computed(() => {
+    const window = loaded();
+    return window.rows.flatMap((row, i) =>
+      row.flatMap((value, column) => (value.type === "null" ? [{ row: window.start + i, column: column + ROW_NUMBER, class: "text-muted-foreground italic" }] : [])),
+    );
+  });
+  const data = computed(() =>
+    loaded().rows.map((row, i) => {
+      const out: Record<string, string> = { row: String(loaded().start + i + 1) };
+      row.forEach((value, index) => (out[String(index)] = formatValue(value)));
+      return out;
+    }),
+  );
+  // Widths and column definitions computed once per ResultTable mount: moving
+  // the selection or opening FindBar must not re-measure columns.
+  const widthSample = props.result.rows.slice(0, SAMPLE_ROWS).map((row) => row.map(formatValue));
+  const gridColumns = [
+    {
+      key: "row",
+      title: "",
+      width: Math.max(40, String(total).length * 8 + 18),
+      align: "end" as const,
+      fixed: "left" as const,
+      resizable: false,
+      cellClass: GRID_CLASSES.rowHeader,
+    },
+    ...props.result.columns.map((column, index) => ({
+      key: String(index),
+      title: column.name,
+      align: "start" as const,
+      cellClass: isNumericColumn(column.dataType, props.result.rows, index) ? NUMERIC_CELL : null,
+      width: columnWidth(column.name, columnKind(column.dataType) === "date" ? 170 : 90, widthSample, index),
+      minWidth: 60,
+    })),
+    { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, selectable: false },
+  ];
+
+  const copyMenu = () => cells.copyMenu(props.paged ? `本页 ${total} 行` : `全部 ${total} 行`);
+
+  function cellMenu(event: DataTableContextMenu) {
+    const index = cells.selectAt(event);
+    if (index == null) return;
+    const column = props.result.columns[index];
+    const value = column && event.row != null ? rows()[event.row]?.[index] : undefined;
+    const items: MenuItem[] = [
+      { label: "复制", shortcut: "mod+c", onSelect: () => void cells.copy() },
+      ...copyMenu(),
+      ...(column
+        ? ([
+            { type: "separator" },
+            ...(value ? [{ label: "查看完整值…", onSelect: () => viewCell(event.row, event.column) }] : []),
+            { label: "复制列名", onSelect: () => void copyText(column.name, "列名") },
+          ] as MenuItem[])
+        : []),
+    ];
+    void Menu.popup(items, { x: event.x, y: event.y });
+  }
+
+  return (
+    <View class="flex-1">
+      {find.open() ? <FindBar find={find} /> : null}
+      {total === 0 ? (
+        <View class="flex-1 items-center justify-center">
+          <Text class="text-ui-sm text-muted-foreground">查询没有返回行</Text>
+        </View>
+      ) : (
+        <DataTable
+          class="flex-1"
+          accessibilityLabel="查询结果"
+          fontSize={GRID_FONT_SIZE}
+          rowHeight={GRID_ROW_HEIGHT}
+          headerHeight={GRID_ROW_HEIGHT}
+          rowHeader={false}
+          stripe
+          cellSelectable
+          cellRangeSelectable
+          resizableColumns
+          classes={GRID_CLASSES}
+          selection={cells.selection()}
+          onSelectionChange={({ selection }) => cells.select(selection)}
+          onContextMenu={cellMenu}
+          ref={(ref) => (grid = ref)}
+          onDoublePress={({ target }) => viewCell(target.row, target.column)}
+          cellClasses={find.open() ? [...nullClasses(), ...find.classes()] : nullClasses()}
+          columns={gridColumns}
+          data={data()}
+          dataStart={loaded().start}
+          rowCount={total}
+          onVisibleRowsChange={({ range }) => void showRows(range)}
+        />
+      )}
+      <View class="flex-row items-center gap-1 pl-3 pr-1 h-8 border-t border-border bg-muted/60">
+        <Text class={cells.summary() ? "flex-1 text-ui-xs font-mono text-foreground line-clamp-1" : "flex-1 text-ui-xs text-muted-foreground line-clamp-1"}>
+          {cells.summary() ?? "点列名选整列 · 点或拖动行号选整行 · 拖动或 Shift 点选一片 · 右键复制为 CSV / JSON / INSERT"}
+        </Text>
+        {total > 0 ? (
+          <Button
+            label="查找"
+            accessibilityLabel="在结果中查找"
+            icon="search"
+            variant="ghost"
+            size="sm"
+            keys="mod+f"
+            hint="在查询结果中查找值"
+            onPress={find.show}
+          />
+        ) : null}
+        {total > 0 ? (
+          <Button
+            label="复制为"
+            accessibilityLabel="复制结果为"
+            icon="chevron-down"
+            variant="ghost"
+            size="sm"
+            onPress={() => void Menu.popup(copyMenu())}
+          />
+        ) : null}
+        {total > 0 ? (
+          <Button
+            label="导出"
+            accessibilityLabel="导出结果"
+            icon="download"
+            variant="ghost"
+            size="sm"
+            onPress={() =>
+              void Menu.popup(
+                EXPORT_FORMATS.map(({ format, label }) => ({
+                  label: `${label.replace("…", "")}（全部 ${props.paged ? "结果" : `${total} 行`}）…`,
+                  onSelect: () =>
+                    void exportQueryResult(
+                      format,
+                      (sourceTable(props.sql) ?? queryTab()?.title ?? "查询结果").replace(/"/g, ""),
+                      { sql: props.sql, result: props.result, paged: !!props.paged },
+                      queryTab()?.connectionId ?? null,
+                    ),
+                })),
+              )
+            }
+          />
+        ) : null}
+        {props.footer ?? null}
+      </View>
+      {viewed() ? <ValueViewer cell={viewed()!} onClose={() => viewed.set(null)} /> : null}
+    </View>
+  );
+}
+
+/** The row count and time of the shown result. */
+function RunSummary() {
+  const tab = queryTab()!;
+  const run = tab.run!;
+  const result = run.result!;
+  const rows = result.totalRows ?? result.rows.length;
+  const text =
+    result.columns.length === 0 && result.rowsAffected != null
+      ? `影响 ${result.rowsAffected} 行`
+      : run.page
+        ? `${run.total != null ? `共 ${run.total} 行` : run.page.hasMore ? "正在统计总行数…" : `共 ${run.page.index * run.page.size + rows} 行`}`
+        : `${rows} 行${result.truncated ? "（未取完）" : ""}`;
+  return <Text class="text-ui-xs text-muted-foreground">{`${text} · ${result.elapsedMs} ms`}</Text>;
+}
+
+const PAGE_SIZES = [100, 500, 1000, 5000];
+
+/** ‹ 第 n / m 页 › and the rows per page, for a SELECT on a live connection. */
+function Pager() {
+  // Rebuilt as the run changes: a count arriving, the next page.
+  return <View class="flex-row items-center">{pagerControls()}</View>;
+}
+
+function pagerControls() {
+  const tab = queryTab();
+  const run = tab?.run;
+  if (!tab || !run?.result || !(run.page || pageable(run.sql))) return null;
+  const page = run.page;
+  const pages = page && run.total != null ? Math.max(1, Math.ceil(run.total / page.size)) : null;
+  const first = page ? page.index * page.size + 1 : 1;
+  const last = page ? page.index * page.size + run.result.rows.length : run.result.totalRows ?? run.result.rows.length;
+  return (
+    <View class="flex-row items-center gap-1">
+      <ToolbarSeparator />
+      {page ? (
+        <>
+          <IconButton label="上一页" icon="chevron-left" size="sm" disabled={!!tab.running || page.index === 0} onPress={() => void goToPage(tab.id, page.index - 1)} />
+          <Text class="text-ui-xs text-foreground font-mono">{`${first}–${last}`}</Text>
+          <Text class="text-ui-xs text-muted-foreground">{pages ? `第 ${page.index + 1} / ${pages} 页` : `第 ${page.index + 1} 页`}</Text>
+          <IconButton label="下一页" icon="chevron-right" size="sm" disabled={!!tab.running || !page.hasMore} onPress={() => void goToPage(tab.id, page.index + 1)} />
+        </>
+      ) : null}
+      <SelectField
+        label="每页行数"
+        compact
+        value={String(resultPageSize())}
+        items={[...PAGE_SIZES.map((n) => ({ value: String(n), title: `每页 ${n} 行` })), { value: "0", title: "全部行" }]}
+        onChange={(value) => void setResultPageSize(Number(value))}
+      />
+    </View>
+  );
+}
+
+
+/**
+ * The result panel's tab bar: 结果 / 消息, what the run returned, and the
+ * fold button. Folded (⌘J) it is all that shows; a tab opens it again.
+ */
+export function ResultHeader() {
+  const run = computed(() => queryTab()?.run ?? null);
+  const show = (pane: Pane) => {
+    resultPane.set(pane);
+    resultCollapsed.set(false);
+  };
+  return (
+    <View class="flex-row items-stretch h-8 pl-1 pr-1.5 gap-2 border-b border-border bg-background">
+      <TabBar
+        label="结果面板"
+        value={resultCollapsed() ? ("" as Pane) : resultPane()}
+        tabs={[
+          { value: "result", label: "结果" },
+          { value: "message", label: run()?.steps ? `消息 · ${run()!.steps!.length} 条语句` : run()?.error ? "消息 · 1" : "消息" },
+        ]}
+        onChange={show}
+      />
+      <View class="flex-1 flex-row items-center justify-end gap-2">
+        {queryTab()?.running ? (
+          <Text class="text-ui-xs text-muted-foreground">正在执行…</Text>
+        ) : run()?.result ? (
+          <RunSummary />
+        ) : run()?.error ? (
+          <View class="flex-row items-center gap-1.5">
+            <Dot tone="danger" />
+            <Text class="text-ui-xs text-destructive">执行失败</Text>
+          </View>
+        ) : null}
+      </View>
+      <View class="justify-center">
+        <IconButton
+          label={resultCollapsed() ? "展开结果面板" : "收起结果面板"}
+          icon={resultCollapsed() ? "chevron-up" : "chevron-down"}
+          size="sm"
+          tone="muted-foreground"
+          keys={SHORTCUTS.toggleResults}
+          onPress={toggleResults}
+        />
+      </View>
+    </View>
+  );
+}
+
+/** Before the first run: how to run, quietly. */
+function NotRun() {
+  const hint = (keys: string, text: string) => (
+    <View class="flex-row items-center gap-2">
+      <View class="px-1.5 h-5 justify-center rounded border border-border bg-muted">
+        <Text class="text-ui-xs font-mono text-muted-foreground">{keymap.label(keys)}</Text>
+      </View>
+      <Text class="text-ui-sm text-muted-foreground">{text}</Text>
+    </View>
+  );
+  return (
+    <View class="flex-1 items-center justify-center gap-2">
+      {hint(SHORTCUTS.run, "运行光标所在的语句；有选中时只运行选中部分")}
+      {hint(SHORTCUTS.runScript, "按顺序运行编辑器中的全部语句")}
+      {hint(SHORTCUTS.toggleResults, "收起或展开结果面板")}
+    </View>
+  );
+}
+
+export function ResultGrid() {
+  // A computed: editing the SQL changes the tab but not its run, and must
+  // not rebuild the grid.
+  const run = computed(() => queryTab()?.run ?? null);
+  // What the body shows; a count arriving changes the run, not these, and
+  // must not rebuild the grid (and drop its selection).
+  const result = computed(() => run()?.result ?? null);
+  const error = computed(() => run()?.error ?? null);
+  const sql = computed(() => run()?.sql ?? "");
+  const hasRun = computed(() => run() != null);
+  const paged = computed(() => run()?.page != null);
+
+  return (
+    <View class="flex-1 bg-background">
+      <ResultHeader />
+      <View class={queryTab()?.running ? "h-[2px] bg-signal transition-colors duration-150" : "h-[2px] bg-transparent transition-colors duration-150"} />
+      {resultPane() === "message" ? (
+        <View class="flex-1 p-4 gap-3">
+          {run()?.steps ? (
+            <ScriptSteps steps={run()!.steps!} />
+          ) : run() ? (
+            <>
+              <Text class={run()!.error ? "text-ui-sm text-destructive" : "text-ui-sm text-foreground"}>
+                {run()!.error ??
+                  (run()!.result?.columns.length === 0 && run()!.result?.rowsAffected != null
+                    ? `${affectedText(run()!.result!)}。`
+                    : `执行成功，返回 ${run()!.result?.totalRows ?? run()!.result?.rows.length ?? 0} 行。`)}
+              </Text>
+              <Notice text={run()!.sql} mono />
+            </>
+          ) : (
+            <Text class="text-ui-sm text-muted-foreground">还没有执行记录</Text>
+          )}
+        </View>
+      ) : !hasRun() ? (
+        queryTab()?.running ? (
+          <Empty icon="play" tone="signal" title="正在执行查询…" detail="你可以随时停止当前执行">
+            <Button label="停止执行" icon="stop" variant="danger" size="sm" keys={SHORTCUTS.stop} onPress={() => void stopActiveQuery()} />
+          </Empty>
+        ) : (
+          <NotRun />
+        )
+      ) : error() ? (
+        <Scroll class="flex-1">
+          <View class="p-4 gap-3">
+            <Notice tone="danger" text={error()!} />
+            <View class="flex-row items-center gap-2">
+              <Button label="复制错误信息" icon="copy" variant="ghost" size="sm" onPress={() => void copyText(error()!, "错误信息")} />
+              <Button label="复制执行的 SQL" icon="copy" variant="ghost" size="sm" onPress={() => void copyText(sql(), " SQL")} />
+            </View>
+            <Text class="text-ui-xs font-medium text-muted-foreground">执行的语句</Text>
+            <Notice text={sql()} mono />
+          </View>
+        </Scroll>
+      ) : !result() ? null : result()!.columns.length === 0 ? (
+        <Empty
+          icon="check"
+          tone="success"
+          title={result()!.rowsAffected != null ? affectedText(result()!) : "执行成功"}
+          detail={sql().length > 120 ? `${sql().slice(0, 120)}…` : sql()}
+        />
+      ) : (
+        <ResultTable result={result()!} sql={sql()} paged={paged()} footer={<Pager />} />
+      )}
+    </View>
+  );
+}
+
+/** What a change did, and whether it already took effect. */
+function affectedText(result: QueryResult): string {
+  return `执行成功，影响 ${result.rowsAffected} 行，${result.inTransaction ? "尚未提交（点工具栏「提交」生效，「回滚」撤销）" : "已提交"}`;
+}
+
+const STEP_TONE = { done: "success", failed: "danger", skipped: "neutral" } as const;
+
+/** What each statement of a script run did, in order. */
+function ScriptSteps(props: { steps: ScriptStep[] }) {
+  const count = (status: ScriptStep["status"]) => props.steps.filter((s) => s.status === status).length;
+  const summary = [
+    `共 ${props.steps.length} 条语句`,
+    `成功 ${count("done")} 条`,
+    count("failed") ? `失败 ${count("failed")} 条` : "",
+    count("skipped") ? `未执行 ${count("skipped")} 条` : "",
+  ]
+    .filter((t) => t)
+    .join("，");
+  return (
+    <View class="flex-1 gap-2">
+      <Text class="text-ui-sm text-foreground">{summary}</Text>
+      <Scroll class="flex-1">
+        <View class="gap-px rounded-(--radius) border border-border overflow-hidden">
+          {props.steps.map((step, index) => (
+            <View class="flex-row items-start gap-2 px-3 py-1.5 bg-card">
+              <View class="pt-1.5">
+                <Dot tone={STEP_TONE[step.status]} />
+              </View>
+              <Text class="w-14 text-ui-xs font-mono text-muted-foreground pt-0.5">{`第 ${index + 1} 条`}</Text>
+              <View class="flex-1 gap-0.5">
+                <Text class="text-ui-xs font-mono text-foreground line-clamp-2">{step.sql.replace(/\s+/g, " ")}</Text>
+                <Text class={step.status === "failed" ? "text-ui-xs text-destructive" : "text-ui-xs text-muted-foreground"}>
+                  {step.ms != null ? `${step.message} · ${step.ms} ms` : step.message}
+                </Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      </Scroll>
+    </View>
+  );
+}

@@ -1,0 +1,358 @@
+// One tree for everything a database tool browses: connections at the top,
+// then schema, the table and view folders, and the objects themselves.
+import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { ContextMenu, MenuItem, MenuSeparator, Tree } from "nsh/base";
+import type { TreeEntry } from "nsh/base";
+import { ENVIRONMENT_META, KIND_LABELS } from "../types/app";
+import { confirmDeleteConnection, connect, copyText, disconnect, openEditConnection, openNewConnection, refresh } from "../state/commands";
+import { defaultSchemaOf, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
+import {
+  activeTab,
+  connectionNodeId,
+  connectionOfNode,
+  connections,
+  createTableDialog,
+  filter,
+  isHiddenSchemasNode,
+  isHintNode,
+  schemaPicker,
+  newQueryTab,
+  objectOfNode,
+  openObject,
+  openTable,
+  selectedNodeId,
+  schemaOfNode,
+  selectNode,
+  setVisibleSchemas,
+  sidebarTree,
+  visibleSchemas,
+  exportDialog,
+  importDialog,
+  schemaOfTablesNode,
+} from "../state/store";
+import { Icon, type IconName } from "../ui/Icon";
+import { Button, IconButton } from "../ui/Button";
+import { SearchField } from "../ui/form";
+import { Badge, Dot, Empty } from "../ui/surface";
+
+function iconOf(entry: TreeEntry): IconName {
+  if (entry.depth === 0) return "database";
+  if (entry.depth === 1) return "schema";
+  if (/\.views$/.test(entry.id)) return "view";
+  // An empty folder is a leaf of the tree, but still a folder.
+  if (entry.folder || /\.tables$/.test(entry.id)) return "folder";
+  return objectOfNode(entry.id)?.view ? "view" : "table";
+}
+
+function Item(props: { label: string; destructive?: boolean; onSelect: () => void }) {
+  return (
+    <MenuItem
+      class="px-2.5 h-7 justify-center rounded-(--radius) hover:bg-accent focus:bg-accent"
+      accessibilityLabel={props.label}
+      destructive={props.destructive}
+      onSelect={props.onSelect}
+    >
+      <Text class={props.destructive ? "text-ui text-destructive" : "text-ui text-foreground"}>{props.label}</Text>
+    </MenuItem>
+  );
+}
+
+function Separator() {
+  return <MenuSeparator class="h-px my-1 mx-1 bg-border" />;
+}
+
+/** Takes `schema` out of the schemas the tree shows. */
+function hideSchema(connectionId: string, schema: string) {
+  const connection = connections().find((c) => c.id === connectionId);
+  const loaded = schemaLists()[connectionId];
+  if (!connection || loaded?.state !== "ready") return;
+  return setVisibleSchemas(connectionId, visibleSchemas(connection, loaded.value).filter((s) => s !== schema));
+}
+
+/** What a right click on a row offers, by what the row is. */
+function RowMenu(props: { entry: TreeEntry }) {
+  const { entry } = props;
+  const connectionId = connectionOfNode(entry.id);
+  const object = objectOfNode(entry.id);
+  const label = entry.label.replace(/ \(\d+\)$/, "");
+
+  if (entry.depth === 0 && connectionId) {
+    const open = sessions()[connectionId]?.state === "open";
+    return (
+      <>
+        {open ? (
+          <>
+            <Item label="选择显示的模式…" onSelect={() => schemaPicker.set(connectionId)} />
+            <Item label="刷新" onSelect={() => void refresh(connectionId)} />
+            <Item label="断开连接" onSelect={() => void disconnect(connectionId)} />
+          </>
+        ) : (
+          <Item label="连接" onSelect={() => void connect(connectionId)} />
+        )}
+        <Separator />
+        <Item label="新建查询" onSelect={() => newQueryTab(undefined, undefined, connectionId)} />
+        <Separator />
+        <Item label="编辑连接…" onSelect={() => openEditConnection(connectionId)} />
+        <Item label="删除连接…" destructive onSelect={() => confirmDeleteConnection(connectionId)} />
+      </>
+    );
+  }
+  if (object) {
+    const qualified = `${object.schema}.${object.name}`;
+    return (
+      <>
+        <Item label={object.view ? "打开视图" : "打开表"} onSelect={() => openTable(entry.id, "data")} />
+        <Item label="查看结构" onSelect={() => openTable(entry.id, "columns")} />
+        <Item label="在查询中打开" onSelect={() => openObject(entry.id)} />
+        <Item label="新建查询" onSelect={() => newQueryTab(undefined, undefined, connectionId)} />
+        <Separator />
+        <Item label="复制名称" onSelect={() => copyText(object.name, "名称")} />
+        <Item label="复制完整名称" onSelect={() => copyText(qualified, "完整名称")} />
+        {!object.view && connectionId ? (
+          <>
+            <Separator />
+            <Item label="导入数据…" onSelect={() => importDialog.set({ connectionId, schema: object.schema, table: object.name })} />
+            <Item label="导出表…" onSelect={() => exportDialog.set({ connectionId, schema: object.schema, tables: [object.name] })} />
+          </>
+        ) : null}
+      </>
+    );
+  }
+  const schema = schemaOfNode(entry.id);
+  const tablesOf = schemaOfTablesNode(entry.id);
+  if (tablesOf && connectionId) {
+    return (
+      <>
+        <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema: tablesOf })} />
+        <Separator />
+        <Item label="导出模式…" onSelect={() => exportDialog.set({ connectionId, schema: tablesOf })} />
+        <Item label="刷新" onSelect={() => void refresh(connectionId, tablesOf)} />
+      </>
+    );
+  }
+  return (
+    <>
+      {schema && connectionId ? (
+        <>
+          <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema })} />
+          <Separator />
+          <Item label="刷新" onSelect={() => void refresh(connectionId, schema)} />
+          <Item label="隐藏此模式" onSelect={() => void hideSchema(connectionId, schema)} />
+          <Item label="选择显示的模式…" onSelect={() => schemaPicker.set(connectionId)} />
+          <Separator />
+          <Item label="导出模式…" onSelect={() => exportDialog.set({ connectionId, schema })} />
+          <Separator />
+        </>
+      ) : null}
+      <Item label="新建查询" onSelect={() => newQueryTab(undefined, undefined, connectionId)} />
+      <Item label="复制名称" onSelect={() => copyText(label, "名称")} />
+    </>
+  );
+}
+
+export function Sidebar() {
+  // Controlled. A folder opens by itself the first time it shows (a
+  // connection once connected, the user's own schema, table folders), and every folder while filtering; after that it is the user's.
+  const expanded = signal<string[]>([]);
+  const expandedSet = computed(() => new Set(expanded()));
+  const connectionByNode = computed(() => new Map(connections().map((c) => [connectionNodeId(c.id), c])));
+  const seen = new Set<string>();
+  effect(() => {
+    const filtering = !!filter().trim();
+    const add: string[] = [];
+    for (const connectionNode of sidebarTree()) {
+      const connectionId = connectionOfNode(connectionNode.id)!;
+      const open = sessions()[connectionId]?.state === "open";
+      const own = defaultSchemaOf(connections().find((c) => c.id === connectionId)!);
+      const visit = (key: string, id: string, byDefault: boolean) => {
+        if (filtering) add.push(id);
+        else if (!seen.has(key)) {
+          seen.add(key);
+          if (byDefault) add.push(id);
+        }
+      };
+      visit(`${connectionNode.id}:${open}`, connectionNode.id, open);
+      for (const schema of connectionNode.children ?? []) {
+        if (!schema.children) continue;
+        visit(schema.id, schema.id, schemaOfNode(schema.id) === own);
+        for (const folder of schema.children) {
+          if (folder.children) visit(folder.id, folder.id, folder.id.endsWith(".tables"));
+        }
+      }
+    }
+    if (add.length) expanded.set([...new Set([...untracked(expanded), ...add])]);
+  });
+
+  /** Opening a connection connects it; opening a schema reads its tables and views. */
+  function onExpand(ids: string[]) {
+    const opened = ids.filter((id) => !expanded().includes(id));
+    expanded.set(ids);
+    for (const id of opened) {
+      const connectionId = connectionOfNode(id);
+      if (!connectionId) continue;
+      const schema = schemaOfNode(id);
+      if (id === connectionNodeId(connectionId) && !sessions()[connectionId]) void connectFrom(id, connectionId);
+      else if (schema && !schemaObjects()[`${connectionId}/${schema}`]) void loadSchemaObjects(connectionId, schema);
+    }
+  }
+
+  /**
+   * Connects for a connection row being opened. Cancelling the password
+   * folds it again, so opening it next time asks again; a failure stays open
+   * to show its message.
+   */
+  async function connectFrom(id: string, connectionId: string) {
+    const ok = await connect(connectionId);
+    if (ok) expanded.set([...new Set([...expanded(), id])]);
+    else if (!sessions()[connectionId]) expanded.set(expanded().filter((x) => x !== id));
+  }
+
+  /** A double click (or Return): opens a table, connects a connection (or its 未连接 row). */
+  function onAction(id: string) {
+    const connectionId = connectionOfNode(id);
+    if (connectionId && isHiddenSchemasNode(id)) {
+      schemaPicker.set(connectionId);
+      return;
+    }
+    if (connectionId && isHintNode(id) && sessions()[connectionId]?.state !== "open") {
+      void connectFrom(connectionNodeId(connectionId), connectionId);
+      return;
+    }
+    if (connectionId && id === connectionNodeId(connectionId)) {
+      if (sessions()[connectionId]?.state !== "open") void connectFrom(id, connectionId);
+      return;
+    }
+    openTable(id, "data");
+  }
+
+  // The open table's row is the selected one, so the tree shows where a tab comes from.
+  effect(() => {
+    const tab = activeTab();
+    if (tab?.kind !== "table" || !tab.object || !tab.connectionId) return;
+    const { schema, name, view } = tab.object;
+    selectNode(`${connectionNodeId(tab.connectionId)}/${schema}.${view ? "view" : "table"}.${name}`);
+  });
+
+  const renderRow = (entry: TreeEntry) => {
+    const connection = entry.depth === 0 ? connectionByNode().get(entry.id) ?? null : null;
+    return (
+      <ContextMenu
+        popupClass="min-w-44 p-1 rounded-(--radius-panel) bg-popover border border-border shadow-lg"
+        onOpenChange={({ open }) => open && selectNode(entry.id)}
+        trigger={
+          <View class="flex-row items-center gap-1.5 h-7 pr-2" style={{ paddingLeft: 4 + entry.depth * 14 }}>
+            <View class="w-3 items-center">
+              {entry.folder ? (
+                // Read inside JSX so the chevron follows `expanded` as it changes.
+                <Icon name={expandedSet().has(entry.id) ? "chevron-down" : "chevron-right"} size={11} />
+              ) : null}
+            </View>
+            {isHintNode(entry.id) ? (
+              <Text
+                class={
+                  entry.label.startsWith("连接失败")
+                    ? "flex-1 text-ui-sm text-destructive line-clamp-1"
+                    : "flex-1 text-ui-sm italic text-muted-foreground line-clamp-1"
+                }
+              >
+                {entry.label.startsWith("连接失败") ? `${entry.label}（双击重试）` : entry.label}
+              </Text>
+            ) : (
+              <>
+                <Icon name={iconOf(entry)} size={14} tone={entry.depth === 0 ? "primary" : "muted-foreground"} />
+                <Text
+                  class={
+                    entry.depth === 0
+                      ? "flex-1 text-ui font-medium text-sidebar-foreground line-clamp-1"
+                      : "flex-1 text-ui text-sidebar-foreground line-clamp-1"
+                  }
+                >
+                  {entry.label}
+                </Text>
+              </>
+            )}
+            {connection ? (
+              <View class="flex-row items-center gap-1">
+                {connection.environment ? (
+                  <Badge tone={ENVIRONMENT_META[connection.environment].tone} label={ENVIRONMENT_META[connection.environment].label} />
+                ) : null}
+                {connection.readOnly || (connection.config.kind === "sqlite" && connection.config.readOnly) ? (
+                  <Badge tone="warning" label="只读" />
+                ) : null}
+                <Dot
+                  tone={
+                    ({ open: "success", error: "danger", connecting: "warning" } as const)[sessions()[connection.id]?.state as "open"] ?? "neutral"
+                  }
+                />
+                <View class="px-1.5 h-[17px] justify-center rounded bg-muted border border-border/60">
+                  <Text class="text-ui-xs text-muted-foreground">{KIND_LABELS[connection.config.kind]}</Text>
+                </View>
+              </View>
+            ) : null}
+          </View>
+        }
+      >
+        <RowMenu entry={entry} />
+      </ContextMenu>
+    );
+  };
+
+  const openConnectionIds = () => connections().filter((c) => sessions()[c.id]?.state === "open").map((c) => c.id);
+
+  return (
+    <View class="flex-1 bg-sidebar">
+      <View class="flex-row items-center gap-1 px-2.5 pt-2 pb-1">
+        <Text class="flex-1 text-ui-xs font-medium text-muted-foreground">
+          {connections().length ? `连接 (${connections().length})` : "连接"}
+        </Text>
+        {openConnectionIds().length ? (
+          <IconButton
+            icon="refresh"
+            label="刷新已连接的数据库"
+            size="sm"
+            tone="muted-foreground"
+            onPress={() => openConnectionIds().forEach((id) => void refresh(id))}
+          />
+        ) : null}
+        <IconButton
+          icon="plus"
+          label="新建连接"
+          accessibilityLabel="侧边栏新建连接"
+          size="sm"
+          tone="muted-foreground"
+          onPress={openNewConnection}
+        />
+      </View>
+      <View class="px-2 pb-1">
+        <SearchField label="筛选对象" placeholder="筛选表和视图" clearLabel="清除筛选" value={filter()} onChange={(v) => filter.set(v)} />
+      </View>
+      {connections().length === 0 ? (
+        <Empty icon="database" title="还没有数据库连接" detail="添加一个连接，开始浏览表和数据">
+          <Button label="新建连接" accessibilityLabel="添加第一个连接" icon="plus" variant="primary" onPress={openNewConnection} />
+        </Empty>
+      ) : (
+        <Tree
+          class="flex-1"
+          listClass="px-1 py-1"
+          itemClass="rounded-(--radius) transition-colors duration-100 hover:bg-sidebar-accent/50 selected:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/40"
+          accessibilityLabel="数据库对象"
+          items={sidebarTree()}
+          expanded={expanded()}
+          onExpandedChange={({ expanded: ids }) => onExpand(ids)}
+          selected={selectedNodeId()}
+          onSelectedChange={({ selected }) => {
+            // The 另有 N 个模式未显示 row is an action, not a place.
+            if (isHiddenSchemasNode(selected)) {
+              schemaPicker.set(connectionOfNode(selected));
+              return;
+            }
+            selectNode(selected);
+          }}
+          onAction={({ id }) => onAction(id)}
+          renderItem={renderRow}
+          empty={<Text class="text-ui-sm text-muted-foreground p-3">{`没有匹配「${filter()}」的对象`}</Text>}
+        />
+      )}
+    </View>
+  );
+}

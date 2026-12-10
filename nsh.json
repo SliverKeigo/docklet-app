@@ -1,0 +1,32 @@
+{
+  "name": "Docklet",
+  "id": "com.example.docklet",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "docklet-native": {
+      "path": "ext/docklet-native"
+    }
+  },
+  "theme": "theme.json",
+  "tailwind": {
+    "fontSize": {
+      "ui": [
+        13,
+        1.38
+      ],
+      "ui-sm": [
+        12,
+        1.33
+      ],
+      "ui-xs": [
+        11,
+        1.27
+      ],
+      "title": [
+        15,
+        1.33
+      ]
+    }
+  }
+}

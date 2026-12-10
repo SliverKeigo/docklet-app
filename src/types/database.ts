@@ -1,0 +1,251 @@
+// The JSON shapes `docklet-native` returns, mirroring `docklet-driver-api`.
+// TSX never sees Rust types; only these DTOs cross the boundary.
+
+export type DatabaseKind = "sqlite" | "postgres" | "mysql" | "oracle";
+
+export type SslMode = "disable" | "prefer" | "require";
+
+export type ConnectionConfig =
+  | { kind: "sqlite"; path: string; readOnly?: boolean }
+  | { kind: "postgres"; host: string; port: number; database: string; user: string; sslMode?: SslMode }
+  | { kind: "mysql"; host: string; port: number; database: string | null; user: string; sslMode?: SslMode }
+  | { kind: "oracle"; host: string; port: number; serviceName: string; connectBy?: OracleConnectBy; user: string; sslMode?: SslMode };
+
+/** How an Oracle config names its database; `serviceName` holds the SID with `"sid"`. */
+export type OracleConnectBy = "serviceName" | "sid";
+
+export interface ConnectionSummary {
+  id: string;
+  kind: DatabaseKind;
+  serverVersion: string | null;
+}
+
+export interface SchemaInfo {
+  name: string;
+}
+
+export type ObjectKind = "table" | "view";
+
+export interface TableInfo {
+  schema: string;
+  name: string;
+  kind: ObjectKind;
+}
+
+export interface ColumnInfo {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  primaryKey: boolean;
+  defaultValue: string | null;
+  comment?: string | null;
+}
+
+export interface IndexColumn {
+  name: string;
+  descending: boolean;
+  /** `name` is an expression (a function-based index), not a column. */
+  expression: boolean;
+}
+
+export interface IndexInfo {
+  name: string;
+  columns: IndexColumn[];
+  unique: boolean;
+  indexType: string;
+  status: string;
+  /** The primary key or unique constraint it enforces. */
+  constraint: string | null;
+}
+
+export type ConstraintKind = "primaryKey" | "unique" | "check" | "foreignKey";
+
+export interface ForeignKeyTarget {
+  schema: string;
+  table: string;
+  columns: string[];
+  onDelete: string;
+}
+
+export interface ConstraintInfo {
+  name: string;
+  kind: ConstraintKind;
+  columns: string[];
+  enabled: boolean;
+  validated: boolean;
+  generatedName: boolean;
+  condition: string | null;
+  references: ForeignKeyTarget | null;
+}
+
+/** Another table's foreign key pointing at this one. */
+export interface ReferencingKey {
+  name: string;
+  schema: string;
+  table: string;
+  columns: string[];
+  referencedColumns: string[];
+  onDelete: string;
+  enabled: boolean;
+}
+
+export interface TriggerInfo {
+  name: string;
+  timing: string;
+  event: string;
+  enabled: boolean;
+  source: string;
+}
+
+export interface TableStats {
+  numRows: number | null;
+  sizeBytes: number | null;
+  tablespace: string | null;
+  partitioned: boolean;
+  temporary: boolean;
+  created: string | null;
+  lastDdl: string | null;
+  lastAnalyzed: string | null;
+}
+
+export interface TableDetails {
+  comment: string | null;
+  indexes: IndexInfo[];
+  constraints: ConstraintInfo[];
+  referencedBy: ReferencingKey[];
+  triggers: TriggerInfo[];
+  stats: TableStats;
+  viewQuery: string | null;
+}
+
+export interface TableDescription {
+  table: TableInfo;
+  columns: ColumnInfo[];
+}
+
+export interface QueryRequest {
+  queryId: string;
+  sql: string;
+  maxRows: number;
+  allowMutation?: boolean;
+}
+
+export interface QueryColumn {
+  name: string;
+  dataType: string;
+}
+
+export type Value =
+  | { type: "null" }
+  | { type: "bool"; value: boolean }
+  | { type: "int"; value: number }
+  | { type: "float"; value: number }
+  | { type: "text"; value: string }
+  | { type: "bytes"; value: number[] };
+
+/** A setting a driver's manifest declares; it reaches the driver process as `env`. */
+export interface DriverSetting {
+  key: string;
+  label: string;
+  env: string;
+  type: "text" | "directory";
+  hint: string;
+}
+
+export type DriverStatus = "ready" | "disabled" | "incompatible" | "missing" | "duplicate";
+
+/** An installed driver: its manifest, where it is, and how the user set it. */
+export interface DriverInfo {
+  id: string;
+  kind: DatabaseKind;
+  name: string;
+  description: string;
+  version: string;
+  apiVersion: string;
+  executable: string;
+  settings: DriverSetting[];
+  dir: string;
+  enabled: boolean;
+  status: DriverStatus;
+  values: Record<string, string>;
+}
+
+/** A driver Docklet can download: from the built-in registry, as new as its latest release. */
+export interface CatalogEntry {
+  id: string;
+  kind: DatabaseKind;
+  name: string;
+  description: string;
+  version: string;
+  apiVersion: string;
+  repository: string;
+  /** It has a package this machine and this Docklet can run. */
+  available: boolean;
+}
+
+/** What `drivers.updateAll` did. */
+export interface DriverUpdateReport {
+  updated: { id: string; name: string; version: string }[];
+  /** Drivers with a later release left alone: connections are open through them. */
+  busy: string[];
+  failed: string[];
+}
+
+/** What `drivers.ensure` installed. */
+export interface DriverManifest {
+  id: string;
+  kind: DatabaseKind;
+  name: string;
+  version: string;
+}
+
+export interface DriverCheck {
+  ok: boolean;
+  message: string;
+}
+
+export interface QueryResult {
+  queryId: string;
+  columns: QueryColumn[];
+  rows: Value[][];
+  rowsAffected: number | null;
+  truncated: boolean;
+  elapsedMs: number;
+  /** Paged results (`executePaged`): all the rows, of which `rows` are the first; the rest come from `fetchRows`. */
+  totalRows?: number;
+  /** A transaction is open after it: its changes wait for commit or rollback. */
+  inTransaction?: boolean;
+}
+
+export type DatabaseError =
+  | { code: "unsupported"; kind: DatabaseKind; operation: string }
+  | { code: "invalidConfig"; message: string }
+  | { code: "connectionFailed"; message: string }
+  | { code: "authenticationFailed" }
+  | { code: "unknownConnection"; connection: string }
+  | { code: "unknownQuery"; query: string }
+  | { code: "query"; message: string; sqlState: string | null }
+  | { code: "mutationNotConfirmed" }
+  | { code: "cancelled"; query: string }
+  | { code: "internal"; message: string };
+
+export interface NativeHealth {
+  status: "ok";
+  nativeVersion: string;
+  driverApiVersion: string;
+  drivers: DatabaseKind[];
+}
+
+/** An object of a schema an export can write; `kind` as the database names it (`TABLE`, `PACKAGE`). */
+export interface SchemaObject {
+  kind: string;
+  name: string;
+  /** Tables: the tables of the same schema its foreign keys point to. */
+  references: string[];
+}
+
+/** An object's DDL for an export script, a table's foreign keys apart. */
+export interface ExportedDdl {
+  ddl: string;
+  foreignKeys: string;
+}

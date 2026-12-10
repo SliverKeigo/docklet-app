@@ -1,0 +1,5 @@
+.nsh/
+target/
+ext/docklet-native/target/
+.DS_Store
+*.log

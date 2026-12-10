@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "docklet-native",
+      "version": "0.1.0",
+      "path": "ext/docklet-native",
+      "module": "docklet-native"
+    }
+  ]
+}
