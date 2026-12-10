@@ -167,6 +167,19 @@ jobs:
             --app-version $version `
             -o $outDir
 
+          $targetExe = "packages\Docklet-$version-windows-x64-setup.exe"
+          $existingExe = Get-ChildItem -Path $outDir -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $existingExe) {
+            $existingExe = Get-ChildItem -Path $outDir -Filter '*.exe' | Select-Object -First 1
+          }
+          if ($existingExe) {
+            Copy-Item $existingExe.FullName $targetExe
+          } else {
+            Write-Error "Windows setup .exe installer not found under $outDir"
+            Get-ChildItem -Path $outDir -Recurse | Format-Table FullName, Length
+            exit 1
+          }
+
           $targetZip = "packages\Docklet-$version-windows-x64.zip"
           $existingZip = Get-ChildItem -Path $outDir -Filter '*.zip' | Select-Object -First 1
           if ($existingZip) {
@@ -180,7 +193,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: docklet-windows-x64
-          path: packages/*.zip
+          path: packages/*
 
   release:
     name: Publish GitHub Release

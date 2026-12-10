@@ -107,8 +107,8 @@ fn preferred_suffixes() -> &'static [&'static str] {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => &["macos-arm64.dmg", "macos-arm64.zip"],
         ("macos", "x86_64") => &["macos-x86_64.dmg", "macos-x86_64.zip"],
-        ("windows", "x86_64") => &["windows-x64.zip"],
-        ("windows", "aarch64") => &["windows-arm64.zip", "windows-x64.zip"],
+        ("windows", "x86_64") => &["windows-x64-setup.exe", "windows-x64.msi", "windows-x64.zip"],
+        ("windows", "aarch64") => &["windows-arm64-setup.exe", "windows-x64-setup.exe", "windows-arm64.zip", "windows-x64.zip"],
         _ => &[],
     }
 }
@@ -300,10 +300,27 @@ pub fn open_installer(path: &str) -> Result<(), DatabaseError> {
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", target.display()))
-            .spawn()
-            .map_err(|e| internal(format!("无法打开安装包所在目录：{e}")))?;
+        let ext = target
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "exe" {
+            std::process::Command::new(&target)
+                .spawn()
+                .map_err(|e| internal(format!("无法启动安装程序：{e}")))?;
+        } else if ext == "msi" {
+            std::process::Command::new("msiexec")
+                .arg("/i")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| internal(format!("无法启动 MSI 安装程序：{e}")))?;
+        } else {
+            std::process::Command::new("explorer")
+                .arg(format!("/select,{}", target.display()))
+                .spawn()
+                .map_err(|e| internal(format!("无法打开安装包所在目录：{e}")))?;
+        }
         Ok(())
     }
     #[cfg(all(not(target_os = "macos"), not(windows)))]

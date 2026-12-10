@@ -691,7 +691,7 @@ function formatBytes(bytes: number): string {
 }
 
 function UpdateSection() {
-  const currentVersion = appInfo().version ?? "0.1.0";
+  const currentVersion = appInfo().version ?? "0.1.1";
   const checking = signal(false);
   const result = signal<AppUpdateCheck | null>(null);
   const checkError = signal<string | null>(null);
