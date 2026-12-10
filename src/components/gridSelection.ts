@@ -9,7 +9,7 @@ import { type CopyFormat, COPY_FORMATS, formatRows } from "../state/copyFormats"
 import { type CellRange, cellText, rangeText, wholeRows } from "../state/gridText";
 import { errorText } from "../state/live";
 import { status } from "../state/store";
-import type { QueryColumn, Value } from "../types/database";
+import type { DatabaseKind, QueryColumn, Value } from "../types/database";
 
 export interface GridData {
   columns: QueryColumn[];
@@ -21,6 +21,8 @@ export interface GridData {
   load?: (top: number, bottom: number) => Promise<Value[][]>;
   /** The table INSERT statements name. */
   table?: string | null;
+  /** Database dialect for INSERT statement quoting and literals. */
+  dialect?: DatabaseKind;
 }
 
 /**
@@ -101,7 +103,7 @@ export function gridSelection(data: () => GridData, lead = 0, enabled?: () => bo
       const rows = (await rowsOf(r)).map((row) => row.slice(r.left, r.right + 1));
       const columns = data().columns.slice(r.left, r.right + 1);
       const label = COPY_FORMATS.find((f) => f.format === format)?.label ?? format;
-      void copyText(formatRows(format, columns, rows, data().table ?? undefined), ` ${rows.length} 行（${label}）`);
+      void copyText(formatRows(format, columns, rows, data().table ?? undefined, data().dialect), ` ${rows.length} 行（${label}）`);
     } catch (error) {
       status.set(`复制失败：${errorText(error)}`);
     }

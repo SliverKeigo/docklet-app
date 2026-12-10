@@ -1,15 +1,16 @@
 // A cell's whole value (double click, or Return on a selected cell): long
-// text, JSON and multi-line values the grid cuts to one line. With `onSave`
-// the value is edited (or set to NULL) and staged; without it, read-only.
-import { keymap, signal, Text, View } from "nsh";
+// text, JSON and multi-line values the grid cuts to one line. Detects JSON
+// automatically for pretty-printing, minifying and syntax validation.
+import { computed, keymap, signal, Text, View } from "nsh";
 import { Editor } from "nsh/base";
+import { appearance, editorLineHeightPx } from "../state/appearance";
 import { copyText } from "../state/commands";
 import { cellText } from "../state/gridText";
 import type { QueryColumn, Value } from "../types/database";
 import type { Typed } from "../sql/edits";
 import { Button } from "../ui/Button";
-import { CheckField } from "../ui/form";
-import { Empty, Panel } from "../ui/surface";
+import { CheckField, Segmented } from "../ui/form";
+import { Badge, Empty, Panel } from "../ui/surface";
 
 export interface ViewedCell {
   column: QueryColumn;
@@ -18,14 +19,20 @@ export interface ViewedCell {
   row: number;
 }
 
-/** JSON is shown indented; anything else as it is. */
-function pretty(text: string): string {
+/** Checks whether `text` looks like JSON and parses it when valid. */
+export function inspectJson(text: string): { looksJson: boolean; valid: boolean; pretty?: string; compact?: string; error?: string } {
   const t = text.trim();
-  if (!(t.startsWith("{") || t.startsWith("["))) return text;
+  if (!(t.startsWith("{") || t.startsWith("["))) return { looksJson: false, valid: false };
   try {
-    return JSON.stringify(JSON.parse(t), null, 2);
-  } catch {
-    return text;
+    const parsed = JSON.parse(t);
+    return {
+      looksJson: true,
+      valid: true,
+      pretty: JSON.stringify(parsed, null, 2),
+      compact: JSON.stringify(parsed),
+    };
+  } catch (err) {
+    return { looksJson: true, valid: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -41,8 +48,10 @@ export function ValueViewer(props: {
 }) {
   const { column, value, row } = props.cell;
   const isNull = value.type === "null";
-  const text = isNull ? "" : pretty(cellText(value));
-  const length = isNull ? 0 : cellText(value).length;
+  const raw = isNull ? "" : cellText(value);
+  const json = inspectJson(raw);
+  const viewMode = signal<"pretty" | "raw">(json.valid ? "pretty" : "raw");
+  const shown = () => (viewMode() === "pretty" && json.pretty ? json.pretty : raw);
 
   keymap.bind({ escape: props.onClose }, { when: "always" });
 
@@ -52,45 +61,73 @@ export function ValueViewer(props: {
     <Panel
       label="查看值"
       title={column.name}
-      subtitle={`${column.dataType} · 第 ${row} 行 · ${isNull ? "NULL" : `${length} 个字符`}`}
+      subtitle={`${column.dataType} · 第 ${row} 行 · ${isNull ? "NULL" : `${raw.length} 个字符`}`}
       width="lg"
-      height="h-[440px]"
+      height="h-[460px]"
       onClose={props.onClose}
       footerStart={
-        props.onFilter ? (
-          <Button
-            label={isNull ? "筛选为空" : "筛选此值"}
-            icon="filter"
-            variant="ghost"
-            onPress={() => {
-              props.onFilter!();
-              props.onClose();
-            }}
-          />
-        ) : undefined
+        <View class="flex-row items-center gap-2">
+          {props.onFilter ? (
+            <Button
+              label={isNull ? "筛选为空" : "筛选此值"}
+              icon="filter"
+              variant="ghost"
+              onPress={() => {
+                props.onFilter!();
+                props.onClose();
+              }}
+            />
+          ) : null}
+          {json.valid ? <Badge tone="signal" label="JSON" /> : null}
+        </View>
       }
       footer={
         <>
-          <Button label="复制" icon="copy" disabled={isNull} onPress={() => void copyText(cellText(value), "值")} />
+          {json.valid ? (
+            <Button
+              label="复制格式化 JSON"
+              icon="copy"
+              variant="ghost"
+              onPress={() => void copyText(json.pretty!, "格式化 JSON")}
+            />
+          ) : null}
+          <Button label="复制" icon="copy" disabled={isNull} onPress={() => void copyText(raw, "值")} />
           <Button label="关闭" variant="primary" onPress={props.onClose} />
         </>
       }
     >
-      {isNull ? (
-        <Empty title="NULL" detail="这个单元格没有值" />
-      ) : (
-        <Editor
-          class="flex-1 bg-background border-t border-border"
-          accessibilityLabel="值"
-          readOnly
-          softWrap
-          highlighting={false}
-          fontSize={12}
-          lineHeight={18}
-          classes={{ content: "px-4 pt-2 font-mono", selection: "bg-signal/25" }}
-          value={text}
-        />
-      )}
+      <View class="flex-1">
+        {json.valid ? (
+          <View class="flex-row items-center justify-between px-4 h-9 border-t border-border bg-muted/40">
+            <Text class="text-ui-xs text-muted-foreground">已自动识别 JSON 内容</Text>
+            <Segmented<"pretty" | "raw">
+              label="JSON 显示格式"
+              value={viewMode()}
+              options={[
+                { value: "pretty", label: "格式化" },
+                { value: "raw", label: "原始文本" },
+              ]}
+              onChange={(m) => viewMode.set(m)}
+            />
+          </View>
+        ) : null}
+        {isNull ? (
+          <Empty title="NULL" detail="这个单元格没有值" />
+        ) : (
+          <Editor
+            class="flex-1 bg-background border-t border-border"
+            accessibilityLabel="值"
+            readOnly
+            softWrap
+            highlighting={false}
+            fontFamily={appearance().editorFont}
+            fontSize={appearance().editorFontSize}
+            lineHeight={editorLineHeightPx()}
+            classes={{ content: "px-4 pt-2 font-mono", selection: "bg-signal/25" }}
+            value={shown()}
+          />
+        )}
+      </View>
     </Panel>
   );
 }
@@ -104,8 +141,10 @@ function ValueEditor(props: {
 }) {
   const { column, value, row } = props.cell;
   const start: Typed = props.staged !== undefined ? props.staged : value.type === "null" ? null : cellText(value);
-  const draft = signal(start ?? "");
+  const initialJson = start ? inspectJson(start) : { looksJson: false, valid: false };
+  const draft = signal(initialJson.valid && initialJson.pretty ? initialJson.pretty : (start ?? ""));
   const isNull = signal(start === null);
+  const jsonInfo = computed(() => (isNull() ? { looksJson: false, valid: false } : inspectJson(draft())));
   const typed = (): Typed => (isNull() ? null : draft());
   const error = () => props.validate?.(typed()) ?? null;
   const save = () => {
@@ -121,7 +160,7 @@ function ValueEditor(props: {
       title={column.name}
       subtitle={`${column.dataType} · 第 ${row} 行 · 确定后加入待写入修改，点底部「写入数据库」才会生效`}
       width="lg"
-      height="h-[440px]"
+      height="h-[460px]"
       onClose={props.onClose}
       footerStart={
         <View class="flex-row items-center gap-3">
@@ -137,6 +176,30 @@ function ValueEditor(props: {
       }
     >
       <View class="flex-1">
+        {!isNull() && jsonInfo().looksJson ? (
+          <View class="flex-row items-center gap-2 px-4 h-9 border-t border-border bg-muted/40">
+            <Badge tone={jsonInfo().valid ? "success" : "danger"} label={jsonInfo().valid ? "JSON 有效" : "JSON 语法错误"} />
+            {jsonInfo().error ? (
+              <Text class="flex-1 text-ui-xs text-destructive line-clamp-1">{jsonInfo().error!}</Text>
+            ) : (
+              <View class="flex-1" />
+            )}
+            <Button
+              label="格式化 JSON"
+              variant="ghost"
+              size="sm"
+              disabled={!jsonInfo().valid}
+              onPress={() => jsonInfo().pretty && draft.set(jsonInfo().pretty!)}
+            />
+            <Button
+              label="压缩 JSON"
+              variant="ghost"
+              size="sm"
+              disabled={!jsonInfo().valid}
+              onPress={() => jsonInfo().compact && draft.set(jsonInfo().compact!)}
+            />
+          </View>
+        ) : null}
         {isNull() ? (
           <Empty title="NULL" detail="取消勾选「设为 NULL」后可输入值" />
         ) : (
@@ -146,8 +209,9 @@ function ValueEditor(props: {
             softWrap
             autoFocus
             highlighting={false}
-            fontSize={12}
-            lineHeight={18}
+            fontFamily={appearance().editorFont}
+            fontSize={appearance().editorFontSize}
+            lineHeight={editorLineHeightPx()}
             classes={{ content: "px-4 pt-2 font-mono", selection: "bg-signal/25" }}
             value={draft()}
             onChange={({ value }) => draft.set(value)}

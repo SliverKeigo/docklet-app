@@ -1,5 +1,5 @@
-import { cleanup, computed, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
-import { DataTable, type DataTableContextMenu, type DataTableRef } from "nsh/base";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Button as BaseButton, DataTable, type DataTableContextMenu, type DataTableRef } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { columnKind } from "../sql/select";
 import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults } from "../state/commands";
@@ -7,12 +7,12 @@ import { sourceTable } from "../state/copyFormats";
 import { pageable } from "../sql/paging";
 import { cellText } from "../state/gridText";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
-import { activeTab, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
+import { activeTab, connectionKindOf, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
 import type { ScriptStep } from "../types/app";
 import { errorText } from "../state/live";
 import { native } from "../state/native";
-import type { QueryResult, Value } from "../types/database";
+import type { DatabaseKind, QueryResult, Value } from "../types/database";
 import { gridSelection } from "./gridSelection";
 import { FindBar, gridFind } from "./FindBar";
 import { Dot, Empty, GRID_CLASSES, GRID_FONT_SIZE, GRID_ROW_HEIGHT, Notice, NUMERIC_CELL, ToolbarSeparator } from "../ui/surface";
@@ -69,10 +69,12 @@ const ROW_NUMBER = 1;
 /** Rows fetched around the ones in view, above and below, so a scroll rarely waits. */
 const WINDOW_MARGIN = 300;
 
-function ResultTable(props: { result: QueryResult; sql: string; paged?: boolean; footer?: JSX.Element }) {
-  const total = props.result.totalRows ?? props.result.rows.length;
+function ResultTable(props: { result: QueryResult; sql: string; dialect: DatabaseKind; paged?: boolean; footer?: JSX.Element }) {
+  const initialResult = props.result;
+  const currentResult = () => props.result ?? initialResult;
+  const total = initialResult.totalRows ?? initialResult.rows.length;
   // The rows JS holds: a window of a paged result, the rest stay native.
-  const loaded = signal<{ start: number; rows: Value[][] }>({ start: 0, rows: props.result.rows });
+  const loaded = signal<{ start: number; rows: Value[][] }>({ start: 0, rows: initialResult.rows });
   // By row number, holes where nothing is loaded: selection, find and menus read it.
   const rows = computed(() => {
     const window = loaded();
@@ -90,13 +92,13 @@ function ResultTable(props: { result: QueryResult; sql: string; paged?: boolean;
   async function showRows(range: { start: number; end: number }) {
     inView = range;
     const window = loaded();
-    if (total <= props.result.rows.length) return;
+    if (total <= initialResult.rows.length) return;
     if (covers({ start: window.start, end: window.start + window.rows.length }, range)) return;
     if (fetching && covers(fetching, range)) return;
     const wanted = { start: Math.max(0, range.start - WINDOW_MARGIN), end: Math.min(total, range.end + WINDOW_MARGIN) };
     fetching = wanted;
     try {
-      const rows = await native.fetchRows(props.result.queryId, wanted.start, wanted.end);
+      const rows = await native.fetchRows(initialResult.queryId, wanted.start, wanted.end);
       if (fetching === wanted) fetching = null;
       // Taken unless the view moved past it meanwhile; then a fetch for there is under way.
       if (covers(wanted, inView) || !fetching) loaded.set({ start: wanted.start, rows });
@@ -107,11 +109,12 @@ function ResultTable(props: { result: QueryResult; sql: string; paged?: boolean;
   }
   const cells = gridSelection(
     () => ({
-      columns: props.result.columns,
+      columns: currentResult().columns,
       rows: rows(),
       total,
-      load: total > props.result.rows.length ? (top, bottom) => native.fetchRows(props.result.queryId, top, bottom + 1) : undefined,
+      load: total > initialResult.rows.length ? (top, bottom) => native.fetchRows(initialResult.queryId, top, bottom + 1) : undefined,
       table: sourceTable(props.sql),
+      dialect: props.dialect,
     }),
     ROW_NUMBER,
     () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() === "result",
@@ -421,17 +424,52 @@ export function ResultGrid() {
   // A computed: editing the SQL changes the tab but not its run, and must
   // not rebuild the grid.
   const run = computed(() => queryTab()?.run ?? null);
+  const multiResults = computed(() => run()?.results ?? null);
+  const selectedSet = signal(0);
+  effect(() => {
+    const sets = multiResults();
+    selectedSet.set(sets ? sets.length - 1 : 0);
+  });
+  const activeEntry = computed(() => {
+    const sets = multiResults();
+    if (!sets?.length) return null;
+    return sets[Math.min(selectedSet(), sets.length - 1)] ?? sets[0];
+  });
   // What the body shows; a count arriving changes the run, not these, and
   // must not rebuild the grid (and drop its selection).
-  const result = computed(() => run()?.result ?? null);
+  const result = computed(() => activeEntry()?.result ?? run()?.result ?? null);
   const error = computed(() => run()?.error ?? null);
-  const sql = computed(() => run()?.sql ?? "");
+  const sql = computed(() => activeEntry()?.sql ?? run()?.sql ?? "");
   const hasRun = computed(() => run() != null);
-  const paged = computed(() => run()?.page != null);
+  const paged = computed(() => !activeEntry() && run()?.page != null);
 
   return (
     <View class="flex-1 bg-background">
       <ResultHeader />
+      {resultPane() === "result" && multiResults() ? (
+        <View class="flex-row items-center gap-1 px-2 h-7 border-b border-border bg-muted/40">
+          {multiResults()!.map((entry, idx) => {
+            const active = () => selectedSet() === idx;
+            const rows = entry.result.totalRows ?? entry.result.rows.length;
+            return (
+              <BaseButton
+                accessibilityLabel={`结果集 ${idx + 1}`}
+                tooltip={entry.sql.replace(/\s+/g, " ").slice(0, 140)}
+                class={`px-2 h-5 justify-center rounded transition-colors duration-100 ${
+                  active()
+                    ? "bg-background border border-border shadow-2xs"
+                    : "hover:bg-background/60"
+                }`}
+                onPress={() => selectedSet.set(idx)}
+              >
+                <Text class={active() ? "text-ui-xs font-medium text-foreground" : "text-ui-xs text-muted-foreground"}>
+                  {`结果 ${idx + 1} (${rows} 行)`}
+                </Text>
+              </BaseButton>
+            );
+          })}
+        </View>
+      ) : null}
       <View class={queryTab()?.running ? "h-[2px] bg-signal transition-colors duration-150" : "h-[2px] bg-transparent transition-colors duration-150"} />
       {resultPane() === "message" ? (
         <View class="flex-1 p-4 gap-3">
@@ -479,7 +517,7 @@ export function ResultGrid() {
           detail={sql().length > 120 ? `${sql().slice(0, 120)}…` : sql()}
         />
       ) : (
-        <ResultTable result={result()!} sql={sql()} paged={paged()} footer={<Pager />} />
+        <ResultTable result={result()!} sql={sql()} dialect={connectionKindOf(queryTab()?.connectionId)} paged={paged()} footer={<Pager />} />
       )}
     </View>
   );

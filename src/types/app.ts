@@ -81,6 +81,8 @@ export interface QueryRun {
   sql: string;
   /** A script run: every statement and what became of it. */
   steps?: ScriptStep[];
+  /** Multiple tabular result sets produced by a multi-statement script run. */
+  results?: { sql: string; result: QueryResult }[];
   result: QueryResult | null;
   error: string | null;
   /** A paged SELECT: the page shown, its size, and whether a next page exists. */

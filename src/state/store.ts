@@ -1,7 +1,8 @@
 // App state as signals. Saved connections and their passwords are kept by the
 // native vault (the local docklet.db).
 import { computed, signal } from "nsh";
-import type { ObjectNode, QueryRun, SavedConnection } from "../types/app";
+import type { ConnectionEnvironment, ObjectNode, QueryRun, SavedConnection } from "../types/app";
+import { restoreWorkspace, scheduleWorkspaceSave } from "./session";
 import type { ColumnInfo, DatabaseKind } from "../types/database";
 import { modifiedParts, storedName, type StructureChange } from "../sql/ddl";
 import { type DataEdits, editCount, noEdits } from "../sql/edits";
@@ -22,8 +23,11 @@ export type TablePane = "data" | "columns" | "indexes" | "constraints" | "foreig
 /** A query editor, or one table (`object`): its rows, columns and DDL. */
 export interface QueryTab {
   id: string;
-  kind: "query" | "table";
+  kind: "query" | "table" | "er";
   object: TableRef | null;
+  /** ER diagram tabs: schema being visualized and optional initial focus table. */
+  erSchema?: string;
+  erFocus?: string | null;
   /** Column changes staged in the structure tab, not yet applied to the database. */
   changes: StructureChange[];
   title: string;
@@ -54,6 +58,8 @@ export const connections = signal<SavedConnection[]>([]);
 export const selectedConnectionId = signal<string | null>(null);
 export const selectedNodeId = signal<string | null>(null);
 export const filter = signal("");
+/** Filters the sidebar connection list by environment tag (`"all"` shows every connection). */
+export const envFilter = signal<"all" | ConnectionEnvironment>("all");
 export const status = signal("");
 
 /** The settings dialog (⌘,) is open. */
@@ -64,6 +70,9 @@ export const snippetsOpen = signal(false);
 
 /** The Create Table wizard dialog is open for a schema. */
 export const createTableDialog = signal<{ connectionId: string; schema: string } | null>(null);
+
+/** The Schema Diff dialog comparing two tables across schemas or connections. */
+export const schemaDiffDialog = signal<{ connectionId: string; schema: string; table: string } | null>(null);
 
 export { driverRevision } from "./live";
 
@@ -259,7 +268,9 @@ function liveChildren(connection: SavedConnection, query: string): ObjectNode[] 
 
 export const sidebarTree = computed<ObjectNode[]>(() => {
   const query = filter().trim().toLowerCase();
-  return connections().map((connection) => ({
+  const env = envFilter();
+  const visible = env === "all" ? connections() : connections().filter((c) => c.environment === env);
+  return visible.map((connection) => ({
     id: connectionNodeId(connection.id),
     label: connection.name,
     children: liveChildren(connection, query),
@@ -330,12 +341,14 @@ export async function forgetSessionsOf(kinds: DatabaseKind[]) {
 export async function loadSavedConnections() {
   try {
     const saved = await vault.listConnections();
-    if (!saved.length) return;
-    connections.set([...saved, ...connections().filter((c) => !saved.some((s) => s.id === c.id))]);
-    selectNode(connectionNodeId(saved[0].id));
-    // The untouched first tab runs against the first saved connection.
-    const first = tabs()[0];
-    if (first && !first.connectionId && !first.sql && !first.run) updateTab(first.id, { connectionId: saved[0].id });
+    if (saved.length) {
+      connections.set([...saved, ...connections().filter((c) => !saved.some((s) => s.id === c.id))]);
+      selectNode(connectionNodeId(saved[0].id));
+      // The untouched first tab runs against the first saved connection.
+      const first = tabs()[0];
+      if (first && !first.connectionId && !first.sql && !first.run) updateTab(first.id, { connectionId: saved[0].id });
+    }
+    await restoreWorkspace();
   } catch (error) {
     status.set(`读取已保存的连接失败：${String(error)}`);
   }
@@ -345,17 +358,49 @@ export async function loadSavedConnections() {
 export async function saveConnection(connection: Omit<SavedConnection, "id"> & { id?: string }): Promise<string> {
   const id = connection.id ?? `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const existing = connections().find((c) => c.id === id);
-  const entry: SavedConnection = { id, name: connection.name, config: connection.config, ...(existing?.schemas ? { schemas: existing.schemas } : {}) };
+  const schemas = connection.schemas ?? existing?.schemas;
+  const entry: SavedConnection = {
+    id,
+    name: connection.name,
+    config: connection.config,
+    ...(schemas ? { schemas } : {}),
+    ...(connection.environment ? { environment: connection.environment } : {}),
+    ...(connection.readOnly ? { readOnly: true } : {}),
+    ...(connection.tunnel?.enabled ? { tunnel: connection.tunnel } : {}),
+  };
   if (existing) {
     connections.set(connections().map((c) => (c.id === id ? entry : c)));
-    // Another host or user means another session.
-    if (JSON.stringify(existing.config) !== JSON.stringify(entry.config)) await closeSession(id);
+    // Another host, tunnel or user means another session.
+    if (
+      JSON.stringify(existing.config) !== JSON.stringify(entry.config) ||
+      JSON.stringify(existing.tunnel ?? null) !== JSON.stringify(entry.tunnel ?? null)
+    ) {
+      await closeSession(id);
+    }
   } else {
     connections.set([entry, ...connections()]);
     selectNode(connectionNodeId(id));
   }
   await persistConnections();
   return id;
+}
+
+/** Clones an existing saved connection (without its password) and opens it for quick edits. */
+export async function duplicateConnection(id: string): Promise<string | null> {
+  const orig = connections().find((c) => c.id === id);
+  if (!orig) return null;
+  const newId = await saveConnection({
+    name: `${orig.name}（副本）`,
+    config: JSON.parse(JSON.stringify(orig.config)),
+    ...(orig.schemas ? { schemas: [...orig.schemas] } : {}),
+    ...(orig.environment ? { environment: orig.environment } : {}),
+    ...(orig.readOnly ? { readOnly: true } : {}),
+    ...(orig.tunnel?.enabled ? { tunnel: { ...orig.tunnel } } : {}),
+  });
+  const created = connections().find((c) => c.id === newId);
+  if (created) connectionDialog.set({ editing: created });
+  status.set(`已复制连接「${orig.name}」`);
+  return newId;
 }
 
 export async function deleteConnection(id: string) {
@@ -376,6 +421,7 @@ export async function deleteConnection(id: string) {
 export function updateTab(id: string, change: Partial<QueryTab>) {
   if ("sql" in change && change.sql !== undefined) sqlSignal(id, change.sql).set(change.sql);
   tabs.set(tabs().map((t) => (t.id === id ? { ...t, ...change } : t)));
+  if ("sql" in change || "title" in change || "connectionId" in change || "file" in change) scheduleWorkspaceSave();
 }
 
 export function newQueryTab(sql = "", title?: string, connectionId?: string | null) {
@@ -393,6 +439,7 @@ export function newQueryTab(sql = "", title?: string, connectionId?: string | nu
   sqlSignal(id, sql).set(sql);
   tabs.set([...tabs(), tab]);
   activeTabId.set(id);
+  scheduleWorkspaceSave();
 }
 
 /** Opens a tab that selects from the table or view of `nodeId`. */
@@ -426,6 +473,42 @@ export function openTableOf(connectionId: string | null, object: TableRef, pane:
   tabs.set([...tabs(), { id, kind: "table", object, ...tabFields(), pane, title: object.name, connectionId, sql: "" }]);
   activeTabId.set(id);
   if (connectionId) void ensureColumns(connectionId, object.schema, object.name);
+}
+
+/** Opens a table tab and immediately filters it by `filters` (used by Foreign Key jump). */
+export function openTableFiltered(connectionId: string | null, object: TableRef, filters: Filter[]) {
+  openTableOf(connectionId, object, "data");
+  const target = tabs().find(
+    (t) =>
+      t.kind === "table" &&
+      t.connectionId === connectionId &&
+      t.object?.schema === object.schema &&
+      t.object?.name === object.name,
+  );
+  if (!target) return;
+  updateTab(target.id, {
+    pane: "data",
+    filterDraft: filters,
+    dataQuery: { ...defaultTableQuery(), filters, page: 0 },
+  });
+}
+
+/** Opens (or focuses) an interactive ER diagram tab for `schema` (optionally focused on `focusTable`). */
+export function openErDiagram(connectionId: string, schema: string, focusTable: string | null = null) {
+  const existing = tabs().find(
+    (t) => t.kind === "er" && t.connectionId === connectionId && t.erSchema === schema && (t.erFocus ?? null) === focusTable,
+  );
+  if (existing) {
+    activeTabId.set(existing.id);
+    return;
+  }
+  const id = `tab-${nextTab++}`;
+  const title = focusTable ? `${focusTable} · ER` : `${schema} · ER`;
+  tabs.set([
+    ...tabs(),
+    { id, kind: "er", object: null, erSchema: schema, erFocus: focusTable, ...tabFields(), title, connectionId, sql: "" },
+  ]);
+  activeTabId.set(id);
 }
 
 export function openTableStructure(nodeId: string) {
@@ -510,6 +593,7 @@ export function closeTab(id: string) {
     const next = rest[Math.min(index, rest.length - 1)];
     activeTabId.set(next?.id ?? null);
   }
+  scheduleWorkspaceSave();
 }
 
 /** Closes every tab but `id`, keeping those with unapplied changes. */
@@ -531,6 +615,7 @@ function closeTabsWhere(close: (tab: QueryTab, index: number, list: QueryTab[]) 
   tabs.set(kept);
   if (!kept.some((t) => t.id === activeTabId())) activeTabId.set(keep);
   if (held) status.set(`${held} 个标签有未保存的修改，没有关闭`);
+  scheduleWorkspaceSave();
 }
 
 /** The connection a query tab runs against. */
@@ -545,6 +630,7 @@ export function setActiveSql(sql: string) {
   // this tab's SQL buffer, so typing never rebuilds the tab bar or toolbar.
   tab.sql = sql;
   sqlSignal(tab.id, sql).set(sql);
+  scheduleWorkspaceSave();
 }
 
 /** What the editor completes: the objects read from the database so far. */

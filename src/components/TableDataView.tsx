@@ -20,10 +20,10 @@ import {
 import { type DataEdits, editCount, editStatements, isBinary, keyId, type Typed, validateTyped, valueText } from "../sql/edits";
 import { copyText, saveDataEdits } from "../state/commands";
 import { EXPORT_FORMATS, exportTableRows } from "../state/exporting";
-import { cellFilter } from "../state/gridText";
-import { errorText } from "../state/live";
+import { cellFilter, cellText } from "../state/gridText";
+import { cachedDetails, ensureDetails, errorText } from "../state/live";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
-import { activeTabId, connectionKindOf, exportDialog, importDialog, isReadOnlyConnection, setDataEdits, setFilterDraft, setTableQuery, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
+import { activeTabId, connectionKindOf, exportDialog, importDialog, isReadOnlyConnection, openTableFiltered, setDataEdits, setFilterDraft, setTableQuery, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
 import { fetchLiveCount, fetchLivePage, getCachedPage, prefetchLivePage, setCachedPage, type TablePage } from "../state/tableData";
 import { SelectField, TextField } from "../ui/form";
 import { Button, IconButton } from "../ui/Button";
@@ -147,6 +147,8 @@ export function TableDataView(props: { tabId: string }) {
           if (page.total != null && countCache.key === cKey) countCache.total = page.total;
           setCachedPage(key, page);
           live.set({ page, loading: false, error: null });
+          // Warm foreign-key metadata in the background so right-click FK jump is instant.
+          if (!object().view) void ensureDetails(connId, schema, name);
           if (page.total != null) {
             schedulePrefetch(page, page.total);
           } else {
@@ -333,7 +335,7 @@ export function TableDataView(props: { tabId: string }) {
 
   // The page's rows only: what is selected and copied is what is shown.
   const cells = gridSelection(
-    () => ({ columns: page().columns, rows: page().rows, table: `${object().schema}.${object().name}` }),
+    () => ({ columns: page().columns, rows: page().rows, table: `${object().schema}.${object().name}`, dialect: dialect() }),
     ROW_NUMBER,
     isActiveData,
   );
@@ -484,11 +486,49 @@ export function TableDataView(props: { tabId: string }) {
       const sortBy = (descending: boolean) => update({ sort: { column: column.name, descending }, page: 0 });
       const info = columnInfo(column.name);
       const canEditCell = !!(editable() && value && event.row != null && info && !info.primaryKey && !isBinary(info.dataType) && keyOf(event.row));
+      // Foreign-key one-click jump (outgoing FK -> parent table, incoming FK -> child tables).
+      const fkItems: MenuItem[] = [];
+      const connId = tab().connectionId;
+      const detailsLoaded = connId ? cachedDetails(connId, object().schema, object().name) : null;
+      if (connId && value && value.type !== "null" && detailsLoaded?.state === "ready") {
+        const valStr = cellText(value);
+        const colUpper = column.name.toUpperCase();
+        for (const constraint of detailsLoaded.value.constraints) {
+          if (constraint.kind !== "foreignKey" || !constraint.references) continue;
+          const pos = constraint.columns.findIndex((c) => c.toUpperCase() === colUpper);
+          const targetCol = pos >= 0 ? constraint.references.columns[pos] : undefined;
+          if (!targetCol) continue;
+          const ref = constraint.references;
+          fkItems.push({
+            label: `跳转到关联表 ${ref.table} (${targetCol} = ${valStr.length > 24 ? `${valStr.slice(0, 24)}…` : valStr})`,
+            onSelect: () =>
+              openTableFiltered(connId, { schema: ref.schema, name: ref.table, view: false }, [
+                { column: targetCol, op: "=", value: valStr },
+              ]),
+          });
+        }
+        for (const rb of detailsLoaded.value.referencedBy) {
+          const pos = rb.referencedColumns.findIndex((c) => c.toUpperCase() === colUpper);
+          const childCol = pos >= 0 ? rb.columns[pos] : undefined;
+          if (!childCol) continue;
+          fkItems.push({
+            label: `查看被引用记录：${rb.table}.${childCol}`,
+            onSelect: () =>
+              openTableFiltered(connId, { schema: rb.schema, name: rb.table, view: false }, [
+                { column: childCol, op: "=", value: valStr },
+              ]),
+          });
+        }
+      }
       items.push(
         { type: "separator" },
         ...(value
           ? [{ label: canEditCell ? "编辑此单元格…" : "查看完整值…", onSelect: () => viewCell(event.row, event.column) }]
           : []),
+        ...(canEditCell && info!.nullable && value!.type !== "null" && event.row != null
+          ? [{ label: "设为 NULL", onSelect: () => stage(event.row!, index, null) }]
+          : []),
+        ...(fkItems.length ? [{ type: "separator" as const }, ...fkItems] : []),
         ...(editable() && event.row != null
           ? [{ label: selectionDeleted() ? "取消删除选中行" : "标记删除选中行", onSelect: deleteSelected }]
           : []),

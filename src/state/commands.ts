@@ -212,10 +212,18 @@ export async function confirmMutation(connectionId: string, sql: string): Promis
 /** Rows a query hands JS at first; the grid fetches the others as it scrolls to them. */
 const FIRST_ROWS = 200;
 
-/** Drops the native rows of a tab's last result. */
+/** Drops the native rows of a tab's last result(s). */
 function releaseRun(tabId: string) {
-  const result = tabs().find((t) => t.id === tabId)?.run?.result;
-  if (result?.totalRows != null && result.totalRows > result.rows.length) native.releaseResult(result.queryId);
+  const run = tabs().find((t) => t.id === tabId)?.run;
+  if (!run) return;
+  const seen = new Set<string>();
+  const drop = (result: QueryResult | null | undefined) => {
+    if (!result || seen.has(result.queryId)) return;
+    seen.add(result.queryId);
+    if (result.totalRows != null && result.totalRows > result.rows.length) native.releaseResult(result.queryId);
+  };
+  drop(run.result);
+  if (run.results) for (const item of run.results) drop(item.result);
 }
 
 /**
@@ -383,6 +391,7 @@ async function runScript(tabId: string, connectionId: string, statements: string
   }
   const steps: ScriptStep[] = statements.map((sql) => ({ sql, status: "skipped", message: "未执行" }));
   let shown: { sql: string; result: QueryResult } | null = null;
+  const tabularResults: { sql: string; result: QueryResult }[] = [];
   let failed: number | null = null;
   const kept: QueryResult[] = [];
   for (const [index, sql] of statements.entries()) {
@@ -398,7 +407,12 @@ async function runScript(tabId: string, connectionId: string, statements: string
       const message = result.columns.length ? `返回 ${rows} 行` : result.rowsAffected != null ? `影响 ${result.rowsAffected} 行` : "执行成功";
       steps[index] = { sql, status: "done", message, ms };
       void recordHistory(connectionId, sql, { ms, rows: result.columns.length ? rows : result.rowsAffected ?? null });
-      if (result.columns.length || !shown?.result.columns.length) shown = { sql, result };
+      if (result.columns.length) {
+        tabularResults.push({ sql, result });
+        shown = { sql, result };
+      } else if (!shown?.result.columns.length) {
+        shown = { sql, result };
+      }
     } catch (error) {
       const ms = Date.now() - started;
       const cancelled = error instanceof NativeError && error.error.code === "cancelled";
@@ -409,8 +423,11 @@ async function runScript(tabId: string, connectionId: string, statements: string
     }
   }
   if (failed != null) for (let i = failed + 1; i < steps.length; i++) steps[i].message = `未执行：第 ${failed + 1} 条失败后停止`;
-  // Only the result shown keeps its rows in native memory.
-  for (const result of kept) if (result !== shown?.result) native.releaseResult(result.queryId);
+  // Keep rows in native memory for all shown tabular results; release any others.
+  const retainedIds = new Set<string>(
+    failed != null ? [] : [shown?.result.queryId ?? "", ...tabularResults.map((r) => r.result.queryId)].filter(Boolean),
+  );
+  for (const result of kept) if (!retainedIds.has(result.queryId)) native.releaseResult(result.queryId);
   releaseRun(tabId);
   const ok = steps.filter((s) => s.status === "done").length;
   const error = failed != null ? `第 ${failed + 1} 条语句${steps[failed].message === "已取消" ? "已取消" : `执行失败：${steps[failed].message}`}` : null;
@@ -419,6 +436,7 @@ async function runScript(tabId: string, connectionId: string, statements: string
     run: {
       sql: failed != null ? statements[failed] : (shown?.sql ?? statements.at(-1)!),
       steps,
+      ...(failed == null && tabularResults.length > 1 ? { results: tabularResults } : {}),
       result: failed != null ? null : (shown?.result ?? null),
       error,
       total: shown ? (shown.result.totalRows ?? shown.result.rows.length) : null,

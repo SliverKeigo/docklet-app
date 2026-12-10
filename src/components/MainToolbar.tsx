@@ -151,11 +151,11 @@ export function MainToolbar() {
         <BaseButton
           accessibilityLabel="快速打开"
           tooltip={<Hint text="快速切换表、视图、标签或执行命令" keys={SHORTCUTS.quickOpen} />}
-          class="flex-row items-center gap-2 w-60 h-7 px-2.5 mr-1 rounded-(--radius) bg-background border border-border/90 hover:border-input transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
+          class="flex-row items-center gap-2 flex-1 max-w-60 min-w-28 h-7 px-2.5 mr-1 rounded-(--radius) bg-background border border-border/90 hover:border-input transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
           onPress={() => quickOpen.set(true)}
         >
           <Icon name="search" size={13} tone="muted-foreground" />
-          <Text class="flex-1 text-ui-sm text-muted-foreground">搜索表、视图或命令</Text>
+          <Text class="flex-1 text-ui-sm text-muted-foreground line-clamp-1">搜索表、视图或命令</Text>
           <Kbd keys={SHORTCUTS.quickOpen} />
         </BaseButton>
         <IconButton
