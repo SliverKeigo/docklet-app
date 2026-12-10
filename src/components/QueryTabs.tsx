@@ -1,10 +1,18 @@
-import { Scroll, Text, View } from "nsh";
+import { computed, Scroll, Text, untracked, View } from "nsh";
 import { Button, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 import { closeTabAsking, copyText, newQuery } from "../state/commands";
-import { activeTabId, closeOtherTabs, closeTabsAfter, connections, type QueryTab, tabs, tabSql, unsavedCount } from "../state/store";
+import { activeTabId, closeOtherTabs, closeTabsAfter, connections, tabs, tabSql, unsavedCount } from "../state/store";
+import { ENVIRONMENT_META } from "../types/app";
 import { Hint } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { Dot } from "../ui/surface";
 import { SHORTCUTS } from "./MainToolbar";
+
+// Stable id list: changing one tab's running/edits/query state never rebuilds
+// sibling tabs in the tab bar.
+const tabIds = computed(() => tabs().map((t) => t.id), {
+  equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]),
+});
 
 function Item(props: { label: string; disabled?: boolean; onSelect: () => void }) {
   return (
@@ -19,28 +27,43 @@ function Item(props: { label: string; disabled?: boolean; onSelect: () => void }
   );
 }
 
-function TabMenu(props: { tab: QueryTab; index: number }) {
-  const last = () => props.index === tabs().length - 1;
+function TabMenu(props: { tabId: string }) {
+  const tab = computed(() => tabs().find((t) => t.id === props.tabId) ?? null, { equals: Object.is });
+  const last = () => tabs().findIndex((t) => t.id === props.tabId) === tabs().length - 1;
   return (
     <>
-      <Item label="关闭" onSelect={() => void closeTabAsking(props.tab.id)} />
-      <Item label="关闭其他标签" disabled={tabs().length < 2} onSelect={() => closeOtherTabs(props.tab.id)} />
-      <Item label="关闭右侧标签" disabled={last()} onSelect={() => closeTabsAfter(props.tab.id)} />
-      {props.tab.kind === "query" ? (
+      <Item label="关闭" onSelect={() => void closeTabAsking(props.tabId)} />
+      <Item label="关闭其他标签" disabled={tabs().length < 2} onSelect={() => closeOtherTabs(props.tabId)} />
+      <Item label="关闭右侧标签" disabled={last()} onSelect={() => closeTabsAfter(props.tabId)} />
+      {tab()?.kind === "query" ? (
         <>
           <MenuSeparator class="h-px my-1 mx-1 bg-border" />
-          <Item label="复制 SQL" disabled={!tabSql(props.tab.id).trim()} onSelect={() => void copyText(tabSql(props.tab.id), " SQL")} />
+          <Item label="复制 SQL" disabled={!tabSql(props.tabId).trim()} onSelect={() => void copyText(tabSql(props.tabId), " SQL")} />
         </>
       ) : null}
     </>
   );
 }
 
-function TabItem(props: { tab: QueryTab; index: number; duplicate: () => boolean }) {
-  const active = () => props.tab.id === activeTabId();
-  const connection = () => connections().find((c) => c.id === props.tab.connectionId);
-  const pending = () => unsavedCount(props.tab) > 0;
-  const running = () => props.tab.running != null;
+function TabItem(props: { tabId: string }) {
+  const live = computed(() => tabs().find((t) => t.id === props.tabId) ?? null, { equals: Object.is });
+  const initial = untracked(live)!;
+  const tab = () => live() ?? initial;
+  const active = computed(() => props.tabId === activeTabId());
+  const connection = computed(() => connections().find((c) => c.id === tab().connectionId), { equals: Object.is });
+  const pending = computed(() => unsavedCount(tab()) > 0);
+  const running = computed(() => tab().running != null);
+  // Show connection name when another open tab has the same title on a different connection.
+  const duplicate = computed(() => {
+    const t = tab();
+    return tabs().some((other) => other.id !== t.id && other.title === t.title && other.connectionId !== t.connectionId);
+  });
+  const envTone = computed(() => {
+    const env = connection()?.environment;
+    if (!env) return null;
+    const tone = ENVIRONMENT_META[env].tone;
+    return tone === "signal" ? "neutral" : tone;
+  });
 
   return (
     <ContextMenu
@@ -55,51 +78,50 @@ function TabItem(props: { tab: QueryTab; index: number; duplicate: () => boolean
         >
           <Button
             class="flex-row items-center gap-1.5 max-w-64"
-            accessibilityLabel={props.tab.title}
-            tooltip={connection() ? `${props.tab.title} · ${connection()!.name}` : `${props.tab.title} · 未选择连接`}
-            onPress={() => activeTabId.set(props.tab.id)}
+            accessibilityLabel={tab().title}
+            tooltip={connection() ? `${tab().title} · ${connection()!.name}` : `${tab().title} · 未选择连接`}
+            onPress={() => activeTabId.set(props.tabId)}
           >
             {running() ? (
               <View class="w-2 h-2 rounded-full bg-signal" />
             ) : (
               <Icon
-                name={props.tab.kind === "table" ? (props.tab.object?.view ? "view" : "table") : "query"}
+                name={tab().kind === "table" ? (tab().object?.view ? "view" : "table") : "query"}
                 size={12}
                 tone={active() ? "signal" : "muted-foreground"}
               />
             )}
-            <Text class={active() ? "text-ui-sm font-medium text-foreground line-clamp-1" : "text-ui-sm text-muted-foreground line-clamp-1"}>{props.tab.title}</Text>
-            {connection() && props.duplicate() ? (
+            {connection()?.environment ? (
+              <Dot tone={envTone()!} />
+            ) : null}
+            <Text class={active() ? "text-ui-sm font-medium text-foreground line-clamp-1" : "text-ui-sm text-muted-foreground line-clamp-1"}>{tab().title}</Text>
+            {connection() && duplicate() ? (
               <Text class="text-ui-xs text-muted-foreground line-clamp-1">{`· ${connection()!.name}`}</Text>
             ) : null}
           </Button>
           {pending() ? <View class="w-1.5 h-1.5 rounded-full bg-warning" /> : null}
           <Button
             class={`w-4 h-4 items-center justify-center rounded hover:bg-accent transition-colors duration-100 ${active() ? "opacity-75 hover:opacity-100" : "opacity-40 hover:opacity-100"}`}
-            accessibilityLabel={`关闭 ${props.tab.title}`}
+            accessibilityLabel={`关闭 ${tab().title}`}
             tooltip={<Hint text={pending() ? "关闭（有未保存的改动）" : "关闭标签"} keys={active() ? SHORTCUTS.closeTab : undefined} />}
-            onPress={() => void closeTabAsking(props.tab.id)}
+            onPress={() => void closeTabAsking(props.tabId)}
           >
             <Icon name="close" size={9} />
           </Button>
         </View>
       }
     >
-      <TabMenu tab={props.tab} index={props.index} />
+      <TabMenu tabId={props.tabId} />
     </ContextMenu>
   );
 }
 
 export function QueryTabs() {
-  // Show connection name on a tab when another open tab has the same title on a different connection.
-  const duplicateTitle = (tab: QueryTab) =>
-    tabs().some((other) => other.id !== tab.id && other.title === tab.title && other.connectionId !== tab.connectionId);
-
   return (
     <View class="flex-row items-center h-9 pl-1.5 pr-1 gap-1 bg-muted/70 border-b border-border">
       <Scroll horizontal scrollbar={false} smoothWheel class="flex-1" contentClass="flex-row items-center h-9 gap-1 pr-2">
-        {tabs().map((tab, index) => (
-          <TabItem tab={tab} index={index} duplicate={() => duplicateTitle(tab)} />
+        {tabIds().map((id) => (
+          <TabItem tabId={id} />
         ))}
       </Scroll>
       <View class="w-px h-4 bg-border/80" />

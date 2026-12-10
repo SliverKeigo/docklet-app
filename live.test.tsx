@@ -300,3 +300,26 @@ test("read-only protection blocks mutations and snippets + explain work end to e
   await app.press("查看执行计划");
   expect(log.some((s) => s.startsWith("EXPLAIN PLAN FOR"))).toBe(true);
 });
+
+test("next page is prefetched in the background and QuickOpen runs app commands", async () => {
+  const log: string[] = [];
+  const app = await open(stubs({ "c-test": "secret" }, log));
+  await app.press("测试库");
+  await app.press("TB_ASSETS");
+  await app.keyboard.press("mod+d");
+  await app.press("数据");
+  expect(app.texts()).toContain("第 1–50 行，共 120 行");
+  // Page 1 was already prefetched into cache in the background after page 0 loaded.
+  const page1Sql = "SELECT *\nFROM APP_USER.TB_ASSETS\nOFFSET 50 ROWS FETCH NEXT 50 ROWS ONLY";
+  expect(log.filter((s) => s === page1Sql).length).toBe(1);
+  await app.press("下一页");
+  expect(app.texts()).toContain("第 51–100 行，共 120 行");
+  // Clicking Next served page 1 directly from the prefetched cache without re-querying it.
+  expect(log.filter((s) => s === page1Sql).length).toBe(1);
+
+  // QuickOpen (⌘P) switches tabs and runs quick commands.
+  await app.keyboard.press("mod+p");
+  await app.type("快速打开", "查询 1");
+  await app.keyboard.press("Enter");
+  expect(app.texts()).toContain("默认模式 APP_USER");
+});

@@ -220,6 +220,10 @@ export function Sidebar() {
     }
     if (connectionId && id === connectionNodeId(connectionId)) {
       if (sessions()[connectionId]?.state !== "open") void connectFrom(id, connectionId);
+      else {
+        const list = expanded();
+        expanded.set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+      }
       return;
     }
     openTable(id, "data");
@@ -273,6 +277,9 @@ export function Sidebar() {
             )}
             {connection ? (
               <View class="flex-row items-center gap-1">
+                {sessions()[connection.id]?.state === "connecting" ? (
+                  <Badge tone="warning" label="连接中…" />
+                ) : null}
                 {connection.environment ? (
                   <Badge tone={ENVIRONMENT_META[connection.environment].tone} label={ENVIRONMENT_META[connection.environment].label} />
                 ) : null}

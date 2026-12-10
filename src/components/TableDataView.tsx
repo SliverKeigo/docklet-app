@@ -2,7 +2,7 @@
 // SQL and paging at the bottom. Conditions are edited as a draft and take
 // effect on 应用筛选 (or Return in a value), as against a real database each
 // change is a round trip.
-import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import { DataTable, type DataTableContextMenu, type DataTableRef, Editor, Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import {
@@ -22,8 +22,9 @@ import { copyText, saveDataEdits } from "../state/commands";
 import { EXPORT_FORMATS, exportTableRows } from "../state/exporting";
 import { cellFilter } from "../state/gridText";
 import { errorText } from "../state/live";
+import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
 import { activeTabId, connectionKindOf, exportDialog, importDialog, isReadOnlyConnection, setDataEdits, setFilterDraft, setTableQuery, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
-import { fetchLiveCount, fetchLivePage, getCachedPage, setCachedPage, type TablePage } from "../state/tableData";
+import { fetchLiveCount, fetchLivePage, getCachedPage, prefetchLivePage, setCachedPage, type TablePage } from "../state/tableData";
 import { SelectField, TextField } from "../ui/form";
 import { Button, IconButton } from "../ui/Button";
 import { gridSelection } from "./gridSelection";
@@ -42,32 +43,64 @@ function BarButton(props: { label: string; primary?: boolean; disabled?: boolean
 /** The row-number column before the table's own (its numbers go on across pages). */
 const ROW_NUMBER = 1;
 
+/** Quiet placeholder rows shown on first load so the grid area never flashes blank. */
+function TableSkeleton() {
+  const widths = ["w-16", "w-32", "w-24", "w-40", "w-20", "w-28"];
+  return (
+    <View class="flex-1 bg-background">
+      <View class="flex-row items-center gap-4 px-3 h-[26px] bg-muted/75 border-b border-border">
+        <View class="w-8 h-2.5 rounded bg-border/70" />
+        {widths.map((w) => (
+          <View class={`${w} h-2.5 rounded bg-border/70`} />
+        ))}
+      </View>
+      {Array.from({ length: 8 }, (_, r) => (
+        <View class={`flex-row items-center gap-4 px-3 h-[26px] border-b border-border/40 ${r % 2 === 1 ? "bg-muted/25" : ""}`}>
+          <View class="w-8 h-2.5 rounded bg-muted" />
+          {widths.map((w, c) => (
+            <View class={`${widths[(c + r) % widths.length]} h-2.5 rounded bg-muted`} />
+          ))}
+        </View>
+      ))}
+      <View class="flex-1 items-center justify-center">
+        <Text class="text-ui-xs text-muted-foreground">正在读取数据…</Text>
+      </View>
+    </View>
+  );
+}
+
 export function TableDataView(props: { tabId: string }) {
-  const liveTab = computed(() => tabs().find((t) => t.id === props.tabId) ?? null);
+  const liveTab = computed(() => tabs().find((t) => t.id === props.tabId) ?? null, { equals: Object.is });
   const initialTab = untracked(liveTab)!;
   const tab = () => liveTab() ?? initialTab;
-  const isActiveData = () => activeTabId() === props.tabId && tab().pane === "data";
-  const object = () => tab().object!;
-  const columns = computed(() => tableColumns(tab()));
-  const query = () => tab().dataQuery;
-  const draft = () => tab().filterDraft;
+  const isActiveData = computed(() => activeTabId() === props.tabId && tab().pane === "data");
+  const object = computed(() => tab().object!, { equals: Object.is });
+  const columns = computed(() => tableColumns(tab()), { equals: Object.is });
+  const query = computed(() => tab().dataQuery, { equals: Object.is });
+  const draft = computed(() => tab().filterDraft, { equals: Object.is });
   const dataType = (column: string) => columns().find((c) => c.name === column)?.dataType ?? "";
 
   const columnsState = computed(() => tableColumnsState(tab()));
   const EMPTY: TablePage = { columns: [], rows: [], total: 0, hasMore: false, offset: 0 };
 
-  // The page is read when what it depends on changes (the key), the newest
-  // request winning. Total row count depends only on filters/where/reload,
-  // never on sort or page: it is cached across page flips and sorts and
-  // counted in the background so rows appear immediately.
+  // Fetch rows immediately when no column-typed filters are active (in parallel
+  // with describeTable), cutting initial table-open latency in half. Total row
+  // count is cached across page flips/sorts and fetched asynchronously.
   const live = signal<{ page: TablePage; loading: boolean; error: string | null }>({ page: EMPTY, loading: false, error: null });
   const reload = signal(0);
   const countCache = { key: "", total: null as number | null };
-  const request = computed(() =>
-    !liveTab() || columnsState() || tab().pane !== "data"
-      ? ""
-      : JSON.stringify([tab().connectionId, object().schema, object().name, columns().length, query(), reload(), tableDataRevision()]),
-  );
+  const pageKeyFor = (connId: string, schema: string, name: string, colsLen: number, q: TableQuery, rev: number, dataRev: number) =>
+    JSON.stringify([connId, schema, name, q.filters.length > 0 ? colsLen : 0, q, rev, dataRev]);
+  const request = computed(() => {
+    if (!liveTab() || tab().pane !== "data") return "";
+    const q = query();
+    // Unfiltered table opens don't need column metadata to run SELECT *;
+    // typed filters do, so wait for columns only when filters exist.
+    if (q.filters.length > 0 && columnsState()) return "";
+    const cState = columnsState();
+    if (cState && "error" in cState) return "";
+    return pageKeyFor(tab().connectionId!, object().schema, object().name, columns().length, q, reload(), tableDataRevision());
+  });
   let latest = 0;
   let countTicket = 0;
   let disposed = false;
@@ -86,16 +119,25 @@ export function TableDataView(props: { tabId: string }) {
       const { schema, name } = object();
       const cols = columns();
       const q = query();
-      const cKey = JSON.stringify([connId, schema, name, q.filters, q.where ?? "", reload(), tableDataRevision()]);
+      const rev = reload();
+      const dataRev = tableDataRevision();
+      const cKey = JSON.stringify([connId, schema, name, q.filters, q.where ?? "", rev, dataRev]);
       const known = countCache.key === cKey ? countCache.total : null;
       if (countCache.key !== cKey) {
         countCache.key = cKey;
         countCache.total = null;
       }
+      const schedulePrefetch = (loadedPage: TablePage, totalHint: number | null) => {
+        if (disposed || ticket !== latest || !loadedPage.hasMore || totalHint == null) return;
+        const nextQuery: TableQuery = { ...q, page: q.page + 1 };
+        const nextKey = pageKeyFor(connId, schema, name, cols.length, nextQuery, rev, dataRev);
+        prefetchLivePage(nextKey, connId, schema, name, cols, nextQuery, totalHint);
+      };
       const cached = getCachedPage(key);
       if (cached) {
         if (cached.total != null && countCache.key === cKey) countCache.total = cached.total;
         live.set({ page: cached, loading: false, error: null });
+        schedulePrefetch(cached, cached.total ?? known);
         return;
       }
       live.set({ ...live(), loading: true, error: null });
@@ -105,7 +147,9 @@ export function TableDataView(props: { tabId: string }) {
           if (page.total != null && countCache.key === cKey) countCache.total = page.total;
           setCachedPage(key, page);
           live.set({ page, loading: false, error: null });
-          if (page.total == null) {
+          if (page.total != null) {
+            schedulePrefetch(page, page.total);
+          } else {
             const myCount = ++countTicket;
             fetchLiveCount(connId, schema, name, cols, q).then(
               (total) => {
@@ -116,6 +160,7 @@ export function TableDataView(props: { tabId: string }) {
                   const updated = { ...current.page, total };
                   setCachedPage(key, updated);
                   live.set({ ...current, page: updated });
+                  schedulePrefetch(updated, total);
                 }
               },
               () => {
@@ -167,7 +212,7 @@ export function TableDataView(props: { tabId: string }) {
   }
 
   // Staged changes, saved together (UPDATE / INSERT / DELETE by primary key).
-  const edits = () => tab().dataEdits;
+  const edits = computed(() => tab().dataEdits, { equals: Object.is });
   const keyColumns = computed(() => columns().filter((c) => c.primaryKey));
   const keyIndices = computed(() => {
     const pageCols = page().columns;
@@ -269,6 +314,22 @@ export function TableDataView(props: { tabId: string }) {
     setTableQuery(tab().id, { ...query(), ...change });
     grid?.scrollToRow(0);
   };
+
+  // Keyboard ergonomics inside an active table data tab: ⌘R refreshes, ⌥←/⌥→ flips pages.
+  keymap.bind(
+    {
+      "mod+r": () => {
+        if (isActiveData() && !live().loading) reload.set(reload() + 1);
+      },
+      "alt+left": () => {
+        if (isActiveData() && query().page > 0) update({ page: query().page - 1 });
+      },
+      "alt+right": () => {
+        if (isActiveData() && (pages() != null ? query().page + 1 < pages()! : page().hasMore)) update({ page: query().page + 1 });
+      },
+    },
+    { when: "always" },
+  );
 
   // The page's rows only: what is selected and copied is what is shown.
   const cells = gridSelection(
@@ -379,7 +440,7 @@ export function TableDataView(props: { tabId: string }) {
     const p = page();
     const e = edits();
     const hasUpdates = Object.keys(e.updates).length > 0;
-    const shown = (text: Typed) => (text === null ? "NULL" : text);
+    const shown = (text: Typed) => (text === null ? nullDisplayText() : text);
     const out: Record<string, string>[] = new Array(p.rows.length + e.inserts.length);
     for (let r = 0; r < p.rows.length; r++) {
       const row = p.rows[r];
@@ -635,7 +696,7 @@ export function TableDataView(props: { tabId: string }) {
           />
         ) : null}
         <ToolbarSeparator />
-        <Button label="刷新" accessibilityLabel="刷新数据" icon="refresh" variant="ghost" size="sm" disabled={live().loading} onPress={() => reload.set(reload() + 1)} />
+        <Button label="刷新" accessibilityLabel="刷新数据" icon="refresh" variant="ghost" size="sm" keys="mod+r" disabled={live().loading} onPress={() => reload.set(reload() + 1)} />
       </View>
 
       <View class={loading() ? "h-[2px] bg-signal transition-colors duration-150" : "h-[2px] bg-transparent transition-colors duration-150"} />
@@ -657,9 +718,7 @@ export function TableDataView(props: { tabId: string }) {
         </View>
       ) : page().rows.length === 0 && !edits().inserts.length ? (
         columnsState() || live().loading ? (
-          <View class="flex-1 items-center justify-center">
-            <Text class="text-ui-sm text-muted-foreground">正在读取…</Text>
-          </View>
+          <TableSkeleton />
         ) : query().filters.length || query().where ? (
           <Empty icon="filter" title="没有符合条件的行" detail="调整上方 WHERE 或筛选条件后重试">
             <Button label="重置筛选" accessibilityLabel="清空全部筛选条件" onPress={clear} />
@@ -673,12 +732,13 @@ export function TableDataView(props: { tabId: string }) {
           class={loading() ? "flex-1 opacity-60" : "flex-1"}
           onDoublePress={({ target }) => viewCell(target.row, target.column)}
           accessibilityLabel="表数据"
-          fontSize={GRID_FONT_SIZE}
-          rowHeight={GRID_ROW_HEIGHT}
-          headerHeight={GRID_ROW_HEIGHT}
+          fontFamily={gridFontFamily()}
+          fontSize={gridFontSize()}
+          rowHeight={gridRowHeight()}
+          headerHeight={gridRowHeight()}
           ref={(ref) => (grid = ref)}
           rowHeader={false}
-          stripe
+          stripe={gridStripe()}
           cellSelectable
           cellRangeSelectable
           resizableColumns
@@ -745,7 +805,7 @@ export function TableDataView(props: { tabId: string }) {
             onChange={(value) => update({ pageSize: Number(value), page: 0 })}
           />
         </View>
-        <IconButton label="上一页" icon="chevron-left" size="sm" disabled={query().page === 0} onPress={() => update({ page: query().page - 1 })} />
+        <IconButton label="上一页" icon="chevron-left" size="sm" keys="alt+left" disabled={query().page === 0} onPress={() => update({ page: query().page - 1 })} />
         <Text class="min-w-10 text-center text-ui-xs font-mono text-muted-foreground">
           {pages() != null ? `${query().page + 1} / ${pages()}` : `第 ${query().page + 1} 页`}
         </Text>
@@ -753,6 +813,7 @@ export function TableDataView(props: { tabId: string }) {
           label="下一页"
           icon="chevron-right"
           size="sm"
+          keys="alt+right"
           disabled={pages() != null ? query().page + 1 >= pages()! : !page().hasMore}
           onPress={() => update({ page: query().page + 1 })}
         />

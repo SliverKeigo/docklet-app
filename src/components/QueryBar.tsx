@@ -4,7 +4,7 @@ import { computed, Text, View } from "nsh";
 import { offsetOf } from "../sql/statements";
 import { connect } from "../state/commands";
 import { sessions } from "../state/live";
-import { activeCatalog, activeQuerySql, connectionOf, connections, cursor, editorSelection, isReadOnlyConnection, queryStatements, queryTab, setTabConnection } from "../state/store";
+import { activeCatalog, activeQuerySql, connectionOf, connections, cursor, editorSelection, isReadOnlyConnection, queryStatements, queryTab, schemaPicker, setTabConnection } from "../state/store";
 import { ENVIRONMENT_META } from "../types/app";
 import { Button } from "../ui/Button";
 import { SelectField } from "../ui/form";
@@ -62,7 +62,9 @@ export function QueryBar() {
         <Badge tone={ENVIRONMENT_META[connection()!.environment!].tone} label={`${ENVIRONMENT_META[connection()!.environment!].label}环境`} />
       ) : null}
       {isReadOnlyConnection(connectionId()) ? <Badge tone="warning" label="只读保护" /> : null}
-      {connectionId() && (!session() || session()?.state === "error") ? (
+      {connectionId() && session()?.state === "connecting" ? (
+        <Badge tone="warning" label="正在连接…" />
+      ) : connectionId() && (!session() || session()?.state === "error") ? (
         <Button
           label={session()?.state === "error" ? "重新连接" : "连接"}
           accessibilityLabel="连接当前查询所选数据库"
@@ -72,7 +74,14 @@ export function QueryBar() {
         />
       ) : null}
       {activeCatalog().defaultSchema ? (
-        <Text class="text-ui-xs text-muted-foreground">{`默认模式 ${activeCatalog().defaultSchema}`}</Text>
+        <Button
+          label={`默认模式 ${activeCatalog().defaultSchema}`}
+          accessibilityLabel="选择显示的模式"
+          variant="ghost"
+          size="sm"
+          hint="点击切换或选择侧边栏显示的模式"
+          onPress={() => connectionId() && schemaPicker.set(connectionId()!)}
+        />
       ) : null}
       <View class="flex-1" />
       {scopeText() ? (

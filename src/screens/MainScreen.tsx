@@ -18,8 +18,10 @@ import { HistoryDialog } from "../components/HistoryDialog";
 import { ExportDialog } from "../components/ExportDialog";
 import { ImportDialog } from "../components/ImportDialog";
 import { native } from "../state/native";
+import { loadAppearance } from "../state/appearance";
 import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, tabs, activeTabId } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
+import { Toast } from "../ui/Toast";
 import { SettingsDialog } from "../components/SettingsDialog";
 import { QuickOpen } from "../components/QuickOpen";
 import { PasswordDialog } from "../components/PasswordDialog";
@@ -54,6 +56,7 @@ function NoTabs() {
         {command("query", "新建查询", SHORTCUTS.newQuery, newQuery)}
         {command("search", "打开表或视图", SHORTCUTS.quickOpen, () => quickOpen.set(true))}
         {command("file-code", "打开 SQL 文件", SHORTCUTS.openFile, () => void openSqlFile())}
+        {command("file-code", "SQL 常用片段", SHORTCUTS.snippets, () => snippetsOpen.set(true))}
         {command("history", "查询历史", SHORTCUTS.history, () => historyOpen.set(true))}
         {command("plus", "新建连接", SHORTCUTS.newConnection, openNewConnection)}
       </View>
@@ -77,6 +80,7 @@ function healthText(): string {
 export function MainScreen() {
   const health = computed(() => (driverRevision(), healthText()));
   void loadSavedConnections();
+  void loadAppearance();
   // Quitting with changes not committed asks first, as disconnecting does.
   Application.on("quitRequest", async () => {
     if ((await saveFilesAsking()) && (await endTransactionAsking(connections().map((c) => c.id), "退出"))) Application.quit();
@@ -92,6 +96,7 @@ export function MainScreen() {
       [SHORTCUTS.saveFile]: () => activeTab()?.kind === "query" && void saveSqlFile(activeTab()!.id),
       [SHORTCUTS.saveFileAs]: () => activeTab()?.kind === "query" && void saveSqlFile(activeTab()!.id, true),
       [SHORTCUTS.history]: () => historyOpen.set(true),
+      [SHORTCUTS.snippets]: () => snippetsOpen.set(true),
       [SHORTCUTS.stop]: () => void stopActiveQuery(),
       [SHORTCUTS.newQuery]: newQuery,
       [SHORTCUTS.closeTab]: closeActiveTab,
@@ -152,6 +157,7 @@ export function MainScreen() {
         </ResizablePanel>
       </ResizablePanelGroup>
       <StatusBar health={health()} />
+      <Toast />
       {connectionDialog() ? (
         <ConnectionDialog editing={connectionDialog()!.editing} onClose={() => connectionDialog.set(null)} />
       ) : null}

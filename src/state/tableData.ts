@@ -16,9 +16,10 @@ export interface TablePage {
   offset: number;
 }
 
-/** Small LRU cache so switching away from a table tab and back renders in 0 ms. */
-const PAGE_CACHE_MAX = 16;
+/** Small LRU cache so switching tabs or flipping to prefetched pages renders in 0 ms. */
+const PAGE_CACHE_MAX = 32;
 const pageCache = new Map<string, TablePage>();
+const inflightPrefetch = new Set<string>();
 
 export function getCachedPage(key: string): TablePage | null {
   const hit = pageCache.get(key);
@@ -41,12 +42,34 @@ export function setCachedPage(key: string, page: TablePage) {
 export function clearTablePageCache(connectionId?: string) {
   if (!connectionId) {
     pageCache.clear();
+    inflightPrefetch.clear();
     return;
   }
   const needle = JSON.stringify(connectionId);
   for (const key of [...pageCache.keys()]) {
     if (key.includes(needle)) pageCache.delete(key);
   }
+  for (const key of [...inflightPrefetch]) {
+    if (key.includes(needle)) inflightPrefetch.delete(key);
+  }
+}
+
+/** Silently prefetches the next page into `pageCache` so clicking Next renders in 0 ms. */
+export function prefetchLivePage(
+  cacheKey: string,
+  connectionId: string,
+  schema: string,
+  table: string,
+  columns: ColumnInfo[],
+  query: TableQuery,
+  knownTotal: number | null,
+) {
+  if (pageCache.has(cacheKey) || inflightPrefetch.has(cacheKey)) return;
+  inflightPrefetch.add(cacheKey);
+  fetchLivePage(connectionId, schema, table, columns, query, knownTotal)
+    .then((page) => setCachedPage(cacheKey, page))
+    .catch(() => {})
+    .finally(() => inflightPrefetch.delete(cacheKey));
 }
 
 /**

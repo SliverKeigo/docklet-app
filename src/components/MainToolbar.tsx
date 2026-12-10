@@ -1,7 +1,8 @@
-import { colorScheme, setColorScheme, Text, View } from "nsh";
+import { colorScheme, Text, View } from "nsh";
 import { Button as BaseButton, TitleBar } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { supportsExplainAnalyze } from "../sql/explain";
+import { updateAppearance } from "../state/appearance";
 import { endActiveTransaction, explainActiveQuery, newQuery, openNewConnection, runActiveQuery, runActiveScript, stopActiveQuery, toggleAutoCommit } from "../state/commands";
 import { openSqlFile, saveSqlFile } from "../state/sqlFiles";
 import { transactionOf } from "../state/live";
@@ -19,6 +20,7 @@ export const SHORTCUTS = {
   saveFile: "mod+s",
   saveFileAs: "mod+shift+s",
   history: "mod+y",
+  snippets: "mod+shift+k",
   stop: "mod+.",
   newQuery: "mod+t",
   closeTab: "mod+w",
@@ -142,24 +144,24 @@ export function MainToolbar() {
         )}
         <IconButton icon="format" label="格式化 SQL" keys={SHORTCUTS.format} disabled={!isQuery() || !hasActiveQuerySql()} onPress={formatActiveSql} />
         <IconButton icon="history" label="查询历史" keys={SHORTCUTS.history} onPress={() => historyOpen.set(true)} />
-        <Button label="常用片段" accessibilityLabel="SQL 常用片段" variant="ghost" size="sm" hint="管理并复用收藏的 SQL 片段" onPress={() => snippetsOpen.set(true)} />
+        <Button icon="file-code" label="常用片段" accessibilityLabel="SQL 常用片段" variant="ghost" size="sm" keys={SHORTCUTS.snippets} hint="管理并复用收藏的 SQL 片段" onPress={() => snippetsOpen.set(true)} />
         <Transaction />
         <View class="flex-1" />
-        {/* Looks like the search it opens: where to go to find a table. */}
+        {/* Looks like the search it opens: quick switcher for tables, tabs and commands. */}
         <BaseButton
           accessibilityLabel="快速打开"
-          tooltip={<Hint text="按名称打开表或视图" keys={SHORTCUTS.quickOpen} />}
-          class="flex-row items-center gap-2 w-56 h-7 px-2.5 mr-1 rounded-(--radius) bg-background border border-border hover:border-input focus-visible:ring-2 focus-visible:ring-ring/50"
+          tooltip={<Hint text="快速切换表、视图、标签或执行命令" keys={SHORTCUTS.quickOpen} />}
+          class="flex-row items-center gap-2 w-60 h-7 px-2.5 mr-1 rounded-(--radius) bg-background border border-border/90 hover:border-input transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
           onPress={() => quickOpen.set(true)}
         >
           <Icon name="search" size={13} tone="muted-foreground" />
-          <Text class="flex-1 text-ui-sm text-muted-foreground">搜索表和视图</Text>
+          <Text class="flex-1 text-ui-sm text-muted-foreground">搜索表、视图或命令</Text>
           <Kbd keys={SHORTCUTS.quickOpen} />
         </BaseButton>
         <IconButton
           icon={colorScheme() === "dark" ? "sun" : "moon"}
           label={colorScheme() === "dark" ? "切换到浅色" : "切换到深色"}
-          onPress={() => setColorScheme(colorScheme() === "dark" ? "light" : "dark")}
+          onPress={() => updateAppearance({ colorMode: colorScheme() === "dark" ? "light" : "dark" })}
         />
         <IconButton icon="settings" label="设置" keys={SHORTCUTS.settings} onPress={() => settingsOpen.set(true)} />
       </View>
