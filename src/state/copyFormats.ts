@@ -1,9 +1,9 @@
 // Rows of a result as text in the formats people paste elsewhere: a
 // spreadsheet (TSV, CSV), code (JSON), another database (INSERT), a document
-// (Markdown).
-import { identifier } from "../sql/ddl";
+// (Markdown). INSERT statements adapt to the active database dialect.
+import { quoteIdentifier } from "../sql/ddl";
 import { columnKind } from "../sql/select";
-import type { QueryColumn, Value } from "../types/database";
+import type { DatabaseKind, QueryColumn, Value } from "../types/database";
 import { cellText } from "./gridText";
 
 export type CopyFormat = "tsv" | "csv" | "json" | "insert" | "markdown";
@@ -31,8 +31,8 @@ function jsonValue(value: Value): unknown {
   }
 }
 
-/** An Oracle literal for `value` in a column of `dataType`. */
-export function sqlLiteral(value: Value, dataType: string): string {
+/** A dialect-appropriate SQL literal for `value` in a column of `dataType`. */
+export function sqlLiteral(value: Value, dataType: string, dialect: DatabaseKind = "oracle"): string {
   switch (value.type) {
     case "null":
       return "NULL";
@@ -40,13 +40,20 @@ export function sqlLiteral(value: Value, dataType: string): string {
     case "float":
       return String(value.value);
     case "bool":
+      if (dialect === "postgres" || dialect === "mysql") return value.value ? "TRUE" : "FALSE";
       return value.value ? "1" : "0";
-    case "bytes":
-      return `HEXTORAW('${value.value.map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase()}')`;
+    case "bytes": {
+      const hex = value.value.map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+      if (dialect === "postgres") return `E'\\\\x${hex}'`;
+      if (dialect === "mysql" || dialect === "sqlite") return `X'${hex}'`;
+      return `HEXTORAW('${hex}')`;
+    }
     case "text": {
       const text = value.value.replace(/'/g, "''");
-      if (/^TIMESTAMP/i.test(dataType)) return `TIMESTAMP '${text}'`;
-      if (columnKind(dataType) === "date") return `TO_DATE('${text.replace(/\.\d+$/, "")}', 'YYYY-MM-DD HH24:MI:SS')`;
+      if (dialect === "oracle") {
+        if (/^TIMESTAMP/i.test(dataType)) return `TIMESTAMP '${text}'`;
+        if (columnKind(dataType) === "date") return `TO_DATE('${text.replace(/\.\d+$/, "")}', 'YYYY-MM-DD HH24:MI:SS')`;
+      }
       if (columnKind(dataType) === "number" && /^-?\d+(\.\d+)?(E[+-]?\d+)?$/i.test(value.value)) return value.value;
       return `'${text}'`;
     }
@@ -55,11 +62,17 @@ export function sqlLiteral(value: Value, dataType: string): string {
 
 /** The table a statement reads first (`FROM a.b`), for INSERT statements. */
 export function sourceTable(sql: string): string | null {
-  const match = /\bfrom\s+((?:"[^"]+"|[\w$#]+)(?:\s*\.\s*(?:"[^"]+"|[\w$#]+))?)/i.exec(sql);
+  const match = /\bfrom\s+((?:"[^"]+"|`[^`]+`|[\w$#]+)(?:\s*\.\s*(?:"[^"]+"|`[^`]+`|[\w$#]+))?)/i.exec(sql);
   return match ? match[1].replace(/\s+/g, "") : null;
 }
 
-export function formatRows(format: CopyFormat, columns: QueryColumn[], rows: Value[][], table = "TABLE_NAME"): string {
+export function formatRows(
+  format: CopyFormat,
+  columns: QueryColumn[],
+  rows: Value[][],
+  table = "TABLE_NAME",
+  dialect: DatabaseKind = "oracle",
+): string {
   const names = columns.map((c) => c.name);
   switch (format) {
     case "tsv":
@@ -83,9 +96,9 @@ export function formatRows(format: CopyFormat, columns: QueryColumn[], rows: Val
       ].join("\n");
     }
     case "insert": {
-      const list = names.map(identifier).join(", ");
+      const list = names.map((n) => quoteIdentifier(n, dialect)).join(", ");
       return rows
-        .map((row) => `INSERT INTO ${table} (${list}) VALUES (${row.map((v, i) => sqlLiteral(v, columns[i].dataType)).join(", ")});`)
+        .map((row) => `INSERT INTO ${table} (${list}) VALUES (${row.map((v, i) => sqlLiteral(v, columns[i].dataType, dialect)).join(", ")});`)
         .join("\n");
     }
   }

@@ -36,3 +36,24 @@ test("Markdown escapes pipes", () => {
   const text = formatRows("markdown", [columns[1]], [[{ type: "text", value: "a|b" }]]);
   expect(text).toBe("| NAME |\n| --- |\n| a\\|b |");
 });
+
+test("INSERT adapts quoting, booleans, dates and bytes to postgres, mysql and sqlite", () => {
+  const cols: QueryColumn[] = [
+    { name: "id", dataType: "integer" },
+    { name: "active", dataType: "boolean" },
+    { name: "created_at", dataType: "timestamp" },
+    { name: "raw_data", dataType: "bytea" },
+  ];
+  const r: Value[][] = [
+    [{ type: "int", value: 7 }, { type: "bool", value: true }, { type: "text", value: "2026-01-01 00:00:00" }, { type: "bytes", value: [0xde, 0xad] }],
+  ];
+  expect(formatRows("insert", cols, r, "public.users", "postgres")).toBe(
+    `INSERT INTO public.users ("id", "active", "created_at", "raw_data") VALUES (7, TRUE, '2026-01-01 00:00:00', E'\\\\xDEAD');`,
+  );
+  expect(formatRows("insert", cols, r, "`shop`.`users`", "mysql")).toBe(
+    "INSERT INTO `shop`.`users` (`id`, `active`, `created_at`, `raw_data`) VALUES (7, TRUE, '2026-01-01 00:00:00', X'DEAD');",
+  );
+  expect(formatRows("insert", cols, r, "users", "sqlite")).toBe(
+    `INSERT INTO users ("id", "active", "created_at", "raw_data") VALUES (7, 1, '2026-01-01 00:00:00', X'DEAD');`,
+  );
+});

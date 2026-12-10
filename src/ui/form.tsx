@@ -139,6 +139,7 @@ export function SearchField(props: {
   clearLabel?: string;
   class?: string;
   onChange: (value: string) => void;
+  onSubmit?: () => void;
 }) {
   return (
     <View
@@ -153,6 +154,7 @@ export function SearchField(props: {
         autoFocus={props.autoFocus}
         autoCorrect={false}
         onChange={({ value }) => props.onChange(value)}
+        onSubmit={props.onSubmit}
       />
       {props.clearLabel && props.value ? (
         <Button class="w-4 h-4 items-center justify-center rounded-full bg-muted-foreground/25 hover:bg-muted-foreground/40" accessibilityLabel={props.clearLabel} onPress={() => props.onChange("")}>
