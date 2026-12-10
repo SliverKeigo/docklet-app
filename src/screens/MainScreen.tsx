@@ -3,6 +3,8 @@ import { Application } from "nsh/desktop";
 import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { ConnectionDialog } from "../components/ConnectionDialog";
 import { CreateTableDialog } from "../components/CreateTableDialog";
+import { ErDiagramView } from "../components/ErDiagramView";
+import { SchemaDiffDialog } from "../components/SchemaDiffDialog";
 import { SnippetsDialog } from "../components/SnippetsDialog";
 import { MainToolbar, SHORTCUTS } from "../components/MainToolbar";
 import { QueryTabs } from "../components/QueryTabs";
@@ -19,7 +21,8 @@ import { ExportDialog } from "../components/ExportDialog";
 import { ImportDialog } from "../components/ImportDialog";
 import { native } from "../state/native";
 import { loadAppearance } from "../state/appearance";
-import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, tabs, activeTabId } from "../state/store";
+import { saveWorkspaceNow } from "../state/session";
+import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaDiffDialog, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, tabs, activeTabId } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
 import { Toast } from "../ui/Toast";
 import { SettingsDialog } from "../components/SettingsDialog";
@@ -31,6 +34,11 @@ import { SchemaPickerDialog } from "../components/SchemaPickerDialog";
 // open tabs never unmounts or rebuilds any table tab's DataTable.
 const openTableTabIds = computed(
   () => tabs().filter((t) => t.kind === "table").map((t) => t.id),
+  { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
+);
+
+const openErTabIds = computed(
+  () => tabs().filter((t) => t.kind === "er").map((t) => t.id),
   { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
 );
 
@@ -83,6 +91,7 @@ export function MainScreen() {
   void loadAppearance();
   // Quitting with changes not committed asks first, as disconnecting does.
   Application.on("quitRequest", async () => {
+    await saveWorkspaceNow();
     if ((await saveFilesAsking()) && (await endTransactionAsking(connections().map((c) => c.id), "退出"))) Application.quit();
   });
 
@@ -152,6 +161,14 @@ export function MainScreen() {
                 <TableDesigner tabId={id} />
               </View>
             ))}
+            {openErTabIds().map((id) => {
+              const t = tabs().find((x) => x.id === id);
+              return t?.connectionId && t.erSchema ? (
+                <View class={activeTabId() === id ? "flex-1" : "hidden"}>
+                  <ErDiagramView connectionId={t.connectionId} schema={t.erSchema} initialFocus={t.erFocus} />
+                </View>
+              ) : null;
+            })}
             {noTabs() ? <NoTabs /> : null}
           </View>
         </ResizablePanel>
@@ -169,6 +186,14 @@ export function MainScreen() {
           connectionId={createTableDialog()!.connectionId}
           schema={createTableDialog()!.schema}
           onClose={() => createTableDialog.set(null)}
+        />
+      ) : null}
+      {schemaDiffDialog() ? (
+        <SchemaDiffDialog
+          sourceConnectionId={schemaDiffDialog()!.connectionId}
+          sourceSchema={schemaDiffDialog()!.schema}
+          sourceTable={schemaDiffDialog()!.table}
+          onClose={() => schemaDiffDialog.set(null)}
         />
       ) : null}
       {exportDialog() ? <ExportDialog /> : null}

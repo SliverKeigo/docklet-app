@@ -323,3 +323,53 @@ test("next page is prefetched in the background and QuickOpen runs app commands"
   await app.keyboard.press("Enter");
   expect(app.texts()).toContain("默认模式 APP_USER");
 });
+
+test("workspace tabs restore on launch, env filter narrows sidebar, and scripts show multi-result tabs", async () => {
+  const base = stubs({ "c-dev": "secret", "c-prod": "secret" });
+  const conns = [
+    { id: "c-dev", name: "开发库", config: CONFIG, environment: "dev" },
+    { id: "c-prod", name: "生产库", config: CONFIG, environment: "prod" },
+  ];
+  const savedWorkspace = JSON.stringify({
+    tabs: [
+      { title: "用户查询", connectionId: "c-dev", sql: "SELECT 1 FROM DUAL;\nSELECT 2 FROM DUAL" },
+      { title: "巡检脚本", connectionId: "c-prod", sql: "SELECT 99 FROM DUAL" },
+    ],
+    activeIndex: 0,
+  });
+  const app = await open({
+    ...base,
+    "Vault.listConnections": () => JSON.stringify(conns),
+    "Vault.getPreference": (key: string) => (key === "workspace" ? JSON.stringify(savedWorkspace) : "null"),
+    "Vault.setPreference": () => "null",
+    "Database.executeQuery": (_c: string, json: string) => {
+      const { sql } = JSON.parse(json) as { sql: string };
+      if (/SELECT 1/i.test(sql)) {
+        return JSON.stringify({ queryId: "q1", columns: [{ name: "FIRST_VAL", dataType: "NUMBER" }], rows: [[{ type: "int", value: 111 }]], rowsAffected: null, truncated: false, elapsedMs: 1 });
+      }
+      return JSON.stringify({ queryId: "q2", columns: [{ name: "SECOND_VAL", dataType: "NUMBER" }], rows: [[{ type: "int", value: 222 }]], rowsAffected: null, truncated: false, elapsedMs: 1 });
+    },
+  });
+
+  // Both saved query tabs were restored from docklet.db.
+  expect(app.texts()).toContain("用户查询");
+  expect(app.texts()).toContain("巡检脚本");
+
+  // Environment filter chips narrow the sidebar connection list.
+  const devBefore = app.count("text:开发库");
+  expect(devBefore).toBeGreaterThanOrEqual(2);
+  expect(app.texts()).toContain("生产库");
+  await app.press("按环境筛选：生产");
+  expect(app.texts()).toContain("生产库");
+  expect(app.count("text:开发库")).toBeLessThan(devBefore);
+  await app.press("按环境筛选：全部");
+  expect(app.count("text:开发库")).toBe(devBefore);
+
+  // Running a multi-SELECT script produces Result 1 & Result 2 tabs that switch cleanly.
+  await app.press("运行全部");
+  expect(app.texts()).toContain("结果 1 (1 行)");
+  expect(app.texts()).toContain("结果 2 (1 行)");
+  expect(app.texts()).toContain("222");
+  await app.press("结果集 1");
+  expect(app.texts()).toContain("111");
+});

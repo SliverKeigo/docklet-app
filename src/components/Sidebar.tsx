@@ -1,9 +1,9 @@
 // One tree for everything a database tool browses: connections at the top,
 // then schema, the table and view folders, and the objects themselves.
 import { computed, effect, signal, Text, untracked, View } from "nsh";
-import { ContextMenu, MenuItem, MenuSeparator, Tree } from "nsh/base";
+import { Button as BaseButton, ContextMenu, MenuItem, MenuSeparator, Tree } from "nsh/base";
 import type { TreeEntry } from "nsh/base";
-import { ENVIRONMENT_META, KIND_LABELS } from "../types/app";
+import { type ConnectionEnvironment, ENVIRONMENT_META, KIND_LABELS } from "../types/app";
 import { confirmDeleteConnection, connect, copyText, disconnect, openEditConnection, openNewConnection, refresh } from "../state/commands";
 import { defaultSchemaOf, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
 import {
@@ -12,12 +12,16 @@ import {
   connectionOfNode,
   connections,
   createTableDialog,
+  duplicateConnection,
+  envFilter,
   filter,
   isHiddenSchemasNode,
   isHintNode,
+  schemaDiffDialog,
   schemaPicker,
   newQueryTab,
   objectOfNode,
+  openErDiagram,
   openObject,
   openTable,
   selectedNodeId,
@@ -93,6 +97,7 @@ function RowMenu(props: { entry: TreeEntry }) {
         <Item label="新建查询" onSelect={() => newQueryTab(undefined, undefined, connectionId)} />
         <Separator />
         <Item label="编辑连接…" onSelect={() => openEditConnection(connectionId)} />
+        <Item label="复制连接" onSelect={() => void duplicateConnection(connectionId)} />
         <Item label="删除连接…" destructive onSelect={() => confirmDeleteConnection(connectionId)} />
       </>
     );
@@ -111,6 +116,8 @@ function RowMenu(props: { entry: TreeEntry }) {
         {!object.view && connectionId ? (
           <>
             <Separator />
+            <Item label="查看关联 ER 图" onSelect={() => openErDiagram(connectionId, object.schema, object.name)} />
+            <Item label="表结构对比…" onSelect={() => schemaDiffDialog.set({ connectionId, schema: object.schema, table: object.name })} />
             <Item label="导入数据…" onSelect={() => importDialog.set({ connectionId, schema: object.schema, table: object.name })} />
             <Item label="导出表…" onSelect={() => exportDialog.set({ connectionId, schema: object.schema, tables: [object.name] })} />
           </>
@@ -124,6 +131,7 @@ function RowMenu(props: { entry: TreeEntry }) {
     return (
       <>
         <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema: tablesOf })} />
+        <Item label="查看 ER 关系图" onSelect={() => openErDiagram(connectionId, tablesOf)} />
         <Separator />
         <Item label="导出模式…" onSelect={() => exportDialog.set({ connectionId, schema: tablesOf })} />
         <Item label="刷新" onSelect={() => void refresh(connectionId, tablesOf)} />
@@ -135,6 +143,7 @@ function RowMenu(props: { entry: TreeEntry }) {
       {schema && connectionId ? (
         <>
           <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema })} />
+          <Item label="查看 ER 关系图" onSelect={() => openErDiagram(connectionId, schema)} />
           <Separator />
           <Item label="刷新" onSelect={() => void refresh(connectionId, schema)} />
           <Item label="隐藏此模式" onSelect={() => void hideSchema(connectionId, schema)} />
@@ -242,7 +251,9 @@ export function Sidebar() {
     return (
       <ContextMenu
         popupClass="min-w-44 p-1 rounded-(--radius-panel) bg-popover border border-border shadow-lg"
-        onOpenChange={({ open }) => open && selectNode(entry.id)}
+        onOpenChange={({ open }) => {
+          if (open && selectedNodeId() !== entry.id) queueMicrotask(() => selectNode(entry.id));
+        }}
         trigger={
           <View class="flex-row items-center gap-1.5 h-7 pr-2" style={{ paddingLeft: 4 + entry.depth * 14 }}>
             <View class="w-3 items-center">
@@ -305,6 +316,10 @@ export function Sidebar() {
   };
 
   const openConnectionIds = () => connections().filter((c) => sessions()[c.id]?.state === "open").map((c) => c.id);
+  const usedEnvironments = computed<ConnectionEnvironment[]>(() => {
+    const order: ConnectionEnvironment[] = ["dev", "test", "staging", "prod"];
+    return order.filter((e) => connections().some((c) => c.environment === e));
+  });
 
   return (
     <View class="flex-1 bg-sidebar">
@@ -333,6 +348,27 @@ export function Sidebar() {
       <View class="px-2 pb-1">
         <SearchField label="筛选对象" placeholder="筛选表和视图" clearLabel="清除筛选" value={filter()} onChange={(v) => filter.set(v)} />
       </View>
+      {usedEnvironments().length > 0 ? (
+        <View class="flex-row flex-wrap items-center gap-1 px-2 pb-1.5">
+          {(["all", ...usedEnvironments()] as const).map((env) => {
+            const active = () => envFilter() === env;
+            const label = env === "all" ? "全部" : ENVIRONMENT_META[env].label;
+            return (
+              <BaseButton
+                accessibilityLabel={`按环境筛选：${label}`}
+                class={`px-1.5 h-5 justify-center rounded text-ui-xs transition-colors duration-100 ${
+                  active()
+                    ? "bg-signal text-signal-foreground"
+                    : "bg-background/70 border border-border/70 hover:bg-accent"
+                }`}
+                onPress={() => envFilter.set(env)}
+              >
+                <Text class={active() ? "text-ui-xs font-medium text-signal-foreground" : "text-ui-xs text-muted-foreground"}>{label}</Text>
+              </BaseButton>
+            );
+          })}
+        </View>
+      ) : null}
       {connections().length === 0 ? (
         <Empty icon="database" title="还没有数据库连接" detail="添加一个连接，开始浏览表和数据">
           <Button label="新建连接" accessibilityLabel="添加第一个连接" icon="plus" variant="primary" onPress={openNewConnection} />
