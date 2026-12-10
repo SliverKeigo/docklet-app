@@ -8,7 +8,15 @@ type Stubs = Record<string, (...args: any[]) => unknown>;
 async function connected(stubs: Stubs = sampleDatabase()) {
   const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": withPaging(stubs) as Stubs } });
   await app.press("HR");
+  await app.waitFor("text:EMPLOYEES");
   return app;
+}
+
+async function openContextItem(app: Awaited<ReturnType<typeof openApp>>, target: string, item: string) {
+  await app.waitFor(target);
+  await app.longPress(target);
+  if (!app.texts().includes(item)) await app.longPress(target);
+  await app.press(item);
 }
 
 const statusOf = (texts: string[]) => texts.find((t) => t.startsWith("已导出") || t.startsWith("导出失败") || t.startsWith("已取消")) ?? "";
@@ -17,8 +25,7 @@ test("a table exports as its CREATE, its rows as INSERTs, then its foreign keys"
   sampleDisk.reset();
   sampleDisk.saveAs = "/out/EMPLOYEES.sql";
   const app = await connected();
-  await app.longPress("text:EMPLOYEES");
-  await app.press("导出表…");
+  await openContextItem(app, "text:EMPLOYEES", "导出表…");
   expect(app.texts()).toContain("导出 HR.EMPLOYEES");
   expect(app.texts()).toContain("已选 1 张表");
   await app.press("导出…");
@@ -39,8 +46,7 @@ test("a schema exports every kind of object, tables filled in foreign key order"
   sampleDisk.reset();
   sampleDisk.saveAs = "/out/HR.sql";
   const app = await connected();
-  await app.longPress("text:表 (6)");
-  await app.press("导出模式…");
+  await openContextItem(app, "text:表 (6)", "导出模式…");
   expect(app.texts()).toContain("导出模式 HR");
   expect(app.texts()).toContain("已选 6 张表、3 个其他对象");
   await app.press("导出…");
@@ -59,15 +65,13 @@ test("structure alone writes no rows; data alone writes no CREATE", async () => 
   sampleDisk.reset();
   sampleDisk.saveAs = "/out/HR.sql";
   const app = await connected();
-  await app.longPress("text:表 (6)");
-  await app.press("导出模式…");
+  await openContextItem(app, "text:表 (6)", "导出模式…");
   await app.press("导出内容：仅结构");
   await app.press("导出…");
   expect(sampleDisk.files["/out/HR.sql"]).not.toContain("INSERT INTO");
   expect(sampleDisk.files["/out/HR.sql"]).toContain("CREATE TABLE");
 
-  await app.longPress("text:表 (6)");
-  await app.press("导出模式…");
+  await openContextItem(app, "text:表 (6)", "导出模式…");
   await app.press("导出内容：仅数据");
   // Only tables have rows to choose from.
   expect(app.texts()).toContain("已选 6 张表");
@@ -80,8 +84,7 @@ test("CSV writes one file per table, Excel one sheet per table", async () => {
   sampleDisk.reset();
   sampleDisk.saveAs = "/out/csv";
   const app = await connected();
-  await app.longPress("text:表 (6)");
-  await app.press("导出模式…");
+  await openContextItem(app, "text:表 (6)", "导出模式…");
   await app.press("导出格式：CSV");
   expect(app.texts()).toContain("只导出数据：每张表一个 CSV 文件，放在你选择的文件夹里。");
   await app.press("导出…");
@@ -93,8 +96,7 @@ test("CSV writes one file per table, Excel one sheet per table", async () => {
 
   sampleDisk.reset();
   sampleDisk.saveAs = "/out/HR.xlsx";
-  await app.longPress("text:表 (6)");
-  await app.press("导出模式…");
+  await openContextItem(app, "text:表 (6)", "导出模式…");
   await app.press("导出格式：Excel");
   await app.press("导出…");
   expect(statusOf(app.texts())).toBe(`已导出 6 张表共 ${rows} 行数据到「HR.xlsx」`);
@@ -104,8 +106,7 @@ test("CSV writes one file per table, Excel one sheet per table", async () => {
 test("cancelling the save dialog writes nothing", async () => {
   sampleDisk.reset();
   const app = await connected();
-  await app.longPress("text:EMPLOYEES");
-  await app.press("导出表…");
+  await openContextItem(app, "text:EMPLOYEES", "导出表…");
   await app.press("导出…");
   expect(statusOf(app.texts())).toBe("已取消导出");
   expect(app.texts()).toContain("导出 HR.EMPLOYEES");
@@ -117,15 +118,13 @@ test("an older driver that cannot export says to update it", async () => {
     throw new Error(JSON.stringify({ code: "unsupported", kind: "oracle", operation: "listObjects" }));
   };
   const app = await connected(stubs);
-  await app.longPress("text:表 (6)");
-  await app.press("导出模式…");
+  await openContextItem(app, "text:表 (6)", "导出模式…");
   expect(app.texts()).toContain("当前驱动版本不支持导出表结构。请在「设置 → 驱动」中更新驱动后重新连接。");
 });
 
 test("export dialog filters objects by name without dropping other selections", async () => {
   const app = await connected();
-  await app.longPress("text:表 (6)");
-  await app.press("导出模式…");
+  await openContextItem(app, "text:表 (6)", "导出模式…");
   expect(app.texts()).toContain("表（6 / 6）");
   await app.type("筛选导出对象", "emp");
   expect(app.texts()).toContain("表（1 / 1）");

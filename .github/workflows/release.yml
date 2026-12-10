@@ -17,6 +17,29 @@ env:
   NSH_VERSION: v0.8.1
 
 jobs:
+  test:
+    name: Check & Test (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ext/docklet-native
+          key: test-macos
+
+      - name: Install NSH
+        run: |
+          NSH_VERSION="${NSH_VERSION}" curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check & Test
+        run: |
+          nsh -v check
+          nsh -v test
+
   build-macos:
     name: macOS (${{ matrix.arch }})
     runs-on: macos-latest
@@ -26,10 +49,8 @@ jobs:
         include:
           - arch: arm64
             rust_target: aarch64-apple-darwin
-            run_tests: true
           - arch: x86_64
             rust_target: x86_64-apple-darwin
-            run_tests: false
     steps:
       - uses: actions/checkout@v4
 
@@ -49,12 +70,6 @@ jobs:
 
       - name: Verify NSH
         run: nsh --version
-
-      - name: Check & Test
-        if: matrix.run_tests
-        run: |
-          nsh -v check
-          nsh -v test
 
       - name: Package macOS app
         shell: bash
@@ -163,7 +178,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-macos, build-windows]
+    needs: [test, build-macos, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
