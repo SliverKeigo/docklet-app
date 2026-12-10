@@ -15,6 +15,12 @@ permissions:
 
 env:
   NSH_VERSION: v0.8.1
+  # Shrink packaged release binaries ~30-40% (opt-level=z, thin LTO, strip symbols).
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+  CARGO_PROFILE_RELEASE_PANIC: abort
 
 jobs:
   test:
