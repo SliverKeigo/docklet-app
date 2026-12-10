@@ -227,6 +227,12 @@ export const vault = {
   deleteSnippet(id: number) {
     return call<null>(Vault.deleteSnippet(id));
   },
+  getPreference(key: string) {
+    return typeof Vault.getPreference === "function" ? call<string | null>(Vault.getPreference(key)) : Promise.resolve(null);
+  },
+  setPreference(key: string, value: string) {
+    return typeof Vault.setPreference === "function" ? call<null>(Vault.setPreference(key, value)) : Promise.resolve(null);
+  },
 };
 
 /** A file written or read: where it is and its name. */

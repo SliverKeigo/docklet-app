@@ -412,6 +412,16 @@ impl Vault {
     pub async fn delete_snippet(id: i64) -> Result<String, String> {
         off_thread(move || reply(snippets::delete(id))).await
     }
+
+    /// Reads a saved app preference JSON string by `key`, or `null`.
+    pub async fn get_preference(key: String) -> Result<String, String> {
+        off_thread(move || reply(vault::get_preference(&key))).await
+    }
+
+    /// Saves an app preference JSON string under `key`.
+    pub async fn set_preference(key: String, value: String) -> Result<String, String> {
+        off_thread(move || reply(vault::set_preference(&key, &value))).await
+    }
 }
 
 /// Files picked with the system's open and save dialogs. Each call answers

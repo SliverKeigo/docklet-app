@@ -138,6 +138,10 @@ pub(crate) fn open() -> Result<Connection, DatabaseError> {
              id TEXT PRIMARY KEY,
              enabled INTEGER NOT NULL,
              settings TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS preferences (
+             key TEXT PRIMARY KEY,
+             value TEXT NOT NULL
          );",
     )
     .map_err(storage)?;
@@ -418,6 +422,26 @@ pub fn delete_password(id: &str) -> Result<(), DatabaseError> {
         .map_err(storage)
 }
 
+/// Reads a persisted app preference value by `key`, or `None` if unset.
+pub fn get_preference(key: &str) -> Result<Option<String>, DatabaseError> {
+    open()?
+        .query_row("SELECT value FROM preferences WHERE key = ?1", params![key], |row| row.get(0))
+        .optional()
+        .map_err(storage)
+}
+
+/// Saves a persisted app preference value under `key`.
+pub fn set_preference(key: &str, value: &str) -> Result<(), DatabaseError> {
+    open()?
+        .execute(
+            "INSERT INTO preferences (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )
+        .map(|_| ())
+        .map_err(storage)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,6 +494,12 @@ mod tests {
         assert_eq!(get_password("c1").unwrap().unwrap().expose(), "second");
         delete_password("c1").unwrap();
         assert!(get_password("c1").unwrap().is_none());
+
+        assert!(get_preference("appearance").unwrap().is_none());
+        set_preference("appearance", r#"{"themePreset":"ocean"}"#).unwrap();
+        assert_eq!(get_preference("appearance").unwrap().as_deref(), Some(r#"{"themePreset":"ocean"}"#));
+        set_preference("appearance", r#"{"themePreset":"warm"}"#).unwrap();
+        assert_eq!(get_preference("appearance").unwrap().as_deref(), Some(r#"{"themePreset":"warm"}"#));
 
         // Dropping a connection drops its password.
         set_password("c2", &Secret::new("p")).unwrap();
