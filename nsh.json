@@ -3,6 +3,7 @@
   "id": "io.github.sliverkeigo.docklet",
   "version": "0.1.2",
   "build": 1,
+  "icon": "assets/icon.png",
   "dependencies": {
     "docklet-native": {
       "path": "ext/docklet-native"

@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/icon.svg" width="72" height="72" alt="Docklet" />
+</p>
+
 # Docklet
 
 跨平台桌面数据库客户端，支持 Oracle、PostgreSQL、MySQL / MariaDB 与 SQLite。

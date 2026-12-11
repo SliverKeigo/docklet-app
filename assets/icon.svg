@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1B202C"/>
+      <stop offset="55%" stop-color="#11141C"/>
+      <stop offset="100%" stop-color="#090B10"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="68%" cy="24%" r="60%">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#1D4ED8" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#090B10" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="spine" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="70%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#5CE1FF"/>
+      <stop offset="42%" stop-color="#1A8CFF"/>
+      <stop offset="100%" stop-color="#0052CC"/>
+    </linearGradient>
+    <clipPath id="squircle">
+      <path d="M 359.6,100.0 H 664.4 C 869.6,100.0 924.0,154.4 924.0,359.6 V 664.4 C 924.0,869.6 869.6,924.0 664.4,924.0 H 359.6 C 154.4,924.0 100.0,869.6 100.0,664.4 V 359.6 C 100.0,154.4 154.4,100.0 359.6,100.0 Z"/>
+    </clipPath>
+    <filter id="tileShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+    <filter id="markShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#000000" flood-opacity="0.52"/>
+    </filter>
+  </defs>
+  <path d="M 359.6,100.0 H 664.4 C 869.6,100.0 924.0,154.4 924.0,359.6 V 664.4 C 924.0,869.6 869.6,924.0 664.4,924.0 H 359.6 C 154.4,924.0 100.0,869.6 100.0,664.4 V 359.6 C 100.0,154.4 154.4,100.0 359.6,100.0 Z" fill="#090B10" filter="url(#tileShadow)"/>
+  <g clip-path="url(#squircle)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+    <g transform="translate(512 512) scale(0.82) translate(-512 -512)" filter="url(#markShadow)">
+      <rect x="256" y="232" width="120" height="560" rx="36" fill="url(#spine)"/>
+      <path fill="url(#arc)" d="M 452,232 H 512 A 280,280 0 0 1 512,792 H 452 A 28,28 0 0 1 424,764 V 700 A 28,28 0 0 1 452,672 H 512 A 160,160 0 0 0 512,352 H 452 A 28,28 0 0 1 424,324 V 260 A 28,28 0 0 1 452,232 Z"/>
+      <rect x="424" y="458" width="160" height="108" rx="30" fill="url(#spine)"/>
+    </g>
+    <path d="M 360.7,103.0 H 663.3 C 867.0,103.0 921.0,157.0 921.0,360.7 V 663.3 C 921.0,867.0 867.0,921.0 663.3,921.0 H 360.7 C 157.0,921.0 103.0,867.0 103.0,663.3 V 360.7 C 103.0,157.0 157.0,103.0 360.7,103.0 Z" fill="none" stroke="url(#rim)" stroke-width="5"/>
+  </g>
+</svg>
