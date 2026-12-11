@@ -3,7 +3,7 @@
 // effect on 应用筛选 (or Return in a value), as against a real database each
 // change is a round trip.
 import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
-import { DataTable, type DataTableContextMenu, type DataTableRef, Input } from "nsh/base";
+import { DataTable, type DataTableContextMenu, type DataTableRef, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import {
   activeFilters,
@@ -25,15 +25,16 @@ import { cachedDetails, ensureDetails, errorText } from "../state/live";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
 import { activeTabId, connectionKindOf, exportDialog, importDialog, isReadOnlyConnection, openTableFiltered, setDataEdits, setFilterDraft, setTableQuery, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
 import { fetchLiveCount, fetchLivePage, getCachedPage, prefetchLivePage, setCachedPage, type TablePage } from "../state/tableData";
-import { SelectField, TextField } from "../ui/form";
+import { CheckField, SelectField, TextField } from "../ui/form";
 import { Button, IconButton } from "../ui/Button";
 import { gridSelection } from "./gridSelection";
 import { FindBar, gridFind } from "./FindBar";
 import { ValueViewer, type ViewedCell } from "./ValueViewer";
 import { RowForm } from "./RowForm";
+import { RowInspector, SelectionStatsBar } from "./RowInspector";
 import type { IconName } from "../ui/Icon";
 import { columnWidth, formatValue, isNumericColumn } from "./ResultGrid";
-import type { Value } from "../types/database";
+import type { ColumnInfo, QueryColumn, Value } from "../types/database";
 import { Badge, Empty, Panel, GRID_CLASSES, NUMERIC_CELL, SqlCodeView, ToolbarSeparator } from "../ui/surface";
 
 function BarButton(props: { label: string; primary?: boolean; disabled?: boolean; icon?: IconName; onPress: () => void }) {
@@ -186,8 +187,16 @@ export function TableDataView(props: { tabId: string }) {
   const errors = computed(() => draft().map((f) => validateFilter(f, dataType(f.column))));
   const dirty = () => JSON.stringify(activeFilters(draft())) !== JSON.stringify(query().filters);
 
-  // The typed WHERE, edited here and applied on Return.
+  // The typed WHERE, edited here and applied on Return (syncs when updated externally, e.g. from Global Search).
   const whereDraft = signal(query().where ?? "");
+  let lastAppliedWhere = query().where ?? "";
+  effect(() => {
+    const next = query().where ?? "";
+    if (next !== lastAppliedWhere) {
+      lastAppliedWhere = next;
+      whereDraft.set(next);
+    }
+  });
   const whereDirty = () => whereDraft().trim() !== (query().where ?? "").trim();
   function applyWhere() {
     update({ where: whereDraft().trim(), page: 0 });
@@ -296,19 +305,6 @@ export function TableDataView(props: { tabId: string }) {
     return ids.length > 0 && ids.every((key) => keyId(key!) in edits().deletes);
   };
 
-  const singleCell = () => {
-    const r = cells.range();
-    return r && r.top === r.bottom && r.left === r.right ? r : null;
-  };
-  const rowForm = signal<{ index: number | null } | null>(null);
-  const preview = signal(false);
-  const statements = computed(() =>
-    editStatements(object().schema, object().name, columns(), edits(), dialect()).map((s) => `${s.sql};`).join("\n"),
-  );
-  function discard() {
-    setDataEdits(tab().id, { updates: {}, inserts: [], deletes: {} });
-  }
-
   let grid: DataTableRef | undefined;
   /** A new page or order starts at its first row, with nothing selected. */
   const update = (change: Partial<TableQuery>) => {
@@ -316,22 +312,6 @@ export function TableDataView(props: { tabId: string }) {
     setTableQuery(tab().id, { ...query(), ...change });
     grid?.scrollToRow(0);
   };
-
-  // Keyboard ergonomics inside an active table data tab: ⌘R refreshes, ⌥←/⌥→ flips pages.
-  keymap.bind(
-    {
-      "mod+r": () => {
-        if (isActiveData() && !live().loading) reload.set(reload() + 1);
-      },
-      "alt+left": () => {
-        if (isActiveData() && query().page > 0) update({ page: query().page - 1 });
-      },
-      "alt+right": () => {
-        if (isActiveData() && (pages() != null ? query().page + 1 < pages()! : page().hasMore)) update({ page: query().page + 1 });
-      },
-    },
-    { when: "always" },
-  );
 
   // The page's rows only: what is selected and copied is what is shown.
   const cells = gridSelection(
@@ -348,6 +328,112 @@ export function TableDataView(props: { tabId: string }) {
       grid?.scrollToColumn(String(column));
     },
     isActiveData,
+  );
+
+  const singleCell = () => {
+    const r = cells.range();
+    return r && r.top === r.bottom && r.left === r.right ? r : null;
+  };
+  const canEditCoords = (row: number, index: number) => {
+    if (!editable()) return false;
+    const col = page().columns[index];
+    if (!col || row < 0 || row >= page().rows.length) return false;
+    const info = columnInfo(col.name);
+    return !!(info && !info.primaryKey && !isBinary(info.dataType) && keyOf(row));
+  };
+  const singleEditableCell = () => {
+    const r = singleCell();
+    return r && canEditCoords(r.top, r.left) ? { row: r.top, index: r.left } : null;
+  };
+
+  // Right-side vertical Row Inspector (⌘I) for wide tables & direct inline editing.
+  const inspectorOpen = signal(false);
+  const inspectedRowIndex = computed(() => {
+    const r = cells.range();
+    if (!r || r.top < 0 || r.top >= page().rows.length) return null;
+    return r.top;
+  });
+  const inspectedRow = computed(() => {
+    const idx = inspectedRowIndex();
+    return idx != null ? page().rows[idx] ?? null : null;
+  });
+  const inspectedRowNumber = computed(() => {
+    const idx = inspectedRowIndex();
+    return idx != null ? page().offset + idx + 1 : null;
+  });
+  const inspectedFocusedColumn = computed(() => {
+    const r = cells.range();
+    return r ? r.left : null;
+  });
+  const inspectedStagedValues = computed<Record<string, Typed>>(() => {
+    const idx = inspectedRowIndex();
+    if (idx == null) return {};
+    const key = keyOf(idx);
+    if (!key) return {};
+    return edits().updates[keyId(key)]?.values ?? {};
+  });
+  function toggleInspector() {
+    const next = !inspectorOpen();
+    inspectorOpen.set(next);
+    if (next && inspectedRowIndex() == null && page().rows.length > 0) {
+      cells.select({ row: 0, column: ROW_NUMBER });
+    }
+  }
+  function navigateInspectorRow(nextRow: number) {
+    if (nextRow < 0 || nextRow >= page().rows.length) return;
+    const col = inspectedFocusedColumn() ?? 0;
+    cells.selection.set({ row: nextRow, column: col + ROW_NUMBER });
+    grid?.scrollToRow(nextRow);
+  }
+
+  // Single-line inline Quick Edit Bar (F2) for rapid cell-by-cell editing without opening a modal.
+  const quickEdit = signal<{ row: number; index: number } | null>(null);
+  function openQuickEdit(target?: { row: number; index: number } | null) {
+    const cell = target ?? singleEditableCell();
+    if (!cell || !canEditCoords(cell.row, cell.index)) return;
+    quickEdit.set(cell);
+    cells.selection.set({ row: cell.row, column: cell.index + ROW_NUMBER });
+    grid?.scrollToRow(cell.row);
+    grid?.scrollToColumn(String(cell.index));
+  }
+  function nextEditableColumn(row: number, fromIndex: number, delta: 1 | -1): number | null {
+    const totalCols = page().columns.length;
+    for (let step = 1; step < totalCols; step++) {
+      const idx = (fromIndex + delta * step + totalCols) % totalCols;
+      if (canEditCoords(row, idx)) return idx;
+    }
+    return null;
+  }
+
+  const rowForm = signal<{ index: number | null } | null>(null);
+  const preview = signal(false);
+  const statements = computed(() =>
+    editStatements(object().schema, object().name, columns(), edits(), dialect()).map((s) => `${s.sql};`).join("\n"),
+  );
+  function discard() {
+    setDataEdits(tab().id, { updates: {}, inserts: [], deletes: {} });
+  }
+
+  // Keyboard ergonomics inside an active table data tab: ⌘R refreshes, ⌥←/⌥→ flips pages, ⌘I toggles Row Inspector, F2 quick-edits.
+  keymap.bind(
+    {
+      "mod+r": () => {
+        if (isActiveData() && !live().loading) reload.set(reload() + 1);
+      },
+      "alt+left": () => {
+        if (isActiveData() && query().page > 0) update({ page: query().page - 1 });
+      },
+      "alt+right": () => {
+        if (isActiveData() && (pages() != null ? query().page + 1 < pages()! : page().hasMore)) update({ page: query().page + 1 });
+      },
+      "mod+i": () => {
+        if (isActiveData()) toggleInspector();
+      },
+      f2: () => {
+        if (isActiveData() && !viewed() && !rowForm()) openQuickEdit();
+      },
+    },
+    { when: "always" },
   );
 
   // The grid's props, each a computed of only what it shows: an edit of the
@@ -651,10 +737,22 @@ export function TableDataView(props: { tabId: string }) {
           <View class="flex-row items-center gap-0.5">
             <Button label="新增行" icon="plus" variant="ghost" size="sm" onPress={() => rowForm.set({ index: null })} />
             <Button
+              label="快速编辑"
+              icon="pencil"
+              variant="ghost"
+              size="sm"
+              keys="f2"
+              hint="在上方单行快捷栏直接修改选中单元格，按 Tab 连续编辑下一列"
+              disabled={!singleEditableCell()}
+              selected={!!quickEdit()}
+              onPress={() => openQuickEdit()}
+            />
+            <Button
               label="编辑单元格"
               icon="pencil"
               variant="ghost"
               size="sm"
+              hint="在弹窗编辑器中修改或格式化 JSON / 长文本"
               disabled={!singleCell()}
               onPress={() => viewCell(singleCell()!.top, singleCell()!.left + ROW_NUMBER)}
             />
@@ -673,6 +771,18 @@ export function TableDataView(props: { tabId: string }) {
           </Text>
         )}
         <View class="flex-1" />
+        <Button
+          label="行详情"
+          accessibilityLabel="切换右侧行详情面板"
+          icon="panel-left"
+          variant="ghost"
+          size="sm"
+          keys="mod+i"
+          hint="在右侧竖排查看或直接修改选中行的所有字段"
+          selected={inspectorOpen()}
+          disabled={!page().rows.length}
+          onPress={toggleInspector}
+        />
         <Button
           label="查找"
           accessibilityLabel="在本页数据中查找"
@@ -740,6 +850,36 @@ export function TableDataView(props: { tabId: string }) {
           note={page().hasMore || (page().total != null && page().total! > page().rows.length) ? `只在本页 ${page().rows.length} 行中查找；整张表请用筛选` : ""}
         />
       ) : null}
+      {quickEdit() && canEditCoords(quickEdit()!.row, quickEdit()!.index) ? (
+        <QuickEditBar
+          rowNumber={page().offset + quickEdit()!.row + 1}
+          column={page().columns[quickEdit()!.index]}
+          info={columnInfo(page().columns[quickEdit()!.index].name)!}
+          initial={
+            stagedAt(quickEdit()!.row, quickEdit()!.index) !== undefined
+              ? stagedAt(quickEdit()!.row, quickEdit()!.index)!
+              : valueText(page().rows[quickEdit()!.row][quickEdit()!.index])
+          }
+          onCommit={(typed, move) => {
+            const target = quickEdit()!;
+            stage(target.row, target.index, typed);
+            if (move) {
+              const nextCol = nextEditableColumn(target.row, target.index, move);
+              if (nextCol != null) {
+                openQuickEdit({ row: target.row, index: nextCol });
+                return;
+              }
+            }
+            quickEdit.set(null);
+          }}
+          onExpand={() => {
+            const target = quickEdit()!;
+            quickEdit.set(null);
+            viewCell(target.row, target.index + ROW_NUMBER);
+          }}
+          onCancel={() => quickEdit.set(null)}
+        />
+      ) : null}
       {pageError() ? (
         <Empty icon="close" tone="destructive" title="读取数据失败" detail={pageError()!}>
           {query().where ? <Button label="清除 WHERE 条件" onPress={clearWhere} /> : null}
@@ -761,36 +901,82 @@ export function TableDataView(props: { tabId: string }) {
           <Empty icon="table" title="表中没有数据" detail={editable() ? "可以点击「新增行」或「导入」添加数据" : undefined} />
         )
       ) : (
-        <DataTable
-          // Dimmed while the next page is read, so a click is not taken for an answer.
-          class={loading() ? "flex-1 opacity-60" : "flex-1"}
-          onDoublePress={({ target }) => viewCell(target.row, target.column)}
-          accessibilityLabel="表数据"
-          fontFamily={gridFontFamily()}
-          fontSize={gridFontSize()}
-          rowHeight={gridRowHeight()}
-          headerHeight={gridRowHeight()}
-          ref={(ref) => (grid = ref)}
-          rowHeader={false}
-          stripe={gridStripe()}
-          cellSelectable
-          cellRangeSelectable
-          resizableColumns
-          classes={GRID_CLASSES}
-          selection={cells.selection()}
-          onSelectionChange={({ selection }) => cells.select(selection)}
-          onContextMenu={cellMenu}
-          sort={gridSort()}
-          onSortChange={({ sort }) =>
-            update({
-              sort: sort ? { column: page().columns[Number(sort.key)].name, descending: sort.direction === "descending" } : null,
-              page: 0,
-            })
-          }
-          cellClasses={find.open() ? [...gridCellClasses(), ...find.classes()] : gridCellClasses()}
-          columns={gridColumns()}
-          data={gridData()}
-        />
+        <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
+          <ResizablePanel minSize={300}>
+            <DataTable
+              // Dimmed while the next page is read, so a click is not taken for an answer.
+              class={loading() ? "flex-1 opacity-60" : "flex-1"}
+              onDoublePress={({ target }) => viewCell(target.row, target.column)}
+              accessibilityLabel="表数据"
+              fontFamily={gridFontFamily()}
+              fontSize={gridFontSize()}
+              rowHeight={gridRowHeight()}
+              headerHeight={gridRowHeight()}
+              ref={(ref) => (grid = ref)}
+              rowHeader={false}
+              stripe={gridStripe()}
+              cellSelectable
+              cellRangeSelectable
+              resizableColumns
+              classes={GRID_CLASSES}
+              selection={cells.selection()}
+              onSelectionChange={({ selection }) => cells.select(selection)}
+              onContextMenu={cellMenu}
+              sort={gridSort()}
+              onSortChange={({ sort }) =>
+                update({
+                  sort: sort ? { column: page().columns[Number(sort.key)].name, descending: sort.direction === "descending" } : null,
+                  page: 0,
+                })
+              }
+              cellClasses={find.open() ? [...gridCellClasses(), ...find.classes()] : gridCellClasses()}
+              columns={gridColumns()}
+              data={gridData()}
+            />
+          </ResizablePanel>
+          <ResizablePanel size={340} minSize={240} maxSize={520} visible={inspectorOpen()}>
+            <RowInspector
+              rowNumber={inspectedRowNumber}
+              rowIndex={inspectedRowIndex}
+              totalRows={() => page().rows.length}
+              columns={() => page().columns}
+              columnInfos={columns}
+              row={inspectedRow}
+              focusedColumn={inspectedFocusedColumn}
+              stagedValues={inspectedStagedValues}
+              editable={editable}
+              modeHint={() =>
+                editable()
+                  ? "直接修改字段即可加入待写入修改，点击底部「写入数据库」后生效"
+                  : readOnly()
+                    ? "当前连接为只读保护，仅支持查看与复制"
+                    : "此表没有主键，仅支持查看与复制"
+              }
+              onStage={(colIndex, typed) => {
+                const rowIdx = inspectedRowIndex();
+                if (rowIdx != null && canEditCoords(rowIdx, colIndex)) stage(rowIdx, colIndex, typed);
+              }}
+              onRevertField={(colIndex) => {
+                const rowIdx = inspectedRowIndex();
+                if (rowIdx != null && canEditCoords(rowIdx, colIndex)) {
+                  stage(rowIdx, colIndex, valueText(page().rows[rowIdx][colIndex]));
+                }
+              }}
+              onOpenViewer={(colIndex) => {
+                const rowIdx = inspectedRowIndex();
+                if (rowIdx != null) viewCell(rowIdx, colIndex + ROW_NUMBER);
+              }}
+              onFilterValue={(colIndex) => {
+                const rowIdx = inspectedRowIndex();
+                const col = page().columns[colIndex];
+                const val = rowIdx != null ? page().rows[rowIdx]?.[colIndex] : undefined;
+                if (col && val) addCondition(cellFilter(col.name, val, true));
+              }}
+              onNavigateRow={navigateInspectorRow}
+              onClose={() => inspectorOpen.set(false)}
+            />
+          </ResizablePanel>
+        </ResizablePanelGroup>
       )}
 
       <View>
@@ -815,7 +1001,10 @@ export function TableDataView(props: { tabId: string }) {
       </View>
       <View class="flex-row items-center gap-1.5 pl-3 pr-2 h-8 border-t border-border bg-muted/60">
         {cells.summary() ? (
-          <Text class="flex-1 text-ui-xs font-mono text-foreground line-clamp-1">{cells.summary()!}</Text>
+          <View class="flex-1 flex-row items-center gap-2 overflow-hidden">
+            <Text class="text-ui-xs font-mono text-foreground line-clamp-1">{cells.summary()!}</Text>
+            <SelectionStatsBar stats={cells.stats()} chips={cells.statChips()} />
+          </View>
         ) : (
           <Text class="flex-1 text-ui-xs font-mono text-muted-foreground line-clamp-1">{sql().replace(/\n\s*/g, " ")}</Text>
         )}
@@ -915,6 +1104,80 @@ export function TableDataView(props: { tabId: string }) {
           <SqlCodeView class="flex-1 bg-background border-t border-border" label="将执行的 SQL" value={statements()} />
         </Panel>
       ) : null}
+    </View>
+  );
+}
+
+/** Single-line inline Quick Edit Bar (F2) for rapid cell editing without opening a modal. */
+function QuickEditBar(props: {
+  rowNumber: number;
+  column: QueryColumn;
+  info: ColumnInfo;
+  initial: Typed;
+  onCommit: (value: Typed, move?: 1 | -1) => void;
+  onExpand: () => void;
+  onCancel: () => void;
+}) {
+  const draft = signal(props.initial ?? "");
+  const isNull = signal(props.initial === null);
+  const typed = (): Typed => (isNull() ? null : draft());
+  const error = computed(() => validateTyped(typed(), props.info));
+
+  // Sync when Tab jumps from one editable column to the next.
+  let lastKey = `${props.rowNumber}:${props.column.name}`;
+  effect(() => {
+    const key = `${props.rowNumber}:${props.column.name}`;
+    if (key !== lastKey) {
+      lastKey = key;
+      draft.set(props.initial ?? "");
+      isNull.set(props.initial === null);
+    }
+  });
+
+  function confirm(move?: 1 | -1) {
+    if (error()) return;
+    props.onCommit(typed(), move);
+  }
+
+  keymap.bind(
+    {
+      escape: props.onCancel,
+      tab: () => confirm(1),
+      "shift+tab": () => confirm(-1),
+    },
+    { when: "always" },
+  );
+
+  return (
+    <View class="border-b border-signal/35 bg-signal/6 px-2.5 py-1.5 gap-1">
+      <View class="flex-row items-center gap-2">
+        <Badge tone="signal" label={`第 ${props.rowNumber} 行`} mono />
+        <Text class="text-ui-xs font-mono font-semibold text-foreground">{props.column.name}</Text>
+        <Text class="text-ui-xs font-mono text-muted-foreground">{props.column.dataType}</Text>
+        <Input
+          class={`flex-1 h-7 px-2 rounded-(--radius) border text-ui-sm font-mono bg-card text-foreground placeholder:text-muted-foreground ${
+            error() ? "border-destructive" : "border-signal/60 focus:border-ring focus:ring-2 focus:ring-ring/20"
+          }`}
+          accessibilityLabel="快速编辑值"
+          placeholder={isNull() ? "NULL（输入内容自动取消 NULL）" : "输入新值，Enter 确认，Tab 编辑下一列，Esc 取消"}
+          autoFocus
+          autoCorrect={false}
+          value={isNull() ? "" : draft()}
+          onChange={({ value }) => {
+            if (isNull()) isNull.set(false);
+            draft.set(value);
+          }}
+          onSubmit={() => confirm()}
+        />
+        {props.info.nullable ? (
+          <CheckField label="NULL" checked={isNull()} onChange={(checked) => isNull.set(checked)} />
+        ) : null}
+        <Button label="确认" variant="primary" size="sm" keys="enter" disabled={!!error()} onPress={() => confirm()} />
+        <Button label="下一列" variant="ghost" size="sm" keys="tab" disabled={!!error()} onPress={() => confirm(1)} />
+        <Button label="大编辑器…" variant="ghost" size="sm" onPress={props.onExpand} />
+        <IconButton label="取消快速编辑" icon="close" size="sm" tone="muted-foreground" keys="escape" onPress={props.onCancel} />
+      </View>
+      {error() ? <Text class="text-ui-xs text-destructive pl-1">{error()!}</Text> : null}
     </View>
   );
 }

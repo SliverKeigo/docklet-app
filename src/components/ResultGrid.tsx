@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
-import { Button as BaseButton, DataTable, type DataTableContextMenu, type DataTableRef } from "nsh/base";
+import { Button as BaseButton, DataTable, type DataTableContextMenu, type DataTableRef, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { columnKind } from "../sql/select";
 import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults } from "../state/commands";
@@ -8,6 +8,7 @@ import { pageable } from "../sql/paging";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
 import { activeTab, connectionKindOf, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
+import { filterResultIndices, sortResultIndices } from "../state/resultFilter";
 import type { ScriptStep } from "../types/app";
 import { errorText } from "../state/live";
 import { native } from "../state/native";
@@ -15,11 +16,12 @@ import type { DatabaseKind, QueryResult, Value } from "../types/database";
 import { gridSelection } from "./gridSelection";
 import { FindBar, gridFind } from "./FindBar";
 import { Dot, Empty, GRID_CLASSES, Notice, NUMERIC_CELL, ToolbarSeparator } from "../ui/surface";
-import { SelectField } from "../ui/form";
+import { SearchField, SelectField } from "../ui/form";
 import { TabBar } from "../ui/TabBar";
 import { SHORTCUTS } from "./MainToolbar";
 import { Button, IconButton } from "../ui/Button";
 import { ValueViewer, type ViewedCell } from "./ValueViewer";
+import { RowInspector, SelectionStatsBar } from "./RowInspector";
 
 export function formatValue(value: Value, nullLabel = nullDisplayText()): string {
   switch (value.type) {
@@ -72,16 +74,37 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   const initialResult = props.result;
   const currentResult = () => props.result ?? initialResult;
   const total = initialResult.totalRows ?? initialResult.rows.length;
+  // Local instant filter & client-side column sort work whenever all rows of this
+  // result/page are already loaded in memory (virtualized 60k "全部行" stays native).
+  const canLocalTransform = total <= initialResult.rows.length;
+  const localFilter = signal("");
+  const localSort = signal<{ column: number; descending: boolean } | null>(null);
+  const visibleIndices = computed<number[] | null>(() => {
+    if (!canLocalTransform) return null;
+    const q = localFilter().trim();
+    const s = localSort();
+    if (!q && !s) return null;
+    const base = q ? filterResultIndices(currentResult().columns, initialResult.rows, q) : initialResult.rows.map((_, i) => i);
+    return s ? sortResultIndices(base, initialResult.rows, s.column, s.descending) : base;
+  });
+  const gridSort = computed(() => {
+    const s = localSort();
+    return s ? { key: String(s.column), direction: (s.descending ? "descending" : "ascending") as "ascending" | "descending" } : null;
+  });
+
   // The rows JS holds: a window of a paged result, the rest stay native.
   const loaded = signal<{ start: number; rows: Value[][] }>({ start: 0, rows: initialResult.rows });
   // By row number, holes where nothing is loaded: selection, find and menus read it.
   const rows = computed(() => {
+    const idx = visibleIndices();
+    if (idx) return idx.map((i) => initialResult.rows[i]);
     const window = loaded();
     if (window.start === 0) return window.rows;
     const out: Value[][] = [];
     window.rows.forEach((row, i) => (out[window.start + i] = row));
     return out;
   });
+  const displayTotal = computed(() => visibleIndices()?.length ?? total);
   const covers = (window: { start: number; end: number }, range: { start: number; end: number }) =>
     range.start >= window.start && Math.min(range.end, total) <= window.end;
   // The rows in view now, and the window being fetched: a scroll fires many
@@ -97,33 +120,38 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     const wanted = { start: Math.max(0, range.start - WINDOW_MARGIN), end: Math.min(total, range.end + WINDOW_MARGIN) };
     fetching = wanted;
     try {
-      const rows = await native.fetchRows(initialResult.queryId, wanted.start, wanted.end);
+      const fetched = await native.fetchRows(initialResult.queryId, wanted.start, wanted.end);
       if (fetching === wanted) fetching = null;
       // Taken unless the view moved past it meanwhile; then a fetch for there is under way.
-      if (covers(wanted, inView) || !fetching) loaded.set({ start: wanted.start, rows });
+      if (covers(wanted, inView) || !fetching) loaded.set({ start: wanted.start, rows: fetched });
     } catch (error) {
       if (fetching === wanted) fetching = null;
       status.set(errorText(error));
     }
   }
+  const isActiveResult = () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() === "result";
   const cells = gridSelection(
     () => ({
       columns: currentResult().columns,
       rows: rows(),
-      total,
-      load: total > initialResult.rows.length ? (top, bottom) => native.fetchRows(initialResult.queryId, top, bottom + 1) : undefined,
+      total: displayTotal(),
+      load: !visibleIndices() && total > initialResult.rows.length ? (top, bottom) => native.fetchRows(initialResult.queryId, top, bottom + 1) : undefined,
       table: sourceTable(props.sql),
       dialect: props.dialect,
     }),
     ROW_NUMBER,
-    () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() === "result",
+    isActiveResult,
   );
   const viewed = signal<ViewedCell | null>(null);
+  function originalRowNumber(displayRow: number): number {
+    const idx = visibleIndices();
+    return (idx ? idx[displayRow] ?? displayRow : displayRow) + 1;
+  }
   function viewCell(row: number | null | undefined, gridColumn: number | null | undefined) {
     const index = (gridColumn ?? -1) - ROW_NUMBER;
     const column = props.result.columns[index];
     const value = row != null ? rows()[row]?.[index!] : undefined;
-    if (column && value) viewed.set({ column, value, row: row! + 1 });
+    if (column && value) viewed.set({ column, value, row: originalRowNumber(row!) });
   }
   let grid: DataTableRef | undefined;
   const find = gridFind(
@@ -134,18 +162,80 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
       grid?.scrollToRow(row);
       grid?.scrollToColumn(String(column));
     },
-    () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() === "result",
+    isActiveResult,
   );
-  // Only the null cells, computed once per result: not on every render of the tab.
+
+  // Right-side Row Inspector (⌘I) for wide query results.
+  const inspectorOpen = signal(false);
+  const inspectedRowIndex = computed(() => {
+    const r = cells.range();
+    if (!r || r.top < 0 || r.top >= displayTotal()) return null;
+    return r.top;
+  });
+  const inspectedRow = computed(() => {
+    const idx = inspectedRowIndex();
+    return idx != null ? rows()[idx] ?? null : null;
+  });
+  const inspectedRowNumber = computed(() => {
+    const idx = inspectedRowIndex();
+    return idx != null ? originalRowNumber(idx) : null;
+  });
+  const inspectedFocusedColumn = computed(() => {
+    const r = cells.range();
+    return r ? r.left : null;
+  });
+  function toggleInspector() {
+    const next = !inspectorOpen();
+    inspectorOpen.set(next);
+    if (next && inspectedRowIndex() == null && displayTotal() > 0) {
+      cells.select({ row: 0, column: ROW_NUMBER });
+    }
+  }
+  function navigateInspectorRow(nextRow: number) {
+    if (nextRow < 0 || nextRow >= displayTotal()) return;
+    const col = inspectedFocusedColumn() ?? 0;
+    cells.selection.set({ row: nextRow, column: col + ROW_NUMBER });
+    grid?.scrollToRow(nextRow);
+  }
+  keymap.bind(
+    {
+      "mod+i": () => {
+        if (isActiveResult() && total > 0) toggleInspector();
+      },
+    },
+    { when: "always" },
+  );
+
+  // Only the null cells, computed once per result (or per local filter/sort change).
   const nullClasses = computed(() => {
+    const idx = visibleIndices();
+    if (idx) {
+      const out: { row: number; column: number; class: string }[] = [];
+      for (let i = 0; i < idx.length; i++) {
+        const row = initialResult.rows[idx[i]];
+        for (let column = 0; column < row.length; column++) {
+          if (row[column].type === "null") out.push({ row: i, column: column + ROW_NUMBER, class: "text-muted-foreground italic" });
+        }
+      }
+      return out;
+    }
     const window = loaded();
     return window.rows.flatMap((row, i) =>
       row.flatMap((value, column) => (value.type === "null" ? [{ row: window.start + i, column: column + ROW_NUMBER, class: "text-muted-foreground italic" }] : [])),
     );
   });
   const data = computed(() => {
-    const window = loaded();
     const nullLabel = nullDisplayText();
+    const idx = visibleIndices();
+    if (idx) {
+      return idx.map((orig) => {
+        const row = initialResult.rows[orig];
+        const out: Record<string, string> = { row: String(orig + 1) };
+        for (let index = 0; index < row.length; index++) out[String(index)] = formatValue(row[index], nullLabel);
+        return out;
+      });
+    }
+    const window = loaded();
     return window.rows.map((row, i) => {
       const out: Record<string, string> = { row: String(window.start + i + 1) };
       for (let index = 0; index < row.length; index++) out[String(index)] = formatValue(row[index], nullLabel);
@@ -169,6 +259,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     ...props.result.columns.map((column, index) => ({
       key: String(index),
       title: column.name,
+      sortable: canLocalTransform,
       align: "start" as const,
       cellClass: isNumericColumn(column.dataType, props.result.rows, index) ? NUMERIC_CELL : null,
       width: columnWidth(column.name, columnKind(column.dataType) === "date" ? 170 : 90, widthSample, index),
@@ -177,7 +268,12 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, selectable: false },
   ];
 
-  const copyMenu = () => cells.copyMenu(props.paged ? `本页 ${total} 行` : `全部 ${total} 行`);
+  const copyMenu = () => {
+    const shown = displayTotal();
+    return cells.copyMenu(
+      visibleIndices() ? `筛选后的 ${shown} 行` : props.paged ? `本页 ${total} 行` : `全部 ${total} 行`,
+    );
+  };
 
   function cellMenu(event: DataTableContextMenu) {
     const index = cells.selectAt(event);
@@ -191,7 +287,17 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
         ? ([
             { type: "separator" },
             ...(value ? [{ label: "查看完整值…", onSelect: () => viewCell(event.row, event.column) }] : []),
+            ...(event.row != null
+              ? [{ label: inspectorOpen() ? "在右侧行详情中查看" : "打开右侧行详情", onSelect: () => { inspectorOpen.set(true); } }]
+              : []),
             { label: "复制列名", onSelect: () => void copyText(column.name, "列名") },
+            ...(canLocalTransform
+              ? ([
+                  { type: "separator" },
+                  { label: `按 ${column.name} 本地升序`, onSelect: () => { cells.selection.set(null); localSort.set({ column: index, descending: false }); } },
+                  { label: `按 ${column.name} 本地降序`, onSelect: () => { cells.selection.set(null); localSort.set({ column: index, descending: true }); } },
+                ] as MenuItem[])
+              : []),
           ] as MenuItem[])
         : []),
     ];
@@ -200,43 +306,56 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
 
   return (
     <View class="flex-1">
-      {find.open() ? <FindBar find={find} /> : null}
-      {total === 0 ? (
-        <View class="flex-1 items-center justify-center">
-          <Text class="text-ui-sm text-muted-foreground">查询没有返回行</Text>
-        </View>
-      ) : (
-        <DataTable
-          class="flex-1"
-          accessibilityLabel="查询结果"
-          fontFamily={gridFontFamily()}
-          fontSize={gridFontSize()}
-          rowHeight={gridRowHeight()}
-          headerHeight={gridRowHeight()}
-          rowHeader={false}
-          stripe={gridStripe()}
-          cellSelectable
-          cellRangeSelectable
-          resizableColumns
-          classes={GRID_CLASSES}
-          selection={cells.selection()}
-          onSelectionChange={({ selection }) => cells.select(selection)}
-          onContextMenu={cellMenu}
-          ref={(ref) => (grid = ref)}
-          onDoublePress={({ target }) => viewCell(target.row, target.column)}
-          cellClasses={find.open() ? [...nullClasses(), ...find.classes()] : nullClasses()}
-          columns={gridColumns}
-          data={data()}
-          dataStart={loaded().start}
-          rowCount={total}
-          onVisibleRowsChange={({ range }) => void showRows(range)}
-        />
-      )}
-      <View class="flex-row items-center gap-1 pl-3 pr-1 h-8 border-t border-border bg-muted/60">
-        <Text class={cells.summary() ? "flex-1 text-ui-xs font-mono text-foreground line-clamp-1" : "flex-1 text-ui-xs text-muted-foreground line-clamp-1"}>
-          {cells.summary() ?? "点列名选整列 · 点或拖动行号选整行 · 拖动或 Shift 点选一片 · 右键复制为 CSV / JSON / INSERT"}
-        </Text>
-        {total > 0 ? (
+      {total > 0 ? (
+        <View class="flex-row items-center gap-1.5 px-2 h-8 border-b border-border/70 bg-background">
+          {canLocalTransform ? (
+            <View class="flex-row items-center gap-1.5">
+              <SearchField
+                class="w-60"
+                label="本地筛选当前结果"
+                placeholder="筛选当前结果（支持 列名:值）"
+                size="sm"
+                clearLabel="清除本地筛选"
+                value={localFilter()}
+                onChange={(v) => {
+                  cells.selection.set(null);
+                  localFilter.set(v);
+                }}
+              />
+              {localFilter().trim() ? (
+                <Text class="text-ui-xs font-mono text-signal">{`匹配 ${displayTotal()} / ${total} 行`}</Text>
+              ) : null}
+              {localSort() ? (
+                <Button
+                  label={`已按 ${props.result.columns[localSort()!.column]?.name ?? ""} ${localSort()!.descending ? "降序" : "升序"}`}
+                  accessibilityLabel="清除本地排序"
+                  icon="close"
+                  variant="ghost"
+                  size="sm"
+                  hint="点击恢复查询原始顺序"
+                  onPress={() => {
+                    cells.selection.set(null);
+                    localSort.set(null);
+                  }}
+                />
+              ) : null}
+            </View>
+          ) : (
+            <Text class="text-ui-xs text-muted-foreground">全部行流式模式（切回分页模式即可启用本地筛选与排序）</Text>
+          )}
+          <View class="flex-1" />
+          <Button
+            label="行详情"
+            accessibilityLabel="切换右侧行详情面板"
+            icon="panel-left"
+            variant="ghost"
+            size="sm"
+            keys="mod+i"
+            hint="在右侧竖排查看选中行的全部字段与格式化 JSON"
+            selected={inspectorOpen()}
+            disabled={displayTotal() === 0}
+            onPress={toggleInspector}
+          />
           <Button
             label="查找"
             accessibilityLabel="在结果中查找"
@@ -245,20 +364,18 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
             size="sm"
             keys="mod+f"
             hint="在查询结果中查找值"
+            disabled={displayTotal() === 0}
             onPress={find.show}
           />
-        ) : null}
-        {total > 0 ? (
           <Button
             label="复制为"
             accessibilityLabel="复制结果为"
             icon="chevron-down"
             variant="ghost"
             size="sm"
+            disabled={displayTotal() === 0}
             onPress={() => void Menu.popup(copyMenu())}
           />
-        ) : null}
-        {total > 0 ? (
           <Button
             label="导出"
             accessibilityLabel="导出结果"
@@ -280,7 +397,84 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
               )
             }
           />
-        ) : null}
+        </View>
+      ) : null}
+      {find.open() ? <FindBar find={find} /> : null}
+      {total === 0 ? (
+        <View class="flex-1 items-center justify-center">
+          <Text class="text-ui-sm text-muted-foreground">查询没有返回行</Text>
+        </View>
+      ) : displayTotal() === 0 ? (
+        <Empty icon="filter" title="当前页结果中没有匹配的行" detail={`筛选条件「${localFilter()}」未命中任何记录（仅筛选当前已加载结果，不重跑 SQL）`}>
+          <Button label="清除本地筛选" onPress={() => localFilter.set("")} />
+        </Empty>
+      ) : (
+        <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
+          <ResizablePanel minSize={300}>
+            <DataTable
+              class="flex-1"
+              accessibilityLabel="查询结果"
+              fontFamily={gridFontFamily()}
+              fontSize={gridFontSize()}
+              rowHeight={gridRowHeight()}
+              headerHeight={gridRowHeight()}
+              rowHeader={false}
+              stripe={gridStripe()}
+              cellSelectable
+              cellRangeSelectable
+              resizableColumns
+              classes={GRID_CLASSES}
+              selection={cells.selection()}
+              onSelectionChange={({ selection }) => cells.select(selection)}
+              onContextMenu={cellMenu}
+              sort={gridSort()}
+              onSortChange={({ sort }) => {
+                if (!canLocalTransform) return;
+                cells.selection.set(null);
+                localSort.set(sort ? { column: Number(sort.key), descending: sort.direction === "descending" } : null);
+              }}
+              ref={(ref) => (grid = ref)}
+              onDoublePress={({ target }) => viewCell(target.row, target.column)}
+              cellClasses={find.open() ? [...nullClasses(), ...find.classes()] : nullClasses()}
+              columns={gridColumns}
+              data={data()}
+              dataStart={visibleIndices() ? 0 : loaded().start}
+              rowCount={displayTotal()}
+              onVisibleRowsChange={({ range }) => {
+                if (!visibleIndices()) void showRows(range);
+              }}
+            />
+          </ResizablePanel>
+          <ResizablePanel size={340} minSize={240} maxSize={520} visible={inspectorOpen()}>
+            <RowInspector
+              rowNumber={inspectedRowNumber}
+              rowIndex={inspectedRowIndex}
+              totalRows={displayTotal}
+              columns={() => currentResult().columns}
+              row={inspectedRow}
+              focusedColumn={inspectedFocusedColumn}
+              modeHint={() => "查询结果为只读预览，支持一键复制字段值或整行 JSON"}
+              onOpenViewer={(colIndex) => {
+                const rowIdx = inspectedRowIndex();
+                if (rowIdx != null) viewCell(rowIdx, colIndex + ROW_NUMBER);
+              }}
+              onNavigateRow={navigateInspectorRow}
+              onClose={() => inspectorOpen.set(false)}
+            />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      )}
+      <View class="flex-row items-center gap-2 pl-3 pr-1 h-8 border-t border-border bg-muted/60">
+        {cells.summary() ? (
+          <View class="flex-1 flex-row items-center gap-2 overflow-hidden">
+            <Text class="text-ui-xs font-mono text-foreground line-clamp-1">{cells.summary()!}</Text>
+            <SelectionStatsBar stats={cells.stats()} chips={cells.statChips()} />
+          </View>
+        ) : (
+          <Text class="flex-1 text-ui-xs text-muted-foreground line-clamp-1">
+            点列名选整列 · 点或拖动行号选整行 · 拖动或 Shift 点选一片看实时统计 · 右键复制为 CSV / JSON / INSERT
+          </Text>
+        )}
         {props.footer ?? null}
       </View>
       {viewed() ? <ValueViewer cell={viewed()!} onClose={() => viewed.set(null)} /> : null}

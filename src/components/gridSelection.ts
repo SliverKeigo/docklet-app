@@ -7,6 +7,7 @@ import type { MenuItem } from "nsh/desktop";
 import { copyText } from "../state/commands";
 import { type CopyFormat, COPY_FORMATS, formatRows } from "../state/copyFormats";
 import { type CellRange, cellText, rangeText, wholeRows } from "../state/gridText";
+import { buildStatChips, computeSelectionStats } from "../state/gridStats";
 import { errorText } from "../state/live";
 import { status } from "../state/store";
 import type { DatabaseKind, QueryColumn, Value } from "../types/database";
@@ -165,5 +166,9 @@ export function gridSelection(data: () => GridData, lead = 0, enabled?: () => bo
     return onRowNumber ? -1 : index;
   }
 
-  return { selection, select, selectAt, range, summary, copy, copyAs, copyMenu, everything };
+  /** Live descriptive metrics for multi-cell selections (count, distinct, numeric sum/avg/min/max). */
+  const stats = computed(() => computeSelectionStats(data().rows, range()));
+  const statChips = computed(() => buildStatChips(stats()));
+
+  return { selection, select, selectAt, range, summary, stats, statChips, copy, copyAs, copyMenu, everything };
 }
