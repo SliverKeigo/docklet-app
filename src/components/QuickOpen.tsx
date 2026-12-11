@@ -4,7 +4,7 @@ import { Command, Dialog } from "nsh/base";
 import { updateAppearance } from "../state/appearance";
 import { connect, newQuery, openNewConnection } from "../state/commands";
 import { sessions } from "../state/live";
-import { activeTabId, connections, historyOpen, openableObjects, openTable, quickOpen, selectNode, settingsOpen, snippetsOpen, tabs } from "../state/store";
+import { activeTabId, connections, globalSearchDialog, historyOpen, openableObjects, openTable, quickOpen, selectNode, settingsOpen, snippetsOpen, tabs } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
 import { Kbd } from "../ui/Button";
 import { SHORTCUTS } from "./MainToolbar";
@@ -25,6 +25,7 @@ export function QuickOpen() {
   const openTabs = computed(() => tabs().filter((t) => t.id !== activeTabId()));
   const commands = computed<PaletteCommand[]>(() => [
     { id: "cmd:newQuery", label: "新建查询", icon: "query", keys: SHORTCUTS.newQuery, keywords: ["query", "sql", "new", "新建查询"], run: newQuery },
+    { id: "cmd:globalSearch", label: "全局搜索（字段 / 注释 / 数据）", icon: "search", keys: SHORTCUTS.globalSearch, keywords: ["search", "find", "column", "comment", "data", "全局搜索", "搜字段", "搜注释", "搜数据"], run: () => globalSearchDialog.set({}) },
     { id: "cmd:snippets", label: "SQL 常用片段", icon: "file-code", keys: SHORTCUTS.snippets, keywords: ["snippet", "template", "片段", "常用"], run: () => snippetsOpen.set(true) },
     { id: "cmd:history", label: "查询历史", icon: "history", keys: SHORTCUTS.history, keywords: ["history", "历史"], run: () => historyOpen.set(true) },
     { id: "cmd:newConn", label: "新建连接", icon: "plus", keys: SHORTCUTS.newConnection, keywords: ["connection", "connect", "新建连接"], run: openNewConnection },

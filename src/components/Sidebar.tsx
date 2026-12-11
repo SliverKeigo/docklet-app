@@ -15,6 +15,7 @@ import {
   duplicateConnection,
   envFilter,
   filter,
+  globalSearchDialog,
   isHiddenSchemasNode,
   isHintNode,
   schemaDiffDialog,
@@ -86,6 +87,7 @@ function RowMenu(props: { entry: TreeEntry }) {
       <>
         {open ? (
           <>
+            <Item label="在此连接中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId })} />
             <Item label="选择显示的模式…" onSelect={() => schemaPicker.set(connectionId)} />
             <Item label="刷新" onSelect={() => void refresh(connectionId)} />
             <Item label="断开连接" onSelect={() => void disconnect(connectionId)} />
@@ -144,6 +146,7 @@ function RowMenu(props: { entry: TreeEntry }) {
         <>
           <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema })} />
           <Item label="查看 ER 关系图" onSelect={() => openErDiagram(connectionId, schema)} />
+          <Item label="在此模式中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId, schema })} />
           <Separator />
           <Item label="刷新" onSelect={() => void refresh(connectionId, schema)} />
           <Item label="隐藏此模式" onSelect={() => void hideSchema(connectionId, schema)} />
@@ -329,13 +332,23 @@ export function Sidebar() {
           {connections().length ? `连接 (${connections().length})` : "连接"}
         </Text>
         {openConnectionIds().length ? (
-          <IconButton
-            icon="refresh"
-            label="刷新已连接的数据库"
-            size="sm"
-            tone="muted-foreground"
-            onPress={() => openConnectionIds().forEach((id) => void refresh(id))}
-          />
+          <>
+            <IconButton
+              icon="search"
+              label="全局搜索（字段 / 注释 / 数据）"
+              accessibilityLabel="侧边栏全局搜索"
+              size="sm"
+              tone="muted-foreground"
+              onPress={() => globalSearchDialog.set({})}
+            />
+            <IconButton
+              icon="refresh"
+              label="刷新已连接的数据库"
+              size="sm"
+              tone="muted-foreground"
+              onPress={() => openConnectionIds().forEach((id) => void refresh(id))}
+            />
+          </>
         ) : null}
         <IconButton
           icon="plus"

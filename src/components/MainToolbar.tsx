@@ -6,7 +6,7 @@ import { updateAppearance } from "../state/appearance";
 import { endActiveTransaction, explainActiveQuery, newQuery, openNewConnection, runActiveQuery, runActiveScript, stopActiveQuery, toggleAutoCommit } from "../state/commands";
 import { openSqlFile, saveSqlFile } from "../state/sqlFiles";
 import { transactionOf } from "../state/live";
-import { activeTab, connectionKindOf, editorSelection, fileChanged, hasActiveQuerySql, historyOpen, quickOpen, settingsOpen, sidebarCollapsed, snippetsOpen } from "../state/store";
+import { activeTab, connectionKindOf, editorSelection, fileChanged, globalSearchDialog, hasActiveQuerySql, historyOpen, quickOpen, settingsOpen, sidebarCollapsed, snippetsOpen } from "../state/store";
 import { formatActiveSql } from "./SqlEditor";
 import { Button, Hint, IconButton, Kbd } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -28,6 +28,7 @@ export const SHORTCUTS = {
   structure: "mod+d",
   format: "mod+shift+f",
   quickOpen: "mod+p",
+  globalSearch: "mod+k",
   settings: "mod+,",
   nextTab: "mod+shift+]",
   previousTab: "mod+shift+[",
@@ -147,6 +148,16 @@ export function MainToolbar() {
         <Button icon="file-code" label="常用片段" accessibilityLabel="SQL 常用片段" variant="ghost" size="sm" keys={SHORTCUTS.snippets} hint="管理并复用收藏的 SQL 片段" onPress={() => snippetsOpen.set(true)} />
         <Transaction />
         <View class="flex-1" />
+        <Button
+          icon="search"
+          label="全局搜索"
+          accessibilityLabel="全局搜索（字段 / 注释 / 数据）"
+          variant="ghost"
+          size="sm"
+          keys={SHORTCUTS.globalSearch}
+          hint="跨表搜索字段名、注释、索引、约束或表数据"
+          onPress={() => globalSearchDialog.set({})}
+        />
         {/* Looks like the search it opens: quick switcher for tables, tabs and commands. */}
         <BaseButton
           accessibilityLabel="快速打开"

@@ -75,6 +75,9 @@ export const createTableDialog = signal<{ connectionId: string; schema: string }
 /** The Schema Diff dialog comparing two tables across schemas or connections. */
 export const schemaDiffDialog = signal<{ connectionId: string; schema: string; table: string } | null>(null);
 
+/** The Global Search dialog (⌘K) searching schemas/columns/comments or cross-table data. */
+export const globalSearchDialog = signal<{ connectionId?: string | null; schema?: string | null; mode?: "structure" | "data" } | null>(null);
+
 export { driverRevision } from "./live";
 
 /** Bumped when table data may have changed under the open table tabs (a rollback): they read it again. */
@@ -507,6 +510,24 @@ export function openTableFiltered(connectionId: string | null, object: TableRef,
     pane: "data",
     filterDraft: filters,
     dataQuery: { ...defaultTableQuery(), filters, page: 0 },
+  });
+}
+
+/** Opens a table tab and immediately filters it by a raw SQL `WHERE` clause (used by Global Data Search). */
+export function openTableWhere(connectionId: string | null, object: TableRef, where: string) {
+  openTableOf(connectionId, object, "data");
+  const target = tabs().find(
+    (t) =>
+      t.kind === "table" &&
+      t.connectionId === connectionId &&
+      t.object?.schema === object.schema &&
+      t.object?.name === object.name,
+  );
+  if (!target) return;
+  updateTab(target.id, {
+    pane: "data",
+    filterDraft: [],
+    dataQuery: { ...defaultTableQuery(), where, page: 0 },
   });
 }
 

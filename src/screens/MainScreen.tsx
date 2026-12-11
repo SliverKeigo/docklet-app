@@ -4,6 +4,7 @@ import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/b
 import { ConnectionDialog } from "../components/ConnectionDialog";
 import { CreateTableDialog } from "../components/CreateTableDialog";
 import { ErDiagramView } from "../components/ErDiagramView";
+import { GlobalSearchDialog } from "../components/GlobalSearchDialog";
 import { SchemaDiffDialog } from "../components/SchemaDiffDialog";
 import { SnippetsDialog } from "../components/SnippetsDialog";
 import { MainToolbar, SHORTCUTS } from "../components/MainToolbar";
@@ -22,7 +23,7 @@ import { ImportDialog } from "../components/ImportDialog";
 import { native } from "../state/native";
 import { loadAppearance } from "../state/appearance";
 import { saveWorkspaceNow } from "../state/session";
-import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaDiffDialog, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, tabs, activeTabId } from "../state/store";
+import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaDiffDialog, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, tabs, activeTabId } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
 import { Toast } from "../ui/Toast";
 import { SettingsDialog } from "../components/SettingsDialog";
@@ -63,6 +64,7 @@ function NoTabs() {
         <Text class="px-3 pb-2 text-ui-sm text-muted-foreground">没有打开的标签</Text>
         {command("query", "新建查询", SHORTCUTS.newQuery, newQuery)}
         {command("search", "打开表或视图", SHORTCUTS.quickOpen, () => quickOpen.set(true))}
+        {command("search", "全局搜索（字段 / 注释 / 数据）", SHORTCUTS.globalSearch, () => globalSearchDialog.set({}))}
         {command("file-code", "打开 SQL 文件", SHORTCUTS.openFile, () => void openSqlFile())}
         {command("file-code", "SQL 常用片段", SHORTCUTS.snippets, () => snippetsOpen.set(true))}
         {command("history", "查询历史", SHORTCUTS.history, () => historyOpen.set(true))}
@@ -113,6 +115,7 @@ export function MainScreen() {
       [SHORTCUTS.structure]: openSelectedStructure,
       [SHORTCUTS.format]: () => activeTab()?.kind === "query" && formatActiveSql(),
       [SHORTCUTS.quickOpen]: () => quickOpen.set(true),
+      [SHORTCUTS.globalSearch]: () => globalSearchDialog.set({}),
       [SHORTCUTS.settings]: () => settingsOpen.set(true),
       [SHORTCUTS.nextTab]: () => cycleTab(1),
       [SHORTCUTS.previousTab]: () => cycleTab(-1),
@@ -180,6 +183,14 @@ export function MainScreen() {
         <ConnectionDialog editing={connectionDialog()!.editing} onClose={() => connectionDialog.set(null)} />
       ) : null}
       {quickOpen() ? <QuickOpen /> : null}
+      {globalSearchDialog() ? (
+        <GlobalSearchDialog
+          initialConnectionId={globalSearchDialog()!.connectionId}
+          initialSchema={globalSearchDialog()!.schema}
+          initialMode={globalSearchDialog()!.mode}
+          onClose={() => globalSearchDialog.set(null)}
+        />
+      ) : null}
       {historyOpen() ? <HistoryDialog /> : null}
       {snippetsOpen() ? <SnippetsDialog /> : null}
       {createTableDialog() ? (
