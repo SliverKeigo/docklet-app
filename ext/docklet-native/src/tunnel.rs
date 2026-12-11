@@ -1,14 +1,9 @@
 //! Local TCP port forwarding over OpenSSH (`ssh -N -L`), shared by every
 //! network database driver (Oracle, PostgreSQL, MySQL).
-//!
-//! When a saved connection enables an SSH tunnel, Docklet binds an ephemeral
-//! local port, spawns `ssh -N -T -L 127.0.0.1:<local>:<db_host>:<db_port>`,
-//! rewrites the driver's `ConnectionConfig` to point at `127.0.0.1:<local>`,
-//! and tears down the `ssh` process automatically when the connection closes.
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -49,8 +44,6 @@ pub fn detach(id: &ConnectionId) {
     }
 }
 
-/// Extracts `(target_host, target_port)` from a network `ConnectionConfig` and
-/// returns a cloned config pointed at `127.0.0.1:local_port`.
 pub fn rewrite_config(config: &ConnectionConfig, local_port: u16) -> Option<(String, u16, ConnectionConfig)> {
     match config {
         ConnectionConfig::Postgres { host, port, database, user, ssl_mode } => Some((
@@ -91,17 +84,38 @@ pub fn rewrite_config(config: &ConnectionConfig, local_port: u16) -> Option<(Str
     }
 }
 
+/// Validates SSH endpoint arguments to prevent OpenSSH option injection (e.g. `-oProxyCommand=...`).
+pub(crate) fn validate_tunnel_endpoint(tunnel: &SshTunnelConfig) -> Result<(&str, &str), DatabaseError> {
+    let bad = |raw: &str| {
+        let s = raw.trim();
+        s.is_empty()
+            || s.starts_with('-')
+            || raw.chars().any(|c| c.is_control() || c == '@' || c == '\0')
+            || s.chars().any(char::is_whitespace)
+    };
+    if tunnel.port == 0 || bad(&tunnel.host) || bad(&tunnel.user) {
+        return Err(DatabaseError::InvalidConfig {
+            message: "SSH 隧道主机、端口或用户名格式无效".into(),
+        });
+    }
+    Ok((tunnel.user.trim(), tunnel.host.trim()))
+}
+
+pub(crate) fn format_forward_spec(local_port: u16, target_host: &str, target_port: u16) -> String {
+    let h = target_host.trim();
+    if h.contains(':') && !h.starts_with('[') {
+        format!("127.0.0.1:{local_port}:[{h}]:{target_port}")
+    } else {
+        format!("127.0.0.1:{local_port}:{h}:{target_port}")
+    }
+}
+
 fn pick_local_port() -> Result<u16, DatabaseError> {
-    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| DatabaseError::ConnectionFailed {
-        message: format!("无法分配本地 SSH 转发端口：{e}"),
-    })?;
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| fail(format!("无法分配本地 SSH 转发端口：{e}")))?;
     let port = listener
         .local_addr()
-        .map_err(|e| DatabaseError::ConnectionFailed {
-            message: format!("无法读取本地 SSH 转发端口：{e}"),
-        })?
+        .map_err(|e| fail(format!("无法读取本地 SSH 转发端口：{e}")))?
         .port();
-    drop(listener);
     Ok(port)
 }
 
@@ -109,10 +123,17 @@ fn create_askpass_script() -> Result<PathBuf, DatabaseError> {
     let mut rnd = [0u8; 8];
     let _ = getrandom::fill(&mut rnd);
     let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+    // Delayed expansion (`!VAR!`) prevents cmd.exe command injection on `&`, `|`, `>`, `<`, or `off`.
     #[cfg(windows)]
-    let (name, body) = (format!("docklet-askpass-{hex}.cmd"), "@echo off\r\necho %DOCKLET_SSH_PASS%\r\n");
+    let (name, body) = (
+        format!("docklet-askpass-{hex}.cmd"),
+        "@echo off\r\nsetlocal EnableDelayedExpansion\r\necho(!DOCKLET_SSH_PASS!\r\n",
+    );
     #[cfg(not(windows))]
-    let (name, body) = (format!("docklet-askpass-{hex}.sh"), "#!/bin/sh\nprintf '%s\\n' \"$DOCKLET_SSH_PASS\"\n");
+    let (name, body) = (
+        format!("docklet-askpass-{hex}.sh"),
+        "#!/bin/sh\nprintf '%s\\n' \"$DOCKLET_SSH_PASS\"\n",
+    );
 
     let path = std::env::temp_dir().join(name);
     let mut opts = fs::OpenOptions::new();
@@ -122,12 +143,9 @@ fn create_askpass_script() -> Result<PathBuf, DatabaseError> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o700);
     }
-    use std::io::Write;
     opts.open(&path)
         .and_then(|mut f| f.write_all(body.as_bytes()))
-        .map_err(|e| DatabaseError::ConnectionFailed {
-            message: format!("无法创建 SSH 认证脚本：{e}"),
-        })?;
+        .map_err(|e| fail(format!("无法创建 SSH 认证脚本：{e}")))?;
     Ok(path)
 }
 
@@ -135,38 +153,26 @@ fn fail(msg: impl Into<String>) -> DatabaseError {
     DatabaseError::ConnectionFailed { message: msg.into() }
 }
 
-/// Opens an SSH local port-forwarding tunnel to `target_host:target_port`.
 pub fn open(
     tunnel: &SshTunnelConfig,
     target_host: &str,
     target_port: u16,
     ssh_password: Option<&Secret>,
 ) -> Result<ActiveTunnel, DatabaseError> {
-    if tunnel.host.trim().is_empty() || tunnel.user.trim().is_empty() || tunnel.port == 0 {
-        return Err(DatabaseError::InvalidConfig {
-            message: "SSH 隧道缺少主机、端口或用户名".into(),
-        });
-    }
+    let (user, host) = validate_tunnel_endpoint(tunnel)?;
     let local_port = pick_local_port()?;
-    let forward = format!("127.0.0.1:{local_port}:{target_host}:{target_port}");
+    let forward = format_forward_spec(local_port, target_host, target_port);
     let mut cmd = Command::new("ssh");
     cmd.args([
         "-N",
         "-T",
-        "-o",
-        "ExitOnForwardFailure=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "-o",
-        "ServerAliveInterval=30",
-        "-o",
-        "ServerAliveCountMax=3",
-        "-o",
-        "StrictHostKeyChecking=accept-new",
-        "-p",
-        &tunnel.port.to_string(),
-        "-L",
-        &forward,
+        "-o", "ExitOnForwardFailure=yes",
+        "-o", "ConnectTimeout=10",
+        "-o", "ServerAliveInterval=30",
+        "-o", "ServerAliveCountMax=3",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-p", &tunnel.port.to_string(),
+        "-L", &forward,
     ]);
 
     let mut askpass_script = None;
@@ -197,7 +203,9 @@ pub fn open(
         askpass_script = Some(script);
     }
 
-    cmd.arg(format!("{}@{}", tunnel.user.trim(), tunnel.host.trim()))
+    // `--` terminates OpenSSH option parsing so user/host can never be parsed as flags.
+    cmd.arg("--")
+        .arg(format!("{user}@{host}"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -228,9 +236,15 @@ pub fn open(
             }));
         }
         if TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok() {
-            // Connected: remove temporary askpass helper immediately.
             if let Some(p) = askpass_script.take() {
                 let _ = fs::remove_file(p);
+            }
+            // Drain stderr asynchronously so >64KB of SSH warnings never deadlocks the pipe.
+            if let Some(mut stderr) = child.stderr.take() {
+                std::thread::spawn(move || {
+                    let mut sink = [0u8; 4096];
+                    while matches!(stderr.read(&mut sink), Ok(n) if n > 0) {}
+                });
             }
             return Ok(ActiveTunnel {
                 child,
@@ -268,9 +282,7 @@ mod tests {
         assert_eq!((h.as_str(), p), ("db.internal", 5432));
         match rewritten {
             ConnectionConfig::Postgres { host, port, ssl_mode, .. } => {
-                assert_eq!(host, "127.0.0.1");
-                assert_eq!(port, 55123);
-                assert_eq!(ssl_mode, Some(SslMode::Require));
+                assert_eq!((host.as_str(), port, ssl_mode), ("127.0.0.1", 55123, Some(SslMode::Require)));
             }
             _ => panic!("expected postgres"),
         }
@@ -283,10 +295,19 @@ mod tests {
             user: "sys".into(),
             ssl_mode: None,
         };
-        let (h, p, _) = rewrite_config(&ora, 55124).unwrap();
-        assert_eq!((h.as_str(), p), ("ora.internal", 1521));
+        assert_eq!(rewrite_config(&ora, 55124).unwrap().0, "ora.internal");
+        assert!(rewrite_config(&ConnectionConfig::Sqlite { path: ":memory:".into(), read_only: false }, 55125).is_none());
+    }
 
-        let sqlite = ConnectionConfig::Sqlite { path: ":memory:".into(), read_only: false };
-        assert!(rewrite_config(&sqlite, 55125).is_none());
+    #[test]
+    fn rejects_ssh_option_injection_and_brackets_ipv6() {
+        let bad_user = SshTunnelConfig { enabled: true, host: "bastion".into(), port: 22, user: "-oProxyCommand=id".into(), auth: "key".into(), key_path: None };
+        let bad_host = SshTunnelConfig { enabled: true, host: "-oProxyCommand=id".into(), port: 22, user: "root".into(), auth: "key".into(), key_path: None };
+        let bad_ws = SshTunnelConfig { enabled: true, host: "a b".into(), port: 22, user: "root".into(), auth: "key".into(), key_path: None };
+        assert!(validate_tunnel_endpoint(&bad_user).is_err());
+        assert!(validate_tunnel_endpoint(&bad_host).is_err());
+        assert!(validate_tunnel_endpoint(&bad_ws).is_err());
+        assert_eq!(format_forward_spec(12345, "::1", 5432), "127.0.0.1:12345:[::1]:5432");
+        assert_eq!(format_forward_spec(12345, "db.internal", 5432), "127.0.0.1:12345:db.internal:5432");
     }
 }

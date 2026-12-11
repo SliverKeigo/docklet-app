@@ -1,7 +1,6 @@
-//! CSV and Excel files read for importing into a table. A file is read whole
-//! once, kept here, and handed to the UI in slices of rows.
+//! CSV and Excel files read for importing into a table.
 
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -10,10 +9,10 @@ use calamine::{Data, DataType, Reader};
 use docklet_driver_api::DatabaseError;
 use serde::Serialize;
 
-/// A cell as text; `None` for an empty cell.
 pub type Cell = Option<String>;
 
-static OPEN: LazyLock<Mutex<HashMap<String, Vec<Vec<Cell>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const MAX_OPEN: usize = 8;
+static OPEN: LazyLock<Mutex<VecDeque<(String, Vec<Vec<Cell>>)>>> = LazyLock::new(Default::default);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 const PREVIEW_ROWS: usize = 20;
@@ -22,8 +21,6 @@ fn failed(error: impl std::fmt::Display) -> DatabaseError {
     DatabaseError::Internal { message: format!("无法读取文件：{error}") }
 }
 
-/// What the UI needs to set an import up: the sheets (Excel only), the one
-/// read, how many rows and columns it has, and its first rows.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Opened {
@@ -42,8 +39,6 @@ fn is_excel(path: &Path) -> bool {
     matches!(ext.as_str(), "xlsx" | "xlsm" | "xlsb" | "xls" | "ods")
 }
 
-/// Text of a CSV file: UTF-8 (with or without a byte order mark), UTF-16 with
-/// one, otherwise GB18030, which is what Excel on a Chinese system saves.
 fn decode(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
         return String::from_utf8_lossy(rest).into_owned();
@@ -57,14 +52,33 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-/// The separator used on the first line: tab, semicolon or comma.
+/// Quote-aware separator detection on the first line (ignores `,`/`;`/`\t` inside `"..."`).
 fn delimiter(text: &str, path: &Path) -> u8 {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")) {
         return b'\t';
     }
     let first = text.lines().next().unwrap_or("");
-    let count = |c: char| first.chars().filter(|&x| x == c).count();
-    [(b',', count(',')), (b'\t', count('\t')), (b';', count(';'))]
+    let (mut comma, mut tab, mut semi) = (0usize, 0usize, 0usize);
+    let mut in_quote = false;
+    let bytes = first.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                if in_quote && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+                    i += 1;
+                } else {
+                    in_quote = !in_quote;
+                }
+            }
+            b',' if !in_quote => comma += 1,
+            b'\t' if !in_quote => tab += 1,
+            b';' if !in_quote => semi += 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    [(b',', comma), (b'\t', tab), (b';', semi)]
         .into_iter()
         .max_by_key(|&(_, n)| n)
         .filter(|&(_, n)| n > 0)
@@ -97,17 +111,17 @@ fn excel_cell(cell: &Data) -> Cell {
         Data::Float(f) => Some(f.to_string()),
         Data::Bool(b) => Some(if *b { "1" } else { "0" }.into()),
         Data::DateTime(_) => cell.as_datetime().map(|at| {
-            if at.format("%H:%M:%S%.f").to_string() == "00:00:00" {
+            let full = at.format("%H:%M:%S%.f").to_string();
+            if full == "00:00:00" {
                 at.format("%Y-%m-%d").to_string()
             } else {
-                at.format("%Y-%m-%d %H:%M:%S").to_string()
+                at.format("%Y-%m-%d %H:%M:%S%.f").to_string()
             }
         }),
         Data::DateTimeIso(s) | Data::DurationIso(s) => Some(s.replacen('T', " ", 1)),
     }
 }
 
-/// The sheet names of a workbook and the rows of `sheet` (the first when empty).
 fn read_excel(path: &Path, sheet: &str) -> Result<(Vec<String>, String, Vec<Vec<Cell>>), DatabaseError> {
     let mut book = calamine::open_workbook_auto(path).map_err(failed)?;
     let sheets = book.sheet_names();
@@ -121,7 +135,6 @@ fn read_excel(path: &Path, sheet: &str) -> Result<(Vec<String>, String, Vec<Vec<
     Ok((sheets, chosen, rows))
 }
 
-/// Reads `path` (for a workbook, `sheet`, the first when empty) and keeps its rows.
 pub fn open(path: &Path, sheet: &str) -> Result<Opened, DatabaseError> {
     let (sheets, sheet, rows) = if is_excel(path) {
         read_excel(path, sheet)?
@@ -140,19 +153,28 @@ pub fn open(path: &Path, sheet: &str) -> Result<Opened, DatabaseError> {
         column_count: rows.iter().map(Vec::len).max().unwrap_or(0),
         preview: rows.iter().take(PREVIEW_ROWS).cloned().collect(),
     };
-    OPEN.lock().expect("imports lock").insert(id, rows);
+    let mut guard = OPEN.lock().expect("imports lock");
+    if guard.len() >= MAX_OPEN {
+        guard.pop_front();
+    }
+    guard.push_back((id, rows));
     Ok(opened)
 }
 
-/// Rows `from..from + count` of an opened file.
-pub fn rows(id: &str, from: usize, count: usize) -> Result<Vec<Vec<Cell>>, DatabaseError> {
+/// Serializes rows `from..from + count` directly to JSON without cloning cells.
+pub fn rows_json(id: &str, from: usize, count: usize) -> Result<String, DatabaseError> {
     let open = OPEN.lock().expect("imports lock");
-    let rows = open.get(id).ok_or_else(|| DatabaseError::Internal { message: "导入的文件已关闭".into() })?;
-    Ok(rows.iter().skip(from).take(count).cloned().collect())
+    let (_, rows) = open
+        .iter()
+        .find(|(k, _)| k == id)
+        .ok_or_else(|| DatabaseError::Internal { message: "导入的文件已关闭".into() })?;
+    let start = from.min(rows.len());
+    let end = start.saturating_add(count).min(rows.len());
+    Ok(serde_json::to_string(&rows[start..end]).expect("import rows serialize"))
 }
 
 pub fn close(id: &str) {
-    OPEN.lock().expect("imports lock").remove(id);
+    OPEN.lock().expect("imports lock").retain(|(k, _)| k != id);
 }
 
 #[cfg(test)]
@@ -166,6 +188,12 @@ mod tests {
             vec![Some("a".into()), Some("b".into())],
             vec![Some("1".into()), Some("x;y".into())],
             vec![Some("2".into()), None],
+        ]);
+        // Delimiters inside quoted headers must not hijack comma detection.
+        let quoted = read_csv("ID,\"A;B;C\"\r\n1,\"hello;world\"\r\n", Path::new("t.csv")).unwrap();
+        assert_eq!(quoted, vec![
+            vec![Some("ID".into()), Some("A;B;C".into())],
+            vec![Some("1".into()), Some("hello;world".into())],
         ]);
     }
 
@@ -196,9 +224,10 @@ mod tests {
         assert_eq!(opened.sheets, vec!["People".to_string()]);
         assert_eq!((opened.row_count, opened.column_count), (2, 3));
         assert_eq!(opened.preview[1], vec![Some("7".into()), Some("王五".into()), Some("2005-01-31".into())]);
-        assert_eq!(rows(&opened.id, 1, 5).unwrap().len(), 1);
+        let slice: Vec<Vec<Cell>> = serde_json::from_str(&rows_json(&opened.id, 1, 5).unwrap()).unwrap();
+        assert_eq!(slice.len(), 1);
         close(&opened.id);
-        assert!(rows(&opened.id, 0, 1).is_err());
+        assert!(rows_json(&opened.id, 0, 1).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

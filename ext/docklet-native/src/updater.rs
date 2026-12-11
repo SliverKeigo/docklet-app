@@ -1,8 +1,8 @@
 //! Manual in-app updater backed by GitHub Releases (`SliverKeigo/docklet-app`).
 //!
 //! Checks `releases/latest` on user request, selects the matching macOS/Windows
-//! archive, downloads with progress + SHA-256 verification against `SHA256SUMS.txt`,
-//! and opens the installer natively. Never auto-downloads or auto-restarts.
+//! installer, downloads with progress + SHA-256 verification against `SHA256SUMS.txt`,
+//! and opens the verified installer from `updates/`. Never auto-downloads or auto-restarts.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -13,10 +13,11 @@ use docklet_driver_api::DatabaseError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::vault;
+use crate::vault::{self, internal};
 
 const REPO: &str = "SliverKeigo/docklet-app";
 const USER_AGENT: &str = "Docklet-Updater/1.0";
+const MAX_UPDATE_BYTES: u64 = 512 << 20;
 
 static DL_RECEIVED: AtomicU64 = AtomicU64::new(0);
 static DL_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -73,36 +74,10 @@ struct GhAsset {
     size: u64,
 }
 
-fn internal(msg: impl Into<String>) -> DatabaseError {
-    DatabaseError::Internal { message: msg.into() }
-}
-
-/// Compares dotted semver versions (`v0.2.0` > `0.1.9`).
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    let parse = |s: &str| -> Vec<u64> {
-        s.trim()
-            .trim_start_matches(['v', 'V'])
-            .split('-')
-            .next()
-            .unwrap_or("")
-            .split('.')
-            .map(|p| p.parse::<u64>().unwrap_or(0))
-            .collect()
-    };
-    let a = parse(latest);
-    let b = parse(current);
-    let len = a.len().max(b.len());
-    for i in 0..len {
-        let av = a.get(i).copied().unwrap_or(0);
-        let bv = b.get(i).copied().unwrap_or(0);
-        if av != bv {
-            return av > bv;
-        }
-    }
-    false
+    vault::semver_newer(latest, current)
 }
 
-/// Picks the preferred installer suffix for this OS & CPU architecture.
 fn preferred_suffixes() -> &'static [&'static str] {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => &["macos-arm64.dmg", "macos-arm64.zip"],
@@ -114,19 +89,22 @@ fn preferred_suffixes() -> &'static [&'static str] {
 }
 
 fn pick_asset<'a>(assets: &'a [GhAsset], suffixes: &[&str]) -> Option<&'a GhAsset> {
-    for suffix in suffixes {
-        if let Some(found) = assets.iter().find(|a| a.name.ends_with(suffix)) {
-            return Some(found);
-        }
-    }
-    None
+    suffixes
+        .iter()
+        .find_map(|suffix| assets.iter().find(|a| a.name.ends_with(suffix)))
 }
 
-fn parse_sha256_sums(text: &str, filename: &str) -> Option<String> {
-    for line in text.lines() {
-        let mut parts = line.split_whitespace();
-        let hash = parts.next()?;
-        let name = parts.next()?.trim_start_matches('*');
+/// Parses GNU/BSD `SHA256SUMS.txt` lines, safely skipping blank or comment lines.
+pub(crate) fn parse_sha256_sums(text: &str, filename: &str) -> Option<String> {
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((hash, rest)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let name = rest.trim().trim_start_matches('*');
         if name == filename && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
             return Some(hash.to_ascii_lowercase());
         }
@@ -134,9 +112,10 @@ fn parse_sha256_sums(text: &str, filename: &str) -> Option<String> {
     None
 }
 
-fn http_agent() -> ureq::Agent {
+fn http_agent(timeout_secs: u64) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .timeout_connect(Some(std::time::Duration::from_secs(10)))
+        .timeout_global(Some(std::time::Duration::from_secs(timeout_secs)))
         .user_agent(USER_AGENT)
         .build()
         .into()
@@ -144,7 +123,7 @@ fn http_agent() -> ureq::Agent {
 
 pub fn check(current_version: &str) -> Result<UpdateCheckResult, DatabaseError> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let agent = http_agent();
+    let agent = http_agent(30);
     let mut resp = agent
         .get(&url)
         .header("Accept", "application/vnd.github+json")
@@ -204,25 +183,25 @@ pub fn download(url: &str, file_name: &str, expected_sha256: Option<&str>) -> Re
     let safe_name = Path::new(file_name)
         .file_name()
         .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && !s.starts_with('.'))
         .ok_or_else(|| internal("更新包文件名无效"))?;
 
+    if DL_ACTIVE.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err(internal("已有更新包正在下载，请稍候"));
+    }
+
     let dir = vault::data_dir()?.join("updates");
-    fs::create_dir_all(&dir).map_err(|e| internal(format!("无法创建更新目录：{e}")))?;
     let dest = dir.join(safe_name);
-    let partial = dir.join(format!("{safe_name}.part"));
+    let mut rnd = [0u8; 4];
+    let _ = getrandom::fill(&mut rnd);
+    let partial = dir.join(format!("{safe_name}.{:02x}{:02x}{:02x}{:02x}.part", rnd[0], rnd[1], rnd[2], rnd[3]));
 
     DL_RECEIVED.store(0, Ordering::Relaxed);
     DL_TOTAL.store(0, Ordering::Relaxed);
-    DL_ACTIVE.store(true, Ordering::Relaxed);
 
     let result = (|| -> Result<DownloadedUpdate, DatabaseError> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(600)))
-            .user_agent(USER_AGENT)
-            .build()
-            .into();
-        let mut resp = agent
+        fs::create_dir_all(&dir).map_err(|e| internal(format!("无法创建更新目录：{e}")))?;
+        let mut resp = http_agent(600)
             .get(url)
             .call()
             .map_err(|e| internal(format!("下载更新包失败：{e}")))?;
@@ -232,6 +211,9 @@ pub fn download(url: &str, file_name: &str, expected_sha256: Option<&str>) -> Re
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<u64>().ok())
         {
+            if len > MAX_UPDATE_BYTES {
+                return Err(internal("更新包体积超出安全上限"));
+            }
             DL_TOTAL.store(len, Ordering::Relaxed);
         }
 
@@ -246,9 +228,12 @@ pub fn download(url: &str, file_name: &str, expected_sha256: Option<&str>) -> Re
             if n == 0 {
                 break;
             }
+            received = received.saturating_add(n as u64);
+            if received > MAX_UPDATE_BYTES {
+                return Err(internal("更新包体积超出安全上限"));
+            }
             file.write_all(&buf[..n]).map_err(|e| internal(format!("写入磁盘失败：{e}")))?;
             hasher.update(&buf[..n]);
-            received += n as u64;
             DL_RECEIVED.store(received, Ordering::Relaxed);
         }
         file.flush().map_err(|e| internal(format!("写入磁盘失败：{e}")))?;
@@ -257,7 +242,6 @@ pub fn download(url: &str, file_name: &str, expected_sha256: Option<&str>) -> Re
         let verified = if let Some(expected) = expected_sha256.filter(|s| !s.trim().is_empty()) {
             let actual: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
             if !actual.eq_ignore_ascii_case(expected.trim()) {
-                let _ = fs::remove_file(&partial);
                 return Err(internal("下载文件 SHA-256 校验失败，已自动清理损坏文件"));
             }
             true
@@ -284,12 +268,19 @@ pub fn download(url: &str, file_name: &str, expected_sha256: Option<&str>) -> Re
     result
 }
 
-/// Opens the downloaded installer natively (`.dmg` mounts on macOS; `.zip` reveals/opens).
-pub fn open_installer(path: &str) -> Result<(), DatabaseError> {
-    let target = PathBuf::from(path);
-    if !target.exists() {
-        return Err(internal("找不到已下载的安装包，请重新下载"));
+/// Validates that `path` points to an existing file strictly inside `<data_dir>/updates`.
+pub(crate) fn validated_installer_path(path: &str, updates_dir: &Path) -> Result<PathBuf, DatabaseError> {
+    let target = fs::canonicalize(path).map_err(|_| internal("找不到已下载的安装包，请重新下载"))?;
+    let root = fs::canonicalize(updates_dir).map_err(|_| internal("找不到更新包目录，请重新下载"))?;
+    if !target.is_file() || !target.starts_with(&root) {
+        return Err(internal("拒绝打开非更新目录内的文件"));
     }
+    Ok(target)
+}
+
+/// Opens a verified installer inside `<data_dir>/updates`.
+pub fn open_installer(path: &str) -> Result<(), DatabaseError> {
+    let target = validated_installer_path(path, &vault::data_dir()?.join("updates"))?;
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
@@ -300,18 +291,14 @@ pub fn open_installer(path: &str) -> Result<(), DatabaseError> {
     }
     #[cfg(windows)]
     {
-        let ext = target
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let ext = target.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         if ext == "exe" {
             std::process::Command::new(&target)
                 .spawn()
                 .map_err(|e| internal(format!("无法启动安装程序：{e}")))?;
         } else if ext == "msi" {
             std::process::Command::new("msiexec")
-                .arg("/i")
+                .args(["/i"])
                 .arg(&target)
                 .spawn()
                 .map_err(|e| internal(format!("无法启动 MSI 安装程序：{e}")))?;
@@ -326,9 +313,9 @@ pub fn open_installer(path: &str) -> Result<(), DatabaseError> {
     #[cfg(all(not(target_os = "macos"), not(windows)))]
     {
         std::process::Command::new("xdg-open")
-            .arg(target.parent().unwrap_or(&target))
+            .arg(&target)
             .spawn()
-            .map_err(|e| internal(format!("无法打开安装包所在目录：{e}")))?;
+            .map_err(|e| internal(format!("无法打开安装包：{e}")))?;
         Ok(())
     }
 }
@@ -340,23 +327,38 @@ mod tests {
     #[test]
     fn semver_comparison_handles_prefixes_and_lengths() {
         assert!(is_newer("v0.2.0", "0.1.0"));
-        assert!(is_newer("1.0.0", "0.9.9"));
-        assert!(is_newer("0.1.10", "0.1.2"));
+        assert!(is_newer("0.1.10", "0.1.9"));
+        assert!(is_newer("1.0", "0.9.9"));
+        assert!(is_newer("1.0.0", "1.0.0-beta.1"));
+        assert!(is_newer("1.0.1+build5", "1.0.0"));
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0", "0.2.0"));
     }
 
     #[test]
-    fn parses_sha256sums_lines() {
-        let sums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Docklet-0.2.0-macos-arm64.dmg\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *Docklet-0.2.0-windows-x64.zip\n";
-        assert_eq!(
-            parse_sha256_sums(sums, "Docklet-0.2.0-macos-arm64.dmg").as_deref(),
-            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-        );
-        assert_eq!(
-            parse_sha256_sums(sums, "Docklet-0.2.0-windows-x64.zip").as_deref(),
-            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-        );
-        assert_eq!(parse_sha256_sums(sums, "missing.dmg"), None);
+    fn parses_sha256sums_lines_with_blanks_and_comments() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let sums = format!("# release checksums\n\n{a}  Docklet-0.2.0-macos-arm64.dmg\n\n{b} *Docklet-0.2.0-windows-x64-setup.exe\n");
+        assert_eq!(parse_sha256_sums(&sums, "Docklet-0.2.0-macos-arm64.dmg"), Some(a));
+        assert_eq!(parse_sha256_sums(&sums, "Docklet-0.2.0-windows-x64-setup.exe"), Some(b));
+        assert_eq!(parse_sha256_sums(&sums, "missing.dmg"), None);
+    }
+
+    #[test]
+    fn installer_open_rejects_paths_outside_updates_dir() {
+        let dir = std::env::temp_dir().join(format!("docklet-upd-{}", std::process::id()));
+        let updates = dir.join("updates");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&updates).unwrap();
+        let inside = updates.join("Docklet.dmg");
+        let outside = dir.join("evil.sh");
+        fs::write(&inside, b"ok").unwrap();
+        fs::write(&outside, b"evil").unwrap();
+
+        assert!(validated_installer_path(inside.to_str().unwrap(), &updates).is_ok());
+        assert!(validated_installer_path(outside.to_str().unwrap(), &updates).is_err());
+        assert!(validated_installer_path(updates.join("../evil.sh").to_str().unwrap(), &updates).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

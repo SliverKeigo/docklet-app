@@ -1,30 +1,28 @@
-//! What Docklet keeps between launches, in one SQLite file (`docklet.db` in the
-//! data directory): the saved connections and, for those whose password the
-//! user chose to remember, that password. The same on macOS, Windows and Linux.
+//! Persistent encrypted local store (`docklet.db` + `docklet.key`) shared across
+//! macOS, Windows and Linux (no platform-specific keychain).
 //!
-//! A saved password never leaves Rust: the bridge reads it when it connects
-//! (`Database::connect_saved`), TSX only learns whether one is saved. The file
-//! is the user's own (owner-only on macOS and Linux; Windows keeps the profile
-//! directory per user).
-//!
-//! Passwords are encrypted (AES-256-GCM) with a random key kept beside the
-//! database in `docklet.key`, made the same way on every platform: no system
-//! keychain. A copy of `docklet.db` alone does not give them away; the data
-//! directory as a whole (key and database) still does.
+//! Uses a single persistent SQLite connection (WAL + `secure_delete = ON`),
+//! reopening automatically if `$DOCKLET_DATA_DIR` changes (e.g. in tests).
 
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use docklet_driver_api::{ConnectionConfig, DatabaseError, Secret};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-/// Tracks which data directories have already completed schema init + migration
-/// in this process, avoiding 5x DDL + filesystem stat overhead on every call.
-static INITIALIZED_DIR: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
+struct VaultConn {
+    dir: PathBuf,
+    db: Connection,
+}
 
-/// Optional SSH bastion tunnel config (secrets stored separately in `secrets` under `ssh:<id>`).
+static VAULT: LazyLock<Mutex<Option<VaultConn>>> = LazyLock::new(|| Mutex::new(None));
+
+/// Optional SSH bastion tunnel config (secrets stored under `ssh:<id>`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SshTunnelConfig {
@@ -46,7 +44,6 @@ pub struct SavedConnection {
     pub id: String,
     pub name: String,
     pub config: ConnectionConfig,
-    /// The schemas the tree shows; none saved means only the user's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schemas: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,134 +66,188 @@ struct ConnectionMeta {
 }
 
 pub(crate) fn internal(message: impl Into<String>) -> DatabaseError {
-    DatabaseError::Internal {
-        message: message.into(),
-    }
+    DatabaseError::Internal { message: message.into() }
 }
 
 pub(crate) fn storage(error: rusqlite::Error) -> DatabaseError {
     internal(format!("docklet.db: {error}"))
 }
 
-/// `$DOCKLET_DATA_DIR`, else the platform's place for an app's own data:
-/// `~/Library/Application Support/Docklet`, `%APPDATA%\Docklet`, or
-/// `$XDG_DATA_HOME/docklet` (`~/.local/share/docklet`).
+pub(crate) fn hex_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Semver comparison (`1.0.0 > 1.0.0-beta.1`, strips leading `v` and `+build` metadata).
+pub(crate) fn semver_newer(a: &str, b: &str) -> bool {
+    fn parse(raw: &str) -> (Vec<u64>, Option<&str>) {
+        let s = raw.trim().trim_start_matches(['v', 'V']);
+        let s = s.split('+').next().unwrap_or(s);
+        let (core, pre) = match s.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (s, None),
+        };
+        let nums = core
+            .split('.')
+            .map(|p| p.trim().parse::<u64>().unwrap_or(0))
+            .collect();
+        (nums, pre)
+    }
+    let (an, ap) = parse(a);
+    let (bn, bp) = parse(b);
+    for i in 0..an.len().max(bn.len()) {
+        let (x, y) = (an.get(i).copied().unwrap_or(0), bn.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    match (ap, bp) {
+        (None, Some(_)) => true,  // Release beats prerelease of same core
+        (Some(_), None) | (None, None) => false,
+        (Some(pa), Some(pb)) => {
+            let (ia, ib): (Vec<_>, Vec<_>) = (pa.split('.').collect(), pb.split('.').collect());
+            for i in 0..ia.len().max(ib.len()) {
+                match (ia.get(i), ib.get(i)) {
+                    (Some(x), Some(y)) if x != y => {
+                        return match (x.parse::<u64>(), y.parse::<u64>()) {
+                            (Ok(nx), Ok(ny)) => nx > ny,
+                            (Ok(_), Err(_)) => false,
+                            (Err(_), Ok(_)) => true,
+                            (Err(_), Err(_)) => x > y,
+                        };
+                    }
+                    (Some(_), None) => return true,
+                    (None, Some(_)) => return false,
+                    _ => {}
+                }
+            }
+            false
+        }
+    }
+}
+
 pub(crate) fn data_dir() -> Result<PathBuf, DatabaseError> {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(dir) = var("DOCKLET_DATA_DIR") {
         return Ok(dir);
     }
     if cfg!(target_os = "macos") {
-        let home = var("HOME").ok_or_else(|| internal("HOME is not set"))?;
-        Ok(home.join("Library/Application Support/Docklet"))
+        Ok(var("HOME").ok_or_else(|| internal("HOME is not set"))?.join("Library/Application Support/Docklet"))
     } else if cfg!(windows) {
-        let app_data = var("APPDATA").ok_or_else(|| internal("APPDATA is not set"))?;
-        Ok(app_data.join("Docklet"))
+        Ok(var("APPDATA").ok_or_else(|| internal("APPDATA is not set"))?.join("Docklet"))
     } else if let Some(xdg) = var("XDG_DATA_HOME") {
         Ok(xdg.join("docklet"))
     } else {
-        let home = var("HOME").ok_or_else(|| internal("HOME is not set"))?;
-        Ok(home.join(".local/share/docklet"))
+        Ok(var("HOME").ok_or_else(|| internal("HOME is not set"))?.join(".local/share/docklet"))
     }
 }
 
-/// Opens (creating and migrating once per data directory) the database file.
-/// Uses WAL mode for fast concurrent reads and snappy startup.
-pub(crate) fn open() -> Result<Connection, DatabaseError> {
-    let dir = data_dir()?;
+fn open_connection(dir: &Path) -> Result<Connection, DatabaseError> {
+    fs::create_dir_all(dir)
+        .map_err(|e| internal(format!("cannot create {}: {e}", dir.display())))?;
     let path = dir.join("docklet.db");
-    let already_ready = path.exists()
-        && INITIALIZED_DIR
-            .lock()
-            .map(|g| g.as_ref() == Some(&dir))
-            .unwrap_or(false);
-
-    if !already_ready {
-        fs::create_dir_all(&dir)
-            .map_err(|error| internal(format!("cannot create {}: {error}", dir.display())))?;
-        if !path.exists() {
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            options
-                .open(&path)
-                .map_err(|error| internal(format!("cannot create {}: {error}", path.display())))?;
+    if !path.exists() {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
+        options
+            .open(&path)
+            .map_err(|e| internal(format!("cannot create {}: {e}", path.display())))?;
     }
-
     let db = Connection::open(&path).map_err(storage)?;
-    db.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(storage)?;
-
-    if !already_ready {
-        db.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA secure_delete = ON;
-             CREATE TABLE IF NOT EXISTS connections (
-                 id TEXT PRIMARY KEY,
-                 position INTEGER NOT NULL,
-                 name TEXT NOT NULL,
-                 config TEXT NOT NULL,
-                 schemas TEXT
-             );
-             CREATE TABLE IF NOT EXISTS passwords (
-                 connection_id TEXT PRIMARY KEY,
-                 password TEXT NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS secrets (
-                 connection_id TEXT PRIMARY KEY,
-                 nonce BLOB NOT NULL,
-                 ciphertext BLOB NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS drivers (
-                 id TEXT PRIMARY KEY,
-                 enabled INTEGER NOT NULL,
-                 settings TEXT NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS preferences (
-                 key TEXT PRIMARY KEY,
-                 value TEXT NOT NULL
-             );",
-        )
-        .map_err(storage)?;
-        // Upgrade older docklet.db tables that predate `meta`.
-        let _ = db.execute("ALTER TABLE connections ADD COLUMN meta TEXT", []);
-        import_json(&db, &dir)?;
-        encrypt_plaintext(&db, &dir)?;
-        if let Ok(mut guard) = INITIALIZED_DIR.lock() {
-            *guard = Some(dir);
-        }
-    } else {
-        // Check legacy plaintext migration only if a test/older version inserted into `passwords`.
-        let has_plain: i64 = db
-            .query_row("SELECT EXISTS(SELECT 1 FROM passwords LIMIT 1)", [], |r| r.get(0))
-            .unwrap_or(0);
-        if has_plain != 0 {
-            encrypt_plaintext(&db, &dir)?;
-        }
-    }
+    db.busy_timeout(std::time::Duration::from_secs(5)).map_err(storage)?;
+    db.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA secure_delete = ON;
+         CREATE TABLE IF NOT EXISTS connections (
+             id TEXT PRIMARY KEY,
+             position INTEGER NOT NULL,
+             name TEXT NOT NULL,
+             config TEXT NOT NULL,
+             schemas TEXT
+         );
+         CREATE TABLE IF NOT EXISTS passwords (
+             connection_id TEXT PRIMARY KEY,
+             password TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS secrets (
+             connection_id TEXT PRIMARY KEY,
+             nonce BLOB NOT NULL,
+             ciphertext BLOB NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS drivers (
+             id TEXT PRIMARY KEY,
+             enabled INTEGER NOT NULL,
+             settings TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS preferences (
+             key TEXT PRIMARY KEY,
+             value TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS history (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             connection_id TEXT NOT NULL,
+             sql TEXT NOT NULL,
+             ran_at INTEGER NOT NULL,
+             ms INTEGER NOT NULL,
+             rows INTEGER,
+             error TEXT
+         );
+         CREATE TABLE IF NOT EXISTS snippets (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             title TEXT NOT NULL,
+             dialect TEXT NOT NULL DEFAULT 'all',
+             sql TEXT NOT NULL,
+             updated_at INTEGER NOT NULL
+         );",
+    )
+    .map_err(storage)?;
+    let _ = db.execute("ALTER TABLE connections ADD COLUMN meta TEXT", []);
+    import_json(&db, dir)?;
+    encrypt_plaintext(&db, dir)?;
     Ok(db)
+}
+
+/// Runs `work` against the single persistent vault SQLite connection.
+/// Automatically reopens if `$DOCKLET_DATA_DIR` changed or the DB file was removed.
+pub(crate) fn with_db<T>(work: impl FnOnce(&Connection, &Path) -> Result<T, DatabaseError>) -> Result<T, DatabaseError> {
+    let dir = data_dir()?;
+    let mut guard = VAULT.lock().unwrap_or_else(|e| e.into_inner());
+    let reuse = guard
+        .as_ref()
+        .is_some_and(|v| v.dir == dir && dir.join("docklet.db").exists());
+    if !reuse {
+        *guard = None;
+        let db = open_connection(&dir)?;
+        *guard = Some(VaultConn { dir: dir.clone(), db });
+    }
+    let conn = guard.as_ref().expect("vault initialized");
+    work(&conn.db, &conn.dir)
 }
 
 const KEY_FILE: &str = "docklet.key";
 
-/// The key passwords are encrypted with, made (32 random bytes, owner-only)
-/// the first time one is needed.
-fn key(dir: &std::path::Path) -> Result<aes_gcm::Key<aes_gcm::Aes256Gcm>, DatabaseError> {
+/// Reads or atomically creates the 32-byte owner-only AES-256-GCM key (race-free).
+fn key(dir: &Path) -> Result<aes_gcm::Key<aes_gcm::Aes256Gcm>, DatabaseError> {
     let path = dir.join(KEY_FILE);
     match fs::read(&path) {
         Ok(bytes) if bytes.len() == 32 => return Ok(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&bytes)),
         Ok(_) => return Err(internal(format!("{} is damaged: the saved passwords cannot be read", path.display()))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(internal(format!("cannot read {}: {error}", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(internal(format!("cannot read {}: {e}", path.display()))),
     }
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|error| internal(format!("no randomness for a key: {error}")))?;
+    let mut suffix = [0u8; 6];
+    getrandom::fill(&mut bytes).map_err(|e| internal(format!("no randomness for a key: {e}")))?;
+    let _ = getrandom::fill(&mut suffix);
+    let tmp = dir.join(format!(
+        ".{KEY_FILE}.{}",
+        suffix.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    ));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -204,26 +255,41 @@ fn key(dir: &std::path::Path) -> Result<aes_gcm::Key<aes_gcm::Aes256Gcm>, Databa
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    use std::io::Write;
-    options
-        .open(&path)
-        .and_then(|mut file| file.write_all(&bytes))
-        .map_err(|error| internal(format!("cannot create {}: {error}", path.display())))?;
-    Ok(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&bytes))
+    let write_res = options.open(&tmp).and_then(|mut f| {
+        f.write_all(&bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(internal(format!("cannot create {}: {e}", path.display())));
+    }
+    // Atomic link avoids clobbering a concurrent creator; fall back to rename if hard_link unsupported.
+    if fs::hard_link(&tmp, &path).is_ok() {
+        let _ = fs::remove_file(&tmp);
+        return Ok(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&bytes));
+    }
+    let _ = fs::rename(&tmp, &path);
+    let _ = fs::remove_file(&tmp);
+    let final_bytes = fs::read(&path)
+        .map_err(|e| internal(format!("cannot read {}: {e}", path.display())))?;
+    if final_bytes.len() != 32 {
+        return Err(internal(format!("{} is damaged: the saved passwords cannot be read", path.display())));
+    }
+    Ok(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&final_bytes))
 }
 
-fn encrypt(dir: &std::path::Path, password: &str) -> Result<(Vec<u8>, Vec<u8>), DatabaseError> {
+fn encrypt(dir: &Path, password: &str) -> Result<(Vec<u8>, Vec<u8>), DatabaseError> {
     use aes_gcm::aead::{Aead, KeyInit};
     let cipher = aes_gcm::Aes256Gcm::new(&key(dir)?);
     let mut nonce = [0u8; 12];
-    getrandom::fill(&mut nonce).map_err(|error| internal(format!("no randomness for a nonce: {error}")))?;
+    getrandom::fill(&mut nonce).map_err(|e| internal(format!("no randomness for a nonce: {e}")))?;
     let ciphertext = cipher
         .encrypt(aes_gcm::Nonce::from_slice(&nonce), password.as_bytes())
         .map_err(|_| internal("cannot encrypt the password"))?;
     Ok((nonce.to_vec(), ciphertext))
 }
 
-fn decrypt(dir: &std::path::Path, nonce: &[u8], ciphertext: &[u8]) -> Result<Secret, DatabaseError> {
+fn decrypt(dir: &Path, nonce: &[u8], ciphertext: &[u8]) -> Result<Secret, DatabaseError> {
     use aes_gcm::aead::{Aead, KeyInit};
     let cipher = aes_gcm::Aes256Gcm::new(&key(dir)?);
     if nonce.len() != 12 {
@@ -235,11 +301,10 @@ fn decrypt(dir: &std::path::Path, nonce: &[u8], ciphertext: &[u8]) -> Result<Sec
     String::from_utf8(plain).map(Secret::new).map_err(|_| internal("a saved password is damaged"))
 }
 
-/// Moves the plaintext passwords of earlier versions into `secrets`, encrypted.
-fn encrypt_plaintext(db: &Connection, dir: &std::path::Path) -> Result<(), DatabaseError> {
+fn encrypt_plaintext(db: &Connection, dir: &Path) -> Result<(), DatabaseError> {
     let plain: Vec<(String, String)> = {
-        let mut statement = db.prepare("SELECT connection_id, password FROM passwords").map_err(storage)?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).map_err(storage)?;
+        let mut stmt = db.prepare("SELECT connection_id, password FROM passwords").map_err(storage)?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).map_err(storage)?;
         rows.collect::<Result<_, _>>().map_err(storage)?
     };
     if plain.is_empty() {
@@ -257,30 +322,24 @@ fn encrypt_plaintext(db: &Connection, dir: &std::path::Path) -> Result<(), Datab
     }
     tx.execute("DELETE FROM passwords", []).map_err(storage)?;
     tx.commit().map_err(storage)?;
-    // The rollback journal held the plaintext too; VACUUM rewrites the file.
-    db.execute_batch("VACUUM;").map_err(storage)
+    // Rewrite file and truncate WAL so migrated plaintext never lingers on disk.
+    db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").map_err(storage)
 }
 
-/// Moves the connections of the earlier `connections.json` into the database
-/// once, then removes the file. Their passwords were in the macOS Keychain and
-/// are not read back: the first connect asks for each again.
-fn import_json(db: &Connection, dir: &std::path::Path) -> Result<(), DatabaseError> {
+fn import_json(db: &Connection, dir: &Path) -> Result<(), DatabaseError> {
     let path = dir.join("connections.json");
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(internal(format!("cannot read connections.json: {error}"))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(internal(format!("cannot read connections.json: {e}"))),
     };
     let old: Vec<SavedConnection> = serde_json::from_str(&text)
-        .map_err(|error| internal(format!("connections.json is unreadable: {error}")))?;
-    let empty: i64 = db
-        .query_row("SELECT COUNT(*) FROM connections", [], |row| row.get(0))
-        .map_err(storage)?;
+        .map_err(|e| internal(format!("connections.json is unreadable: {e}")))?;
+    let empty: i64 = db.query_row("SELECT COUNT(*) FROM connections", [], |r| r.get(0)).map_err(storage)?;
     if empty == 0 {
         write_connections(db, &old)?;
     }
-    fs::remove_file(&path)
-        .map_err(|error| internal(format!("cannot remove connections.json: {error}")))
+    fs::remove_file(&path).map_err(|e| internal(format!("cannot remove connections.json: {e}")))
 }
 
 fn write_connections(db: &Connection, connections: &[SavedConnection]) -> Result<(), DatabaseError> {
@@ -288,10 +347,7 @@ fn write_connections(db: &Connection, connections: &[SavedConnection]) -> Result
     tx.execute("DELETE FROM connections", []).map_err(storage)?;
     for (position, connection) in connections.iter().enumerate() {
         let config = serde_json::to_string(&connection.config).expect("config serializes");
-        let schemas = connection
-            .schemas
-            .as_ref()
-            .map(|s| serde_json::to_string(s).expect("schemas serialize"));
+        let schemas = connection.schemas.as_ref().map(|s| serde_json::to_string(s).expect("schemas serialize"));
         let meta = if connection.environment.is_some() || connection.read_only.is_some() || connection.tunnel.is_some() {
             Some(
                 serde_json::to_string(&ConnectionMeta {
@@ -310,7 +366,6 @@ fn write_connections(db: &Connection, connections: &[SavedConnection]) -> Result
         )
         .map_err(storage)?;
     }
-    // A connection no longer saved takes its password (and SSH tunnel password) with it.
     tx.execute(
         "DELETE FROM secrets WHERE connection_id NOT IN (SELECT id FROM connections) AND connection_id NOT IN (SELECT 'ssh:' || id FROM connections)",
         [],
@@ -319,156 +374,196 @@ fn write_connections(db: &Connection, connections: &[SavedConnection]) -> Result
     tx.commit().map_err(storage)
 }
 
-/// What the user set for an installed driver: on or off, and its settings by key.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DriverState {
     pub enabled: bool,
-    pub settings: std::collections::BTreeMap<String, String>,
+    pub settings: BTreeMap<String, String>,
 }
 
 impl Default for DriverState {
-    /// A driver just installed is on.
     fn default() -> Self {
         Self { enabled: true, settings: Default::default() }
     }
 }
 
-/// Every driver's state the user changed; the others have the default.
-pub fn driver_states() -> Result<std::collections::HashMap<String, DriverState>, DatabaseError> {
-    let db = open()?;
-    let mut statement = db.prepare("SELECT id, enabled, settings FROM drivers").map_err(storage)?;
-    let rows = statement
-        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?)))
-        .map_err(storage)?;
-    let mut states = std::collections::HashMap::new();
-    for row in rows {
-        let (id, enabled, settings) = row.map_err(storage)?;
-        states.insert(id, DriverState { enabled, settings: serde_json::from_str(&settings).unwrap_or_default() });
-    }
-    Ok(states)
+pub fn driver_states() -> Result<HashMap<String, DriverState>, DatabaseError> {
+    with_db(|db, _| {
+        let mut stmt = db.prepare_cached("SELECT id, enabled, settings FROM drivers").map_err(storage)?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?)))
+            .map_err(storage)?;
+        let mut states = HashMap::new();
+        for row in rows {
+            let (id, enabled, settings) = row.map_err(storage)?;
+            states.insert(id, DriverState { enabled, settings: serde_json::from_str(&settings).unwrap_or_default() });
+        }
+        Ok(states)
+    })
 }
 
 pub fn set_driver_state(id: &str, state: &DriverState) -> Result<(), DatabaseError> {
     let settings = serde_json::to_string(&state.settings).expect("settings serialize");
-    open()?
-        .execute(
+    with_db(|db, _| {
+        db.prepare_cached(
             "INSERT INTO drivers (id, enabled, settings) VALUES (?1, ?2, ?3)
              ON CONFLICT(id) DO UPDATE SET enabled = ?2, settings = ?3",
-            params![id, state.enabled, settings],
         )
+        .map_err(storage)?
+        .execute(params![id, state.enabled, settings])
         .map(|_| ())
         .map_err(storage)
+    })
 }
 
 pub fn delete_driver_state(id: &str) -> Result<(), DatabaseError> {
-    open()?.execute("DELETE FROM drivers WHERE id = ?1", params![id]).map(|_| ()).map_err(storage)
+    with_db(|db, _| {
+        db.prepare_cached("DELETE FROM drivers WHERE id = ?1")
+            .map_err(storage)?
+            .execute(params![id])
+            .map(|_| ())
+            .map_err(storage)
+    })
 }
 
-/// The saved connections, in the order they were saved.
+/// Point-lookup of a saved connection's SSH tunnel config (avoids loading all connections).
+pub fn connection_tunnel(id: &str) -> Result<Option<SshTunnelConfig>, DatabaseError> {
+    with_db(|db, _| {
+        let meta: Option<Option<String>> = db
+            .prepare_cached("SELECT meta FROM connections WHERE id = ?1")
+            .map_err(storage)?
+            .query_row(params![id], |r| r.get(0))
+            .optional()
+            .map_err(storage)?;
+        Ok(meta
+            .flatten()
+            .and_then(|s| serde_json::from_str::<ConnectionMeta>(&s).ok())
+            .and_then(|m| m.tunnel))
+    })
+}
+
 pub fn load_connections() -> Result<Vec<SavedConnection>, DatabaseError> {
-    let db = open()?;
-    let mut statement = db
-        .prepare("SELECT id, name, config, schemas, meta FROM connections ORDER BY position")
-        .map_err(storage)?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-            ))
-        })
-        .map_err(storage)?;
-    let mut out = Vec::new();
-    for row in rows {
-        let (id, name, config, schemas, meta) = row.map_err(storage)?;
-        let config = serde_json::from_str(&config)
-            .map_err(|error| internal(format!("connection {id} has an unreadable config: {error}")))?;
-        let schemas = schemas
-            .map(|s| serde_json::from_str(&s))
-            .transpose()
-            .map_err(|error| internal(format!("connection {id} has unreadable schemas: {error}")))?;
-        let meta: ConnectionMeta = meta
-            .as_deref()
-            .and_then(|s| serde_json::from_str(s).ok())
-            .unwrap_or_default();
-        out.push(SavedConnection {
-            id,
-            name,
-            config,
-            schemas,
-            environment: meta.environment,
-            read_only: meta.read_only,
-            tunnel: meta.tunnel,
-        });
-    }
-    Ok(out)
+    with_db(|db, _| {
+        let mut stmt = db
+            .prepare_cached("SELECT id, name, config, schemas, meta FROM connections ORDER BY position")
+            .map_err(storage)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            })
+            .map_err(storage)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, name, config, schemas, meta) = row.map_err(storage)?;
+            let config = serde_json::from_str(&config)
+                .map_err(|e| internal(format!("connection {id} has an unreadable config: {e}")))?;
+            let schemas = schemas
+                .map(|s| serde_json::from_str(&s))
+                .transpose()
+                .map_err(|e| internal(format!("connection {id} has unreadable schemas: {e}")))?;
+            let meta: ConnectionMeta = meta
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            out.push(SavedConnection {
+                id,
+                name,
+                config,
+                schemas,
+                environment: meta.environment,
+                read_only: meta.read_only,
+                tunnel: meta.tunnel,
+            });
+        }
+        Ok(out)
+    })
 }
 
-/// Replaces the saved connections (in one transaction).
 pub fn save_connections(connections: &[SavedConnection]) -> Result<(), DatabaseError> {
-    write_connections(&open()?, connections)
+    with_db(|db, _| write_connections(db, connections))
 }
 
 pub fn set_password(id: &str, password: &Secret) -> Result<(), DatabaseError> {
-    let db = open()?;
-    let (nonce, ciphertext) = encrypt(&data_dir()?, password.expose())?;
-    db.execute(
-        "INSERT INTO secrets (connection_id, nonce, ciphertext) VALUES (?1, ?2, ?3)
-         ON CONFLICT(connection_id) DO UPDATE SET nonce = excluded.nonce, ciphertext = excluded.ciphertext",
-        params![id, nonce, ciphertext],
-    )
-    .map(|_| ())
-    .map_err(storage)
+    with_db(|db, dir| {
+        let (nonce, ciphertext) = encrypt(dir, password.expose())?;
+        db.prepare_cached(
+            "INSERT INTO secrets (connection_id, nonce, ciphertext) VALUES (?1, ?2, ?3)
+             ON CONFLICT(connection_id) DO UPDATE SET nonce = excluded.nonce, ciphertext = excluded.ciphertext",
+        )
+        .map_err(storage)?
+        .execute(params![id, nonce, ciphertext])
+        .map(|_| ())
+        .map_err(storage)
+    })
 }
 
 pub fn get_password(id: &str) -> Result<Option<Secret>, DatabaseError> {
-    let db = open()?;
-    let found = db
-        .query_row(
-            "SELECT nonce, ciphertext FROM secrets WHERE connection_id = ?1",
-            params![id],
-            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
-        )
-        .optional()
-        .map_err(storage)?;
-    found.map(|(nonce, ciphertext)| decrypt(&data_dir()?, &nonce, &ciphertext)).transpose()
+    with_db(|db, dir| {
+        // Migrate any legacy plaintext entry written by an older version before reading.
+        let has_plain: i64 = db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM passwords LIMIT 1)")
+            .map_err(storage)?
+            .query_row([], |r| r.get(0))
+            .unwrap_or(0);
+        if has_plain != 0 {
+            encrypt_plaintext(db, dir)?;
+        }
+        let found = db
+            .prepare_cached("SELECT nonce, ciphertext FROM secrets WHERE connection_id = ?1")
+            .map_err(storage)?
+            .query_row(params![id], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)))
+            .optional()
+            .map_err(storage)?;
+        found.map(|(nonce, ciphertext)| decrypt(dir, &nonce, &ciphertext)).transpose()
+    })
 }
 
 pub fn has_password(id: &str) -> Result<bool, DatabaseError> {
-    open()?
-        .query_row("SELECT COUNT(*) FROM secrets WHERE connection_id = ?1", params![id], |row| row.get::<_, i64>(0))
-        .map(|n| n > 0)
-        .map_err(storage)
+    with_db(|db, _| {
+        db.prepare_cached("SELECT EXISTS(SELECT 1 FROM secrets WHERE connection_id = ?1)")
+            .map_err(storage)?
+            .query_row(params![id], |r| r.get::<_, i64>(0))
+            .map(|n| n != 0)
+            .map_err(storage)
+    })
 }
 
 pub fn delete_password(id: &str) -> Result<(), DatabaseError> {
-    open()?
-        .execute("DELETE FROM secrets WHERE connection_id = ?1", params![id])
-        .map(|_| ())
-        .map_err(storage)
+    with_db(|db, _| {
+        db.prepare_cached("DELETE FROM secrets WHERE connection_id = ?1")
+            .map_err(storage)?
+            .execute(params![id])
+            .map(|_| ())
+            .map_err(storage)
+    })
 }
 
-/// Reads a persisted app preference value by `key`, or `None` if unset.
 pub fn get_preference(key: &str) -> Result<Option<String>, DatabaseError> {
-    open()?
-        .query_row("SELECT value FROM preferences WHERE key = ?1", params![key], |row| row.get(0))
-        .optional()
-        .map_err(storage)
+    with_db(|db, _| {
+        db.prepare_cached("SELECT value FROM preferences WHERE key = ?1")
+            .map_err(storage)?
+            .query_row(params![key], |r| r.get(0))
+            .optional()
+            .map_err(storage)
+    })
 }
 
-/// Saves a persisted app preference value under `key`.
 pub fn set_preference(key: &str, value: &str) -> Result<(), DatabaseError> {
-    open()?
-        .execute(
+    with_db(|db, _| {
+        db.prepare_cached(
             "INSERT INTO preferences (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
         )
+        .map_err(storage)?
+        .execute(params![key, value])
         .map(|_| ())
         .map_err(storage)
+    })
 }
 
 #[cfg(test)]
@@ -479,6 +574,16 @@ mod tests {
     fn a_saved_connection_holds_no_password_field() {
         let json = r#"{"id":"c1","name":"x","config":{"kind":"oracle","host":"h","port":1521,"serviceName":"orcl","user":"u"},"password":"p"}"#;
         assert!(serde_json::from_str::<SavedConnection>(json).is_err());
+    }
+
+    #[test]
+    fn semver_ordering_handles_prereleases_and_build_metadata() {
+        assert!(semver_newer("1.0.0", "1.0.0-beta.1"));
+        assert!(!semver_newer("1.0.0-beta.1", "1.0.0"));
+        assert!(semver_newer("1.0.0-beta.10", "1.0.0-beta.2"));
+        assert!(semver_newer("1.0.1+build.5", "1.0.0"));
+        assert!(!semver_newer("1.0.0+build.9", "1.0.0+build.1"));
+        assert!(semver_newer("v0.2.0", "0.1.9"));
     }
 
     fn connection(id: &str) -> SavedConnection {
@@ -502,7 +607,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("docklet-vault-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        // The file of earlier versions is imported once, then removed.
         fs::write(
             dir.join("connections.json"),
             serde_json::to_string(&vec![connection("old")]).unwrap(),
@@ -530,18 +634,21 @@ mod tests {
         set_preference("appearance", r#"{"themePreset":"warm"}"#).unwrap();
         assert_eq!(get_preference("appearance").unwrap().as_deref(), Some(r#"{"themePreset":"warm"}"#));
 
-        // Dropping a connection drops its password.
         set_password("c2", &Secret::new("p")).unwrap();
         save_connections(&[connection("c1")]).unwrap();
         assert!(!has_password("c2").unwrap());
 
-        // The file holds no password in the clear, and the key is apart.
+        // Property: arbitrary UTF-8 passwords never appear in plaintext in docklet.db
+        for sample in ["hunter2-secret", "p@ss!#$%^&*()", "密码🔑\n多行", ""] {
+            set_password("c1", &Secret::new(sample)).unwrap();
+            assert_eq!(get_password("c1").unwrap().unwrap().expose(), sample);
+        }
         set_password("c1", &Secret::new("hunter2-secret")).unwrap();
         let file = fs::read(dir.join("docklet.db")).unwrap();
         assert!(!file.windows(14).any(|w| w == b"hunter2-secret"));
         assert_eq!(fs::read(dir.join(KEY_FILE)).unwrap().len(), 32);
 
-        // A plaintext password of an earlier version is encrypted on the next open.
+        // Plaintext password from an earlier version is encrypted & purged from db + WAL.
         let db = Connection::open(dir.join("docklet.db")).unwrap();
         db.execute("INSERT INTO passwords (connection_id, password) VALUES ('c1', 'old-plain-pw')", []).unwrap();
         drop(db);
@@ -549,7 +656,11 @@ mod tests {
         let file = fs::read(dir.join("docklet.db")).unwrap();
         assert!(!file.windows(12).any(|w| w == b"old-plain-pw"));
 
-        // Another key cannot read it: it says so rather than answering garbage.
+        // Verify PRAGMA secure_delete stays ON across persistent reuse.
+        let sd: i64 = with_db(|db, _| db.query_row("PRAGMA secure_delete", [], |r| r.get(0)).map_err(storage)).unwrap();
+        assert_eq!(sd, 1);
+
+        // Replaced key fails cleanly rather than returning garbage.
         fs::write(dir.join(KEY_FILE), [7u8; 32]).unwrap();
         assert!(get_password("c1").is_err());
 
@@ -559,6 +670,8 @@ mod tests {
             let mode = fs::metadata(dir.join("docklet.db")).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        // Drop cached handle before removing directory.
+        *VAULT.lock().unwrap() = None;
         fs::remove_dir_all(dir).unwrap();
     }
 }

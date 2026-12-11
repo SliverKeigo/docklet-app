@@ -4,7 +4,7 @@ use docklet_driver_api::DatabaseError;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::vault::{self, storage};
+use crate::vault::{self, internal, storage};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,24 +23,10 @@ fn default_dialect() -> String {
     "all".to_owned()
 }
 
-fn create(db: &Connection) -> Result<(), DatabaseError> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS snippets (
-           id INTEGER PRIMARY KEY AUTOINCREMENT,
-           title TEXT NOT NULL,
-           dialect TEXT NOT NULL DEFAULT 'all',
-           sql TEXT NOT NULL,
-           updated_at INTEGER NOT NULL
-         );",
-    )
-    .map_err(storage)
-}
-
 fn list_from(db: &Connection, search: &str) -> Result<Vec<Snippet>, DatabaseError> {
-    create(db)?;
     let pattern = format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
     let mut stmt = db
-        .prepare(
+        .prepare_cached(
             "SELECT id, title, dialect, sql, updated_at FROM snippets
              WHERE title LIKE ?1 ESCAPE '\\' OR sql LIKE ?1 ESCAPE '\\'
              ORDER BY updated_at DESC, id DESC",
@@ -61,21 +47,22 @@ fn list_from(db: &Connection, search: &str) -> Result<Vec<Snippet>, DatabaseErro
 }
 
 fn save_to(db: &Connection, snippet: &Snippet) -> Result<Snippet, DatabaseError> {
-    create(db)?;
     let dialect = if snippet.dialect.trim().is_empty() { "all" } else { snippet.dialect.trim() };
     let id = if snippet.id > 0 {
-        db.execute(
-            "UPDATE snippets SET title = ?1, dialect = ?2, sql = ?3, updated_at = ?4 WHERE id = ?5",
-            params![snippet.title, dialect, snippet.sql, snippet.updated_at, snippet.id],
-        )
-        .map_err(storage)?;
+        let updated = db
+            .prepare_cached("UPDATE snippets SET title = ?1, dialect = ?2, sql = ?3, updated_at = ?4 WHERE id = ?5")
+            .map_err(storage)?
+            .execute(params![snippet.title, dialect, snippet.sql, snippet.updated_at, snippet.id])
+            .map_err(storage)?;
+        if updated == 0 {
+            return Err(internal(format!("片段 #{} 不存在", snippet.id)));
+        }
         snippet.id
     } else {
-        db.execute(
-            "INSERT INTO snippets (title, dialect, sql, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            params![snippet.title, dialect, snippet.sql, snippet.updated_at],
-        )
-        .map_err(storage)?;
+        db.prepare_cached("INSERT INTO snippets (title, dialect, sql, updated_at) VALUES (?1, ?2, ?3, ?4)")
+            .map_err(storage)?
+            .execute(params![snippet.title, dialect, snippet.sql, snippet.updated_at])
+            .map_err(storage)?;
         db.last_insert_rowid()
     };
     Ok(Snippet {
@@ -88,30 +75,47 @@ fn save_to(db: &Connection, snippet: &Snippet) -> Result<Snippet, DatabaseError>
 }
 
 fn delete_from(db: &Connection, id: i64) -> Result<(), DatabaseError> {
-    create(db)?;
-    db.execute("DELETE FROM snippets WHERE id = ?1", params![id]).map_err(storage)?;
-    Ok(())
+    db.prepare_cached("DELETE FROM snippets WHERE id = ?1")
+        .map_err(storage)?
+        .execute(params![id])
+        .map(|_| ())
+        .map_err(storage)
 }
 
 pub fn list(search: &str) -> Result<Vec<Snippet>, DatabaseError> {
-    list_from(&vault::open()?, search)
+    vault::with_db(|db, _| list_from(db, search))
 }
 
 pub fn save(snippet: &Snippet) -> Result<Snippet, DatabaseError> {
-    save_to(&vault::open()?, snippet)
+    vault::with_db(|db, _| save_to(db, snippet))
 }
 
 pub fn delete(id: i64) -> Result<(), DatabaseError> {
-    delete_from(&vault::open()?, id)
+    vault::with_db(|db, _| delete_from(db, id))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn test_db() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE snippets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                dialect TEXT NOT NULL DEFAULT 'all',
+                sql TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+        db
+    }
+
     #[test]
     fn snippets_save_search_update_and_delete() {
-        let db = Connection::open_in_memory().unwrap();
+        let db = test_db();
         let created = save_to(
             &db,
             &Snippet {
@@ -125,13 +129,10 @@ mod tests {
         .unwrap();
         assert!(created.id > 0);
         assert_eq!(list_from(&db, "pg_stat").unwrap().len(), 1);
-        let updated = save_to(
-            &db,
-            &Snippet { title: "活跃会话".into(), updated_at: 200, ..created.clone() },
-        )
-        .unwrap();
+        let updated = save_to(&db, &Snippet { title: "活跃会话".into(), updated_at: 200, ..created.clone() }).unwrap();
         assert_eq!(updated.id, created.id);
         assert_eq!(list_from(&db, "活跃").unwrap()[0].title, "活跃会话");
+        assert!(save_to(&db, &Snippet { id: 9999, ..updated.clone() }).is_err());
         delete_from(&db, updated.id).unwrap();
         assert!(list_from(&db, "").unwrap().is_empty());
     }

@@ -1,8 +1,5 @@
-//! The drivers installed in `<data dir>/drivers`: a directory each, holding a
-//! `manifest.json` and the driver's executable, which Docklet runs as a
-//! process (`docklet_driver_api::protocol`). Whether each is on, and its
-//! settings, are in `docklet.db`; a setting reaches the process as the
-//! environment variable its manifest names.
+//! External drivers in `<data dir>/drivers`: each directory holds `manifest.json`
+//! and its executable, run out-of-process via `docklet_driver_api::protocol`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -12,16 +9,14 @@ use std::process::Command;
 use docklet_driver_api::{api_compatible, DatabaseError, DatabaseKind, API_VERSION};
 use serde::{Deserialize, Serialize};
 
-use crate::vault::{self, DriverState};
+use crate::vault::{self, internal, DriverState};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingSpec {
     pub key: String,
     pub label: String,
-    /// The environment variable the driver process reads it from.
     pub env: String,
-    /// `text` or `directory`.
     #[serde(rename = "type", default = "text")]
     pub kind: String,
     #[serde(default)]
@@ -42,7 +37,6 @@ pub struct Manifest {
     pub description: String,
     pub version: String,
     pub api_version: String,
-    /// The executable's file name in the driver's directory (`.exe` added on Windows).
     pub executable: String,
     #[serde(default)]
     pub settings: Vec<SettingSpec>,
@@ -53,11 +47,8 @@ pub struct Manifest {
 pub enum Status {
     Ready,
     Disabled,
-    /// Built against another major (or 0.x minor) driver API.
     Incompatible,
-    /// The executable is not there.
     Missing,
-    /// Another enabled driver already serves its kind.
     Duplicate,
 }
 
@@ -77,7 +68,6 @@ impl DriverInfo {
         executable_in(Path::new(&self.dir), &self.manifest.executable)
     }
 
-    /// The process this driver runs as, with its settings in its environment.
     pub fn command(&self) -> Command {
         let mut command = Command::new(self.executable());
         command.current_dir(&self.dir);
@@ -89,10 +79,15 @@ impl DriverInfo {
         command
     }
 
-    /// What changes when the process must be started again.
+    /// Changes whenever the driver binary, version, env mapping, or values change.
     pub fn fingerprint(&self) -> String {
-        format!("{}|{}|{:?}", self.dir, self.manifest.version, self.values)
+        let envs: Vec<(&str, &str)> = self.manifest.settings.iter().map(|s| (s.key.as_str(), s.env.as_str())).collect();
+        format!("{}|{}|{}|{:?}|{:?}", self.dir, self.manifest.version, self.manifest.executable, envs, self.values)
     }
+}
+
+pub(crate) fn is_safe_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn executable_in(dir: &Path, name: &str) -> PathBuf {
@@ -100,16 +95,16 @@ fn executable_in(dir: &Path, name: &str) -> PathBuf {
     if cfg!(windows) && path.extension().is_none() { path.with_extension("exe") } else { path }
 }
 
-/// `~/x` as the home directory's `x`.
+/// Expands `~` or `~/x` (supporting `$HOME` on Unix and `%USERPROFILE%` on Windows).
 pub fn expand_home(path: &str) -> String {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => Path::new(&home).join(rest).to_string_lossy().into_owned(),
+    let home = || std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if path == "~" {
+        return home().map(|h| PathBuf::from(h).to_string_lossy().into_owned()).unwrap_or_else(|| path.to_owned());
+    }
+    match (path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")), home()) {
+        (Some(rest), Some(h)) => Path::new(&h).join(rest).to_string_lossy().into_owned(),
         _ => path.to_owned(),
     }
-}
-
-fn internal(message: impl Into<String>) -> DatabaseError {
-    DatabaseError::Internal { message: message.into() }
 }
 
 pub fn drivers_dir() -> Result<PathBuf, DatabaseError> {
@@ -119,17 +114,18 @@ pub fn drivers_dir() -> Result<PathBuf, DatabaseError> {
 pub(crate) fn read_manifest(dir: &Path) -> Result<Manifest, String> {
     let text = fs::read_to_string(dir.join("manifest.json")).map_err(|e| format!("manifest.json: {e}"))?;
     let manifest: Manifest = serde_json::from_str(&text).map_err(|e| format!("manifest.json: {e}"))?;
-    let safe = !manifest.id.is_empty() && manifest.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if !safe {
+    if !is_safe_id(&manifest.id) {
         return Err(format!("驱动 id「{}」只能含字母、数字、- 和 _", manifest.id));
     }
-    if manifest.executable.contains(['/', '\\']) || manifest.executable.starts_with('.') {
+    if manifest.executable.is_empty()
+        || manifest.executable.contains(['/', '\\', ':'])
+        || manifest.executable.starts_with('.')
+    {
         return Err("executable 必须是驱动目录里的文件名".into());
     }
     Ok(manifest)
 }
 
-/// The drivers in `dir`, sorted by name, each with its status under `states`.
 pub fn scan(dir: &Path, states: &HashMap<String, DriverState>) -> Vec<DriverInfo> {
     let mut found: Vec<DriverInfo> = fs::read_dir(dir)
         .into_iter()
@@ -167,39 +163,60 @@ pub fn scan(dir: &Path, states: &HashMap<String, DriverState>) -> Vec<DriverInfo
     found
 }
 
-/// The installed drivers, as `docklet.db` has them set.
 pub fn installed() -> Result<Vec<DriverInfo>, DatabaseError> {
-    let dir = drivers_dir()?;
-    Ok(scan(&dir, &vault::driver_states()?))
+    Ok(scan(&drivers_dir()?, &vault::driver_states()?))
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if ft.is_dir() {
             copy_dir(&entry.path(), &target)?;
         } else {
-            // `fs::copy` keeps the permission bits: the executable stays executable.
             fs::copy(entry.path(), &target)?;
         }
     }
     Ok(())
 }
 
-/// Copies the driver in `source` (its manifest and executable) into `dir`,
-/// replacing an installed one with the same id.
+/// Copies the driver in `source` into `dir` atomically via staging, safe even if `source == target`.
 pub fn install_into(source: &Path, dir: &Path) -> Result<Manifest, DatabaseError> {
     let manifest = read_manifest(source).map_err(internal)?;
     if !executable_in(source, &manifest.executable).is_file() {
         return Err(internal(format!("{} 里没有可执行文件 {}", source.display(), manifest.executable)));
     }
+    fs::create_dir_all(dir).map_err(|e| internal(format!("无法创建驱动目录：{e}")))?;
     let target = dir.join(&manifest.id);
     if target.exists() {
-        fs::remove_dir_all(&target).map_err(|e| internal(format!("无法替换已安装的驱动：{e}")))?;
+        if let (Ok(s), Ok(t)) = (fs::canonicalize(source), fs::canonicalize(&target)) {
+            if s == t {
+                return Ok(manifest);
+            }
+        }
     }
-    copy_dir(source, &target).map_err(|e| internal(format!("安装失败：{e}")))?;
+    let mut rnd = [0u8; 4];
+    let _ = getrandom::fill(&mut rnd);
+    let stage = dir.join(format!(".stage-{}-{:02x}{:02x}{:02x}{:02x}", manifest.id, rnd[0], rnd[1], rnd[2], rnd[3]));
+    if let Err(e) = copy_dir(source, &stage) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(internal(format!("安装失败：{e}")));
+    }
+    if target.exists() {
+        if let Err(e) = fs::remove_dir_all(&target) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(internal(format!("无法替换已安装的驱动：{e}")));
+        }
+    }
+    if let Err(e) = fs::rename(&stage, &target) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(internal(format!("无法完成驱动安装：{e}")));
+    }
     Ok(manifest)
 }
 
@@ -279,7 +296,9 @@ mod tests {
         let built = driver(&source, "pkg", "oracle", API_VERSION, true);
         assert_eq!(install_into(&built, &root).unwrap().id, "pkg");
         assert_eq!(scan(&root, &HashMap::new())[0].status, Status::Ready);
-        // Again: replaces it.
+        // Re-installing from its own installed path must not delete itself!
+        assert_eq!(install_into(&root.join("pkg"), &root).unwrap().id, "pkg");
+        assert_eq!(scan(&root, &HashMap::new())[0].status, Status::Ready);
         install_into(&built, &root).unwrap();
         uninstall_from("pkg", &root).unwrap();
         assert!(scan(&root, &HashMap::new()).is_empty());
