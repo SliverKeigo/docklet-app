@@ -164,3 +164,208 @@ test("Global Search (⌘K) scans cross-table data and opens matched table pre-fi
   expect(app.texts()).toContain("Steven");
   expect(app.texts()).not.toContain("Neena");
 });
+
+test("Settings → Extensions shows optional catalog cleanly when no extensions are installed", async () => {
+  const base = sampleDatabase() as Stubs;
+  const stubs: Stubs = {
+    ...base,
+    "Extensions.catalog": () =>
+      JSON.stringify([
+        {
+          id: "er-diagram",
+          name: "ER 关系图",
+          version: "0.1.0",
+          description: "自动排版 ER 关系图，支持 PNG / SVG / Markdown 导出",
+          repository: "SliverKeigo/docklet-ext-er",
+          available: false,
+        },
+        {
+          id: "schema-diff",
+          name: "表结构对比",
+          version: "0.1.0",
+          description: "跨表/跨库对比列与索引差异并生成迁移 SQL",
+          repository: "SliverKeigo/docklet-ext-schema-diff",
+          available: false,
+        },
+      ]),
+  };
+  const app = await open(stubs);
+  await app.press("设置");
+  await app.press("扩展");
+  expect(app.texts()).toContain("已安装扩展 (0)");
+  expect(app.texts()).toContain("ER 关系图");
+  expect(app.texts()).toContain("表结构对比");
+});
+
+test("Installed tool extensions dynamically mount on Sidebar and render dialog + tab views", async () => {
+  const base = sampleDatabase() as Stubs;
+  const installed = [
+    {
+      id: "er-diagram",
+      name: "ER 关系图",
+      version: "0.1.0",
+      description: "自动排版 ER 关系图",
+      status: "ready",
+      enabled: true,
+      commands: [
+        {
+          id: "er-diagram",
+          label: "查看 ER 关系图",
+          slot: "schema",
+          display: "tab",
+          inputs: ["schemaMetadata"],
+          options: [
+            {
+              key: "direction",
+              label: "排版方向",
+              type: "select",
+              default: "LR",
+              choices: [
+                { value: "LR", label: "左 → 右" },
+                { value: "TB", label: "上 → 下" },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "schema-diff",
+      name: "表结构对比",
+      version: "0.1.0",
+      description: "表结构差异对比与迁移 SQL",
+      status: "ready",
+      enabled: true,
+      commands: [
+        {
+          id: "schema-diff",
+          label: "表结构对比…",
+          slot: "table",
+          display: "dialog",
+          inputs: ["tableMetadata", "targetTable"],
+          options: [{ key: "includeDrops", label: "包含 DROP 语句", type: "boolean", default: false }],
+        },
+      ],
+    },
+  ];
+
+  const stubs: Stubs = {
+    ...base,
+    "Extensions.list": () => JSON.stringify(installed),
+    "Extensions.invoke": (extId: string) => {
+      if (extId === "schema-diff") {
+        return JSON.stringify({
+          ok: true,
+          title: "表结构对比",
+          subtitle: "共 1 处差异",
+          views: [
+            {
+              kind: "report",
+              label: "结构差异",
+              summary: "源表 HR.EMPLOYEES 与目标表共有 1 列差异",
+              sections: [
+                {
+                  title: "列差异",
+                  items: [{ badge: "新增", tone: "success", title: "BONUS", detail: "NUMBER(10,2)" }],
+                },
+              ],
+            },
+            {
+              kind: "sql",
+              label: "迁移 SQL",
+              sql: "ALTER TABLE HR.DEPARTMENTS ADD BONUS NUMBER(10,2);",
+            },
+          ],
+          exports: [],
+        });
+      }
+      return JSON.stringify({
+        ok: true,
+        title: "HR · ER 关系图",
+        subtitle: "2 张表 · 1 条关系",
+        views: [
+          {
+            kind: "graph",
+            label: "ER 关系图",
+            graph: {
+              width: 800,
+              height: 400,
+              direction: "LR",
+              nodes: [
+                {
+                  key: "HR.DEPARTMENTS",
+                  schema: "HR",
+                  name: "DEPARTMENTS",
+                  x: 48,
+                  y: 48,
+                  width: 220,
+                  height: 90,
+                  isolated: false,
+                  rows: [{ name: "DEPARTMENT_ID", dataType: "NUMBER(4)", primaryKey: true, foreignKey: false, nullable: false }],
+                },
+                {
+                  key: "HR.EMPLOYEES",
+                  schema: "HR",
+                  name: "EMPLOYEES",
+                  x: 340,
+                  y: 48,
+                  width: 220,
+                  height: 110,
+                  isolated: false,
+                  rows: [
+                    { name: "EMPLOYEE_ID", dataType: "NUMBER(6)", primaryKey: true, foreignKey: false, nullable: false },
+                    { name: "DEPARTMENT_ID", dataType: "NUMBER(4)", primaryKey: false, foreignKey: true, nullable: true },
+                  ],
+                },
+              ],
+              edges: [
+                {
+                  id: "fk_emp_dept",
+                  parentKey: "HR.DEPARTMENTS",
+                  childKey: "HR.EMPLOYEES",
+                  parentColumn: "DEPARTMENT_ID",
+                  childColumn: "DEPARTMENT_ID",
+                  label: "DEPARTMENT_ID",
+                  points: [
+                    { x: 268, y: 80 },
+                    { x: 340, y: 100 },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        exports: [],
+      });
+    },
+  };
+
+  const app = await open(stubs);
+  await app.press("HR");
+  await app.press("EMPLOYEES");
+
+  // Settings → Extensions lists both installed extensions and their mount-point badges.
+  await app.press("设置");
+  await app.press("扩展");
+  expect(app.texts()).toContain("已安装扩展 (2)");
+  expect(app.texts()).toContain("模式右键 · 查看 ER 关系图");
+  expect(app.texts()).toContain("表右键 · 表结构对比…");
+  await app.keyboard.press("Escape");
+
+  // Command palette (⌘P) dynamically mounts table extension for selected EMPLOYEES and opens ExtensionDialog.
+  await app.keyboard.press("mod+p");
+  await app.type("快速打开", "表结构对比");
+  await app.press("表结构对比…（EMPLOYEES）");
+  expect(app.texts()).toContain("源表 HR.EMPLOYEES 与目标表共有 1 列差异");
+  expect(app.texts()).toContain("BONUS");
+  await app.press("迁移 SQL");
+  expect(app.texts()).toContain("在新建查询中打开");
+  await app.keyboard.press("Escape");
+
+  // Command palette (⌘P) dynamically mounts schema extension for HR and opens GraphCanvas in an ExtensionTabView.
+  await app.keyboard.press("mod+p");
+  await app.type("快速打开", "ER 关系图");
+  await app.press("查看 ER 关系图（HR）");
+  expect(app.texts()).toContain("2 张表 · 1 条关系");
+  expect(shown(app, "关系图画布")).toBe(true);
+});

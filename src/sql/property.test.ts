@@ -1,13 +1,11 @@
 // Randomized property-based tests covering every historical bug fixed in Docklet
-// and every formal invariant across the SQL, ER layout, and grid/state engines.
+// and every formal invariant across the SQL and grid/state engines.
 import { expect, test } from "nsh/test";
-import type { ColumnInfo, DatabaseKind, TableDetails, Value } from "../types/database";
+import type { ColumnInfo, DatabaseKind, Value } from "../types/database";
 import { completions, type Catalog } from "./complete";
 import { addColumnSql, draftOf, modifiedParts, quoteIdentifier, validateDraft } from "./ddl";
-import { diffTables } from "./diff";
 import { orderByReferences } from "./dump";
 import { editStatements } from "./edits";
-import { applyErOffsets, computeBaseErLayout, computeErLayout, erToMermaid, extractErEdges, type ErColumnMode, type ErDirection, type ErTableInput } from "./erLayout";
 import { explainSteps } from "./explain";
 import { computeLineStarts, highlight, highlightFull, tokenize, tokenizeFull } from "./highlight";
 import { numericLiteral, quoteSqlString } from "./literals";
@@ -357,41 +355,8 @@ test("property: complete.ts resolves lowercase & mixed-case schemas, tables, and
   }
 });
 
-const EMPTY_STATS = { numRows: null, sizeBytes: null, tablespace: null, partitioned: false, temporary: false, created: null, lastDdl: null, lastAnalyzed: null };
-const emptyDetails = (overrides: Partial<TableDetails> = {}): TableDetails => ({
-  comment: null, indexes: [], constraints: [], referencedBy: [], triggers: [], stats: EMPTY_STATS, viewQuery: null, ...overrides,
-});
-
 // ---------------------------------------------------------------------------
-// Property 10: diff.ts DROP INDEX before CREATE INDEX & expression index safety
-// ---------------------------------------------------------------------------
-test("property: diff.ts drops modified indexes before re-creating and preserves expression indexes", () => {
-  const rng = makeRng(0xa00a);
-  const cols: ColumnInfo[] = [
-    { name: "id", dataType: "INTEGER", nullable: false, primaryKey: true, defaultValue: null, comment: null },
-    { name: "email", dataType: "VARCHAR(120)", nullable: true, primaryKey: false, defaultValue: null, comment: null },
-  ];
-  for (let trial = 0; trial < 50; trial++) {
-    const dialect = rng.pick(DIALECTS);
-    const isExpr = rng.bool();
-    const srcDetails = emptyDetails({
-      indexes: [{ name: "idx_email", unique: true, indexType: "BTREE", status: "VALID", constraint: null, columns: [{ name: isExpr ? "LOWER(email)" : "email", descending: false, expression: isExpr }] }],
-    });
-    const tgtDetails = emptyDetails({
-      indexes: [{ name: "idx_email", unique: false, indexType: "BTREE", status: "VALID", constraint: null, columns: [{ name: "email", descending: false, expression: false }] }],
-    });
-    const diff = diffTables({ schema: "app", table: "users", columns: cols, details: srcDetails }, { schema: "app", table: "users", columns: cols, details: tgtDetails }, dialect);
-    const stmts = diff.migrationSql(true).split("\n").filter(Boolean);
-    const dropPos = stmts.findIndex((s) => s.toUpperCase().startsWith("DROP INDEX"));
-    const createPos = stmts.findIndex((s) => s.toUpperCase().includes("CREATE") && s.toUpperCase().includes("INDEX"));
-    expect(dropPos).toBeGreaterThanOrEqual(0);
-    expect(createPos).toBeGreaterThan(dropPos);
-    if (isExpr) expect(stmts[createPos]).toContain("LOWER(email)");
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Property 11: dump.ts orderByReferences topological & cycle resilience
+// Property 10: dump.ts orderByReferences topological & cycle resilience
 // ---------------------------------------------------------------------------
 test("property: orderByReferences preserves all tables under arbitrary cyclic FK graphs and orders DAG parents first", () => {
   const rng = makeRng(0xb00b);
@@ -423,89 +388,7 @@ test("property: orderByReferences preserves all tables under arbitrary cyclic FK
 });
 
 // ---------------------------------------------------------------------------
-// Property 12: erLayout.ts cycle termination, zero overlap, positive bounds, offset equivalence, Mermaid consistency
-// ---------------------------------------------------------------------------
-test("property: erLayout terminates on cycles, guarantees zero card overlap and positive bounds, and matches Mermaid entities", () => {
-  const rng = makeRng(0xc00c);
-  const dirs: readonly ErDirection[] = ["LR", "TB"];
-  const modes: readonly ErColumnMode[] = ["keys", "compact", "all"];
-
-  for (let trial = 0; trial < 45; trial++) {
-    const n = rng.int(2, 16);
-    const tables: ErTableInput[] = Array.from({ length: n }, (_, i) => ({
-      schema: "APP",
-      name: i % 3 === 0 ? `tbl_${i}` : `TBL_${i}`,
-      columns: [
-        { name: "id", dataType: "NUMBER(19)", nullable: false, primaryKey: true, defaultValue: null, comment: null },
-        { name: "ref_a", dataType: "NUMBER(19)", nullable: true, primaryKey: false, defaultValue: null, comment: null },
-        { name: "ref_b", dataType: "NUMBER(19)", nullable: true, primaryKey: false, defaultValue: null, comment: null },
-        { name: "title", dataType: "VARCHAR2(64)", nullable: true, primaryKey: false, defaultValue: null, comment: null },
-      ],
-      details: emptyDetails(),
-    }));
-    // Add random edges including cycles and self-loops
-    const edgeCount = rng.int(0, n * 2);
-    for (let e = 0; e < edgeCount; e++) {
-      const child = rng.int(0, n - 1);
-      const parent = rng.int(0, n - 1);
-      tables[child].details!.constraints.push({
-        name: `fk_${trial}_${e}`,
-        kind: "foreignKey",
-        columns: [e % 2 === 0 ? "ref_a" : "ref_b"],
-        condition: null,
-        references: { schema: "APP", table: tables[parent].name, columns: ["id"], onDelete: "NO ACTION" },
-        enabled: true,
-        validated: true,
-        generatedName: false,
-      });
-    }
-
-    const opts = { direction: rng.pick(dirs), columnMode: rng.pick(modes), showIsolated: true };
-    const base = computeBaseErLayout(tables, opts);
-    const layout = applyErOffsets(base);
-
-    // Zero pairwise overlap & positive coordinates >= 48 inside canvas bounds
-    for (let i = 0; i < layout.nodes.length; i++) {
-      const a = layout.nodes[i];
-      expect(a.x).toBeGreaterThanOrEqual(48);
-      expect(a.y).toBeGreaterThanOrEqual(48);
-      expect(a.x + a.width).toBeLessThanOrEqual(layout.width);
-      expect(a.y + a.height).toBeLessThanOrEqual(layout.height);
-      for (let j = i + 1; j < layout.nodes.length; j++) {
-        const b = layout.nodes[j];
-        const overlapX = a.x < b.x + b.width && a.x + a.width > b.x;
-        const overlapY = a.y < b.y + b.height && a.y + a.height > b.y;
-        expect(overlapX && overlapY).toBe(false);
-      }
-    }
-    for (const e of layout.edges) {
-      for (const pt of e.points) {
-        expect(pt.x).toBeGreaterThanOrEqual(48);
-        expect(pt.y).toBeGreaterThanOrEqual(48);
-        expect(pt.x).toBeLessThanOrEqual(layout.width);
-        expect(pt.y).toBeLessThanOrEqual(layout.height);
-      }
-    }
-
-    // applyErOffsets matches computeErLayout
-    const moved = layout.nodes[0];
-    const offs = { [moved.key]: { x: 40, y: -12 } };
-    const fast = applyErOffsets(base, offs);
-    const full = computeErLayout(tables, { ...opts, offsets: offs });
-    expect(fast.nodes.map((x) => [x.key, x.x, x.y])).toEqual(full.nodes.map((x) => [x.key, x.x, x.y]));
-
-    // Mermaid edges only reference declared entity identifiers
-    const mmd = erToMermaid(tables, extractErEdges(tables));
-    const declared = new Set([...mmd.matchAll(/^  ([A-Za-z0-9_]+) \{$/gm)].map((m) => m[1]));
-    for (const m of mmd.matchAll(/^  ([A-Za-z0-9_]+) \|\|--(?:\|\||o\{) ([A-Za-z0-9_]+) :/gm)) {
-      expect(declared.has(m[1])).toBe(true);
-      expect(declared.has(m[2])).toBe(true);
-    }
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Property 13: copyFormats, gridText, and tableData LRU cache bounds
+// Property 11: copyFormats, gridText, and tableData LRU cache bounds
 // ---------------------------------------------------------------------------
 test("property: copyFormats, gridText, and tableData LRU respect bounds and edge cases", () => {
   const rng = makeRng(0xd00d);
