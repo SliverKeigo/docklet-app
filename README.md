@@ -34,7 +34,7 @@
 
 前往 [GitHub Releases](https://github.com/SliverKeigo/docklet-app/releases) 下载，或在应用内「设置 → 更新」手动检查并下载新版本。
 
-推送 `v*` 标签（如 `git tag -a v0.1.1 -m "Release v0.1.1" && git push origin v0.1.1`）或在 GitHub Actions 手动触发 **Release** 工作流，即可自动构建并发布以下平台的安装包与 `SHA256SUMS.txt`：
+推送 `v*` 标签（如 `git tag -a v0.2.0 -m "Release v0.2.0" && git push origin v0.2.0`）或在 GitHub Actions 手动触发 **Release** 工作流，即可自动构建并发布以下平台的安装包与 `SHA256SUMS.txt`：
 
 - **macOS Apple Silicon (`arm64`)**：`.dmg` 安装镜像 / `.zip`
 - **macOS Intel (`x86_64`)**：`.dmg` 安装镜像 / `.zip`
@@ -50,7 +50,7 @@ nsh test                  # 运行 Rust 单元测试与全部无头 UI / SQL 方
 nsh run --target macos    # 启动 macOS 桌面应用（也支持 windows / linux）
 ```
 
-刷新内置手动驱动目录（从各驱动 GitHub 最新 Release 读取 `driver.json` 与 SHA-256）：
+刷新内置手动驱动与扩展目录（从各仓库 GitHub 最新 Release 读取 `driver.json` / `extension.json` 与 SHA-256）：
 
 ```sh
 python3 scripts/update_registry.py

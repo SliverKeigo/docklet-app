@@ -7,7 +7,28 @@
       "description": "基于 Sugiyama 分层排版与正交避障走线的交互式 ER 关系图，支持导出 PNG / SVG / Markdown / Mermaid",
       "version": "0.1.0",
       "apiVersion": "0.1.0",
-      "packages": {}
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-er/releases/download/v0.1.0/docklet-ext-er-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "ce1b3b0dd72bbd77d2f5beb67e33f9a053af9e49b40329e6b6a6c31a73302e76",
+          "size": 247210
+        },
+        "darwin-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-er/releases/download/v0.1.0/docklet-ext-er-0.1.0-darwin-x64.tar.gz",
+          "sha256": "dfe05feff126ec6b2b9061650af7a82728b7c076c1a0d403d0caaa55bd1125ff",
+          "size": 259843
+        },
+        "linux-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-er/releases/download/v0.1.0/docklet-ext-er-0.1.0-linux-x64.tar.gz",
+          "sha256": "709cb384ca62d419ba9c6404c995ba600847d29ebbbdfc0ebab11442697ca081",
+          "size": 272871
+        },
+        "windows-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-er/releases/download/v0.1.0/docklet-ext-er-0.1.0-windows-x64.tar.gz",
+          "sha256": "5fb3139943eea3024a9aaef14372988fb42cb1e5e36cab9d433579a89fc90e56",
+          "size": 168841
+        }
+      }
     },
     {
       "repository": "SliverKeigo/docklet-ext-schema-diff",
@@ -16,7 +37,28 @@
       "description": "跨库或跨模式对比两张表的列与索引差异，并生成 Oracle / PostgreSQL / MySQL / SQLite 迁移 SQL",
       "version": "0.1.0",
       "apiVersion": "0.1.0",
-      "packages": {}
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.0/docklet-ext-schema-diff-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "bd9904a42adfc560f6c3989beee44c38a0da03c453bc89a1d6369101e00cc40a",
+          "size": 214488
+        },
+        "darwin-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.0/docklet-ext-schema-diff-0.1.0-darwin-x64.tar.gz",
+          "sha256": "632e274f3609dd367cff08578cde4ffea17def9617dc358655e76049f6da9020",
+          "size": 226045
+        },
+        "linux-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.0/docklet-ext-schema-diff-0.1.0-linux-x64.tar.gz",
+          "sha256": "63036c754a71e9db3e3675833087cb30467a2d4aaa58c01b3e88dfa6d13ed6cd",
+          "size": 233973
+        },
+        "windows-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.0/docklet-ext-schema-diff-0.1.0-windows-x64.tar.gz",
+          "sha256": "06a673329d65442fb9c4796f2b96984682fe3df696928e4bf2d86ca3449f8f5b",
+          "size": 135305
+        }
+      }
     }
   ]
 }

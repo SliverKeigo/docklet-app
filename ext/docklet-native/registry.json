@@ -6,28 +6,28 @@
       "kind": "oracle",
       "name": "Oracle",
       "description": "Oracle Database 10.2 至 23ai（纯 Go 实现，无需 Oracle Instant Client）",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "apiVersion": "0.1.2",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.7/docklet-driver-oracle-0.1.7-darwin-arm64.tar.gz",
-          "sha256": "41bd4d8bffb55ddcfd9469dafb66ac14d5a78a9138be8828a1fa0c1ca16d6810",
-          "size": 4834309
+          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-darwin-arm64.tar.gz",
+          "sha256": "1db050539ce5c58e5337240f6e69694321efc926b634e999ec5a901e63cc350d",
+          "size": 4852559
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.7/docklet-driver-oracle-0.1.7-darwin-x64.tar.gz",
-          "sha256": "8bde425f08aca3040c5bb639570104895022ac268230a190c09b4bc04f9a7caf",
-          "size": 4964827
+          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-darwin-x64.tar.gz",
+          "sha256": "614ee006bca86eabb05f0c005ab75276b8c92e5871378f6dedff9f3611143d10",
+          "size": 4979570
         },
         "windows-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.7/docklet-driver-oracle-0.1.7-windows-arm64.tar.gz",
-          "sha256": "ee144a9742b333f03d3e55c42329fe12196946d8cc7f6311d3d4c0ec05cf766b",
-          "size": 4672957
+          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-windows-arm64.tar.gz",
+          "sha256": "a6bb9cea32b3a951dbd77725f3f1b9d5b84b7bfc7e35cbb2ff88468af19d0d04",
+          "size": 4688861
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.7/docklet-driver-oracle-0.1.7-windows-x64.tar.gz",
-          "sha256": "fc0d6e8444e99a3ba572f7493e40eb8b76cacb36f95d0b56ce08b254432366db",
-          "size": 4988464
+          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-windows-x64.tar.gz",
+          "sha256": "e454ffb98cb90152cc1af04a779806df627481fc8aebb4e333c2d669d775c110",
+          "size": 5002811
         }
       }
     },
@@ -37,28 +37,28 @@
       "kind": "postgres",
       "name": "PostgreSQL",
       "description": "PostgreSQL 10 至 17（纯 Rust 实现，无需 libpq 客户端）",
-      "version": "0.1.1",
-      "apiVersion": "0.1.3",
+      "version": "0.1.2",
+      "apiVersion": "0.1.4",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.1/docklet-driver-postgres-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "27bb85cc5a9dee5d17e89209f32d652a0b1254d2802753baeeaa926d0b62127d",
-          "size": 975681
+          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "5ba3c1df9cefd2feb39cbf85093e5793646676656b37026f74974b87b9ea36ee",
+          "size": 986572
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.1/docklet-driver-postgres-0.1.1-darwin-x64.tar.gz",
-          "sha256": "5a2399abbc743430e6bad03cf7feee9185e59e87f5b42e87272f79bcd6299392",
-          "size": 1014935
+          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-darwin-x64.tar.gz",
+          "sha256": "86c529e5cb143b745f2fe9eab9ec4fc73620365f72368573d5c6f35fa2c7cc22",
+          "size": 1016211
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.1/docklet-driver-postgres-0.1.1-linux-x64.tar.gz",
-          "sha256": "8b683ef90464a67c21bd0a6d3416955331f62996c2756db52b051e2c9a32a461",
-          "size": 1073181
+          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-linux-x64.tar.gz",
+          "sha256": "969fa66f904d0cbaf77a4f29cbfa26ef8c0fb1f80a17907563bdf685e596d16b",
+          "size": 1078432
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.1/docklet-driver-postgres-0.1.1-windows-x64.tar.gz",
-          "sha256": "1d669a9407d27119876a41ed6586d7d7ed69c3ee216b06bddf697b71ea38a9b8",
-          "size": 889225
+          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-windows-x64.tar.gz",
+          "sha256": "a3f2509a8f1913d6d325917bbd9513f9f26b8c79a01ebc3d5679a1ca272158d0",
+          "size": 911208
         }
       }
     },
@@ -68,28 +68,28 @@
       "kind": "mysql",
       "name": "MySQL",
       "description": "MySQL 5.7 / 8.x 及 MariaDB（纯 Rust 实现，无需 libmysqlclient）",
-      "version": "0.1.1",
-      "apiVersion": "0.1.3",
+      "version": "0.1.2",
+      "apiVersion": "0.1.4",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.1/docklet-driver-mysql-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "69f06df4d172af559d49c79416248f35367b54cc175dcfd5ccb842422b185d09",
-          "size": 2798422
+          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "c87d5e88ba61169d2ffb422970eae53c802fe01cd2c76bf56ade8ac699be33ac",
+          "size": 2807879
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.1/docklet-driver-mysql-0.1.1-darwin-x64.tar.gz",
-          "sha256": "05d0ef1b03bf3be3a4730e65845e499f963590772dfa23f3d2da64cf0b5f4669",
-          "size": 3000861
+          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-darwin-x64.tar.gz",
+          "sha256": "f12f2d490c4e23fdd29bd68c648e3dfe0a72b2820187b96b98d9c21cc27cd369",
+          "size": 3008365
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.1/docklet-driver-mysql-0.1.1-linux-x64.tar.gz",
-          "sha256": "27d03a8b3e008ec492adb811b965f0ff81f7a721015fb6edeaacb8aa09136e7a",
-          "size": 3097621
+          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-linux-x64.tar.gz",
+          "sha256": "d39235d853c709ed0344be4b7716036955f8e7a9312218735c8988c9fc0c4a34",
+          "size": 3106348
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.1/docklet-driver-mysql-0.1.1-windows-x64.tar.gz",
-          "sha256": "57e85c15f6ff21578280cf6068be585ce86a534aaa87db0e45bbe519471a364b",
-          "size": 2655778
+          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-windows-x64.tar.gz",
+          "sha256": "d27302838cba16c73e8fa4d7563751d310dabfcb43ee65c324daf06caa9c1d5f",
+          "size": 2670504
         }
       }
     },
@@ -99,28 +99,28 @@
       "kind": "sqlite",
       "name": "SQLite",
       "description": "SQLite 3 本地数据库（内置 SQLite 引擎，无需额外依赖）",
-      "version": "0.1.0",
-      "apiVersion": "0.1.2",
+      "version": "0.1.1",
+      "apiVersion": "0.1.4",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.0/docklet-driver-sqlite-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "e391ca80cf1795c13e1b792f65637efd00e56051e0f1339f57a835b68702c512",
-          "size": 1348308
+          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "0e8c8b0e4aa2b871765e8f384fd1de1ae90b660e6ba367e97bd7b86ddaa54be5",
+          "size": 1363115
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.0/docklet-driver-sqlite-0.1.0-darwin-x64.tar.gz",
-          "sha256": "99c2e0f9ce90eefad252d74aecd6737a46d888a4d6454648e10d2bbe9dad8868",
-          "size": 1419243
+          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-darwin-x64.tar.gz",
+          "sha256": "81ec940f57b287cf308fac95405ccba9f81d259f2b319adef26209d3dd456429",
+          "size": 1429177
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.0/docklet-driver-sqlite-0.1.0-linux-x64.tar.gz",
-          "sha256": "67886e74b5d0a2dcca5a1c553a4613b7f112f93dcc1d5fa87b0dbfd0bfde058f",
-          "size": 1559672
+          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-linux-x64.tar.gz",
+          "sha256": "5c1a6d8ce52eea449fc79e33d068ca757ccdd7522bf480c765bed9212a5b79c5",
+          "size": 1574216
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.0/docklet-driver-sqlite-0.1.0-windows-x64.tar.gz",
-          "sha256": "4494715769c77b168d37cf2a5ab7840e1d79fe2b5905c9c1b68fee6259cb04d8",
-          "size": 1235726
+          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-windows-x64.tar.gz",
+          "sha256": "6ae6f84aca7807c095d1b6827e399095a80980262cdaa6772788b79ce9db8c9b",
+          "size": 1252882
         }
       }
     }
