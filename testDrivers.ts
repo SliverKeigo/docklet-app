@@ -24,15 +24,57 @@ export function oracleDriver(over: Partial<DriverInfo> = {}): DriverInfo {
 /** The driver ids `Drivers.installFromCatalog` downloaded across tests. */
 export const installedFromCatalog: string[] = [];
 
-/** `modules` with the health and `Drivers.*` stubbed over `installed`. */
+/** `modules` with the health, in-memory `Vault.*` defaults, and `Drivers.*` stubbed over `installed`. */
 export function withDrivers(modules: object, installed: DriverInfo[] = [oracleDriver()]): object {
   let list = installed;
+  const prefs: Record<string, string> = {};
+  const history: ({ id: number; sql?: string } & Record<string, unknown>)[] = [];
+  let nextHistoryId = 1;
+  const snippets: ({ id: number; name?: string; sql?: string } & Record<string, unknown>)[] = [];
+  let nextSnippetId = 1;
   const answer = () => JSON.stringify(list);
   const change = (id: string, f: (d: DriverInfo) => DriverInfo) => {
     list = list.map((d) => (d.id === id ? f(d) : d));
     return answer();
   };
   return {
+    // Isolate per-test Vault state in memory so no test touches the host's real `docklet.db`.
+    "Vault.getPreference": (key: string) => JSON.stringify(prefs[key] ?? null),
+    "Vault.setPreference": (key: string, value: string) => {
+      prefs[key] = value;
+      return "null";
+    },
+    "Vault.addHistory": (json: string) => {
+      history.unshift({ id: nextHistoryId++, ...(JSON.parse(json) as Record<string, unknown>) });
+      return "null";
+    },
+    "Vault.listHistory": (search: string, limit: number) => {
+      const q = search.trim().toLowerCase();
+      const filtered = q ? history.filter((h) => String(h.sql ?? "").toLowerCase().includes(q)) : history;
+      return JSON.stringify(filtered.slice(0, limit));
+    },
+    "Vault.clearHistory": () => {
+      history.length = 0;
+      return "null";
+    },
+    "Vault.listSnippets": (search: string) => {
+      const q = search.trim().toLowerCase();
+      return JSON.stringify(q ? snippets.filter((s) => `${s.name ?? ""} ${s.sql ?? ""}`.toLowerCase().includes(q)) : snippets);
+    },
+    "Vault.saveSnippet": (json: string) => {
+      const item = JSON.parse(json) as { id?: number } & Record<string, unknown>;
+      const id = item.id && item.id > 0 ? item.id : nextSnippetId++;
+      const saved = { ...item, id };
+      const idx = snippets.findIndex((s) => s.id === id);
+      if (idx >= 0) snippets[idx] = saved;
+      else snippets.unshift(saved);
+      return JSON.stringify(saved);
+    },
+    "Vault.deleteSnippet": (id: number) => {
+      const idx = snippets.findIndex((s) => s.id === id);
+      if (idx >= 0) snippets.splice(idx, 1);
+      return "null";
+    },
     // Synchronous exports take a value, which their stand-in returns at once.
     "Database.health": JSON.stringify({
         status: "ok",
