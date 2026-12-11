@@ -25,6 +25,7 @@ import {
   type RadiusPreset,
 } from "../state/appearance";
 import { setResultPageSize } from "../state/commands";
+import { sizeText } from "../sql/objects";
 import { errorText } from "../state/live";
 import { drivers as nativeDrivers, updater, type AppUpdateCheck, type AppUpdateProgress, type DownloadedAppUpdate } from "../state/native";
 import { driverRevision, forgetSessionsOf, resultPageSize, settingsOpen, status } from "../state/store";
@@ -112,15 +113,18 @@ async function download(entry: CatalogEntry) {
   }
 }
 
-/** Newer by dotted numbers. */
+/** Semver-aware newer check: strips leading `v` and build metadata, handles prereleases. */
 function newer(a: string, b: string) {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+  const split = (s: string) => {
+    const [core, pre = ""] = s.trim().replace(/^v/i, "").split("+")[0].split("-", 2);
+    return { nums: core.split(".").map((n) => Number(n) || 0), pre };
+  };
+  const pa = split(a), pb = split(b);
+  for (let i = 0; i < Math.max(pa.nums.length, pb.nums.length); i++) {
+    const d = (pa.nums[i] ?? 0) - (pb.nums[i] ?? 0);
     if (d) return d > 0;
   }
-  return false;
+  return (!pa.pre && !!pb.pre) || (!!pa.pre && !!pb.pre && pa.pre > pb.pre);
 }
 
 /** A section's rows on one card, hairlines between them. */
@@ -393,12 +397,26 @@ function GroupLabel(props: { title: string }) {
   return <Text class="pt-1 text-ui-xs font-medium text-muted-foreground">{props.title}</Text>;
 }
 
+const PREVIEW_SQL: [string, string][] = [
+  ["text-code-keyword", "SELECT"],
+  ["text-code-column", "id, name"],
+  ["text-code-keyword", "FROM"],
+  ["text-code-table", "orders"],
+  ["text-code-keyword", "WHERE"],
+  ["text-code-column", "status"],
+  ["text-foreground", "="],
+  ["text-code-string", "'ACTIVE'"],
+];
+
 function AppearancePreview() {
   const s = appearance;
-  const gStyle = () => ({
-    fontSize: gridFontSize(),
-    ...(gridFontFamily() ? { fontFamily: gridFontFamily()! } : {}),
-  });
+  const eStyle = () => ({ fontFamily: s().editorFont, fontSize: s().editorFontSize });
+  const gStyle = () => ({ fontSize: gridFontSize(), ...(gridFontFamily() ? { fontFamily: gridFontFamily()! } : {}) });
+  const rows: { id: string; name: string; note: string; header?: boolean; odd?: boolean; isNull?: boolean }[] = [
+    { id: "ID", name: "NAME", note: "NOTE", header: true },
+    { id: "1001", name: "Docklet Pro", note: "已启用" },
+    { id: "1002", name: "Analytics DB", note: nullDisplayText(), odd: true, isNull: true },
+  ];
   return (
     <Group>
       <View class="px-3.5 py-2.5 gap-2 bg-background">
@@ -415,40 +433,21 @@ function AppearancePreview() {
         </View>
         <View class="px-3 py-2 rounded-(--radius) border border-border bg-muted/40">
           <View class="flex-row flex-wrap items-center gap-1">
-            {s().editorLineNumbers ? (
-              <Text class="pr-2 text-muted-foreground" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>
-                1
-              </Text>
-            ) : null}
-            <Text class="text-code-keyword" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>SELECT</Text>
-            <Text class="text-code-column" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>id, name</Text>
-            <Text class="text-code-keyword" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>FROM</Text>
-            <Text class="text-code-table" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>orders</Text>
-            <Text class="text-code-keyword" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>WHERE</Text>
-            <Text class="text-code-column" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>status</Text>
-            <Text class="text-foreground" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>=</Text>
-            <Text class="text-code-string" style={{ fontFamily: s().editorFont, fontSize: s().editorFontSize }}>'ACTIVE'</Text>
+            {s().editorLineNumbers ? <Text class="pr-2 text-muted-foreground" style={eStyle()}>1</Text> : null}
+            {PREVIEW_SQL.map(([cls, word]) => <Text class={cls} style={eStyle()}>{word}</Text>)}
           </View>
         </View>
         <View class="rounded-(--radius) border border-border overflow-hidden">
-          <View class="flex-row items-center bg-muted/75 border-b border-border px-2.5" style={{ height: gridRowHeight() }}>
-            <Text class="w-16 font-medium text-foreground" style={gStyle()}>ID</Text>
-            <Text class="flex-1 font-medium text-foreground" style={gStyle()}>NAME</Text>
-            <Text class="w-24 font-medium text-foreground" style={gStyle()}>NOTE</Text>
-          </View>
-          <View class="flex-row items-center bg-background border-b border-border/40 px-2.5" style={{ height: gridRowHeight() }}>
-            <Text class="w-16 font-mono text-foreground" style={gStyle()}>1001</Text>
-            <Text class="flex-1 text-foreground" style={gStyle()}>Docklet Pro</Text>
-            <Text class="w-24 text-foreground" style={gStyle()}>已启用</Text>
-          </View>
-          <View
-            class={`flex-row items-center px-2.5 ${s().gridStripe ? "bg-muted/25" : "bg-background"}`}
-            style={{ height: gridRowHeight() }}
-          >
-            <Text class="w-16 font-mono text-foreground" style={gStyle()}>1002</Text>
-            <Text class="flex-1 text-foreground" style={gStyle()}>Analytics DB</Text>
-            <Text class="w-24 text-muted-foreground italic" style={gStyle()}>{nullDisplayText()}</Text>
-          </View>
+          {rows.map((r) => (
+            <View
+              class={`flex-row items-center px-2.5 ${r.header ? "bg-muted/75 border-b border-border" : r.odd && s().gridStripe ? "bg-muted/25" : "bg-background"} ${!r.header && !r.odd ? "border-b border-border/40" : ""}`}
+              style={{ height: gridRowHeight() }}
+            >
+              <Text class={`w-16 ${r.header ? "font-medium" : "font-mono"} text-foreground`} style={gStyle()}>{r.id}</Text>
+              <Text class={`flex-1 ${r.header ? "font-medium" : ""} text-foreground`} style={gStyle()}>{r.name}</Text>
+              <Text class={`w-24 ${r.header ? "font-medium text-foreground" : r.isNull ? "text-muted-foreground italic" : "text-foreground"}`} style={gStyle()}>{r.note}</Text>
+            </View>
+          ))}
         </View>
       </View>
     </Group>
@@ -458,39 +457,30 @@ function AppearancePreview() {
 function AppearanceSection() {
   const s = appearance;
   const isDefault = () => JSON.stringify(s()) === JSON.stringify(DEFAULT_APPEARANCE);
+  const seg = <T extends string>(label: string, a11y: string, value: T, options: { value: T; label: string }[], onChange: (v: T) => void, detail?: string, first?: boolean) => (
+    <SettingRow label={label} detail={detail} first={first}>
+      <Segmented<T> label={a11y} value={value} options={options} onChange={onChange} />
+    </SettingRow>
+  );
+  const sel = (label: string, value: string, items: { value: string; title: string }[], onChange: (v: string) => void, detail?: string, first?: boolean) => (
+    <SettingRow label={label} detail={detail} first={first}>
+      <View class="w-48"><SelectField label={label} value={value} items={items} onChange={onChange} /></View>
+    </SettingRow>
+  );
+  const toggle = (label: string, a11y: string, checked: boolean, onChange: (v: boolean) => void, detail?: string) => (
+    <SettingRow label={label} detail={detail}><SwitchField label={a11y} checked={checked} onChange={onChange} /></SettingRow>
+  );
 
   return (
     <View class="gap-3">
       <SectionTitle title="外观">
-        <Button
-          label="恢复默认外观"
-          icon="undo"
-          variant="ghost"
-          size="sm"
-          disabled={isDefault()}
-          onPress={() => {
-            resetAppearance();
-            status.set("已恢复默认外观");
-          }}
-        />
+        <Button label="恢复默认外观" icon="undo" variant="ghost" size="sm" disabled={isDefault()} onPress={() => { resetAppearance(); status.set("已恢复默认外观"); }} />
       </SectionTitle>
-
       <AppearancePreview />
 
       <GroupLabel title="主题与色彩" />
       <Group>
-        <SettingRow label="配色模式" detail="跟随系统自动切换浅色/深色，或手动固定" first>
-          <Segmented<ColorMode>
-            label="配色模式"
-            value={s().colorMode}
-            options={[
-              { value: "system", label: "跟随系统" },
-              { value: "light", label: "浅色" },
-              { value: "dark", label: "深色" },
-            ]}
-            onChange={(colorMode) => updateAppearance({ colorMode })}
-          />
-        </SettingRow>
+        {seg<ColorMode>("配色模式", "配色模式", s().colorMode, [{ value: "system", label: "跟随系统" }, { value: "light", label: "浅色" }, { value: "dark", label: "深色" }], (colorMode) => updateAppearance({ colorMode }), "跟随系统自动切换浅色/深色，或手动固定", true)}
         <View class="px-4 py-3 gap-2 border-t border-border">
           <Text class="text-ui text-foreground">主题风格</Text>
           <View class="flex-row flex-wrap gap-2">
@@ -499,15 +489,11 @@ function AppearanceSection() {
               return (
                 <BaseButton
                   accessibilityLabel={`主题 ${preset.name}`}
-                  class={`w-[100px] p-2 gap-1.5 rounded-(--radius) border transition-colors duration-100 ${
-                    active() ? "border-signal bg-signal/8" : "border-border bg-background hover:bg-accent/50"
-                  }`}
+                  class={`w-[100px] p-2 gap-1.5 rounded-(--radius) border transition-colors duration-100 ${active() ? "border-signal bg-signal/8" : "border-border bg-background hover:bg-accent/50"}`}
                   onPress={() => updateAppearance({ themePreset: preset.id })}
                 >
                   <View class="flex-row h-4 rounded overflow-hidden border border-border/60">
-                    <View class="flex-1" style={{ backgroundColor: preset.swatches[0] }} />
-                    <View class="flex-1" style={{ backgroundColor: preset.swatches[1] }} />
-                    <View class="flex-1" style={{ backgroundColor: preset.swatches[2] }} />
+                    {preset.swatches.slice(0, 3).map((bg) => <View class="flex-1" style={{ backgroundColor: bg }} />)}
                     <View class="w-3" style={{ backgroundColor: preset.swatches[3] }} />
                   </View>
                   <Text class={`text-ui-xs ${active() ? "font-semibold text-signal" : "font-medium text-foreground"}`}>{preset.name}</Text>
@@ -518,180 +504,54 @@ function AppearanceSection() {
         </View>
         <SettingRow label="强调色" detail="按钮、选中状态与高亮边框的主色调">
           <View class="flex-row items-center gap-1.5">
-            {ACCENT_OPTIONS.map((opt) => {
-              const active = () => s().accent === opt.id;
-              return (
-                <BaseButton
-                  accessibilityLabel={`强调色 ${opt.label}`}
-                  class={`w-6 h-6 items-center justify-center rounded-full border-2 transition-colors duration-100 ${
-                    active() ? "border-foreground" : "border-transparent hover:border-border"
-                  }`}
-                  onPress={() => updateAppearance({ accent: opt.id })}
-                >
-                  <View class="w-4 h-4 rounded-full items-center justify-center" style={{ backgroundColor: opt.light }}>
-                    {opt.id === "theme" ? <View class="w-1.5 h-1.5 rounded-full bg-white" /> : null}
-                  </View>
-                </BaseButton>
-              );
-            })}
+            {ACCENT_OPTIONS.map((opt) => (
+              <BaseButton
+                accessibilityLabel={`强调色 ${opt.label}`}
+                class={`w-6 h-6 items-center justify-center rounded-full border-2 transition-colors duration-100 ${s().accent === opt.id ? "border-foreground" : "border-transparent hover:border-border"}`}
+                onPress={() => updateAppearance({ accent: opt.id })}
+              >
+                <View class="w-4 h-4 rounded-full items-center justify-center" style={{ backgroundColor: opt.light }}>
+                  {opt.id === "theme" ? <View class="w-1.5 h-1.5 rounded-full bg-white" /> : null}
+                </View>
+              </BaseButton>
+            ))}
           </View>
         </SettingRow>
-        <SettingRow label="界面圆角" detail="按钮、输入框与弹窗卡片的圆角大小">
-          <Segmented<RadiusPreset>
-            label="界面圆角"
-            value={s().radius}
-            options={[
-              { value: "sharp", label: "方正" },
-              { value: "normal", label: "标准" },
-              { value: "rounded", label: "圆润" },
-            ]}
-            onChange={(radius) => updateAppearance({ radius })}
-          />
-        </SettingRow>
-        <SettingRow label="界面字体" detail="侧边栏、菜单与按钮使用的正文无衬线字体">
-          <View class="w-48">
-            <SelectField
-              label="界面字体"
-              value={s().uiFont}
-              items={UI_FONT_OPTIONS}
-              onChange={(uiFont) => updateAppearance({ uiFont })}
-            />
-          </View>
-        </SettingRow>
+        {seg<RadiusPreset>("界面圆角", "界面圆角", s().radius, [{ value: "sharp", label: "方正" }, { value: "normal", label: "标准" }, { value: "rounded", label: "圆润" }], (radius) => updateAppearance({ radius }), "按钮、输入框与弹窗卡片的圆角大小")}
+        {sel("界面字体", s().uiFont, UI_FONT_OPTIONS, (uiFont) => updateAppearance({ uiFont }), "侧边栏、菜单与按钮使用的正文无衬线字体")}
       </Group>
 
       <GroupLabel title="SQL 编辑器" />
       <Group>
-        <SettingRow label="编辑器字体" detail="SQL 编辑器、DDL 与代码片段使用的等宽字体" first>
-          <View class="w-48">
-            <SelectField
-              label="编辑器字体"
-              value={s().editorFont}
-              items={EDITOR_FONT_OPTIONS}
-              onChange={(editorFont) => updateAppearance({ editorFont })}
-            />
-          </View>
-        </SettingRow>
+        {sel("编辑器字体", s().editorFont, EDITOR_FONT_OPTIONS, (editorFont) => updateAppearance({ editorFont }), "SQL 编辑器、DDL 与代码片段使用的等宽字体", true)}
         <SettingRow label="编辑器字号" detail="默认 13 px，实时生效">
-          <SizeStepper
-            label="编辑器字号"
-            value={s().editorFontSize}
-            min={11}
-            max={20}
-            onChange={(editorFontSize) => updateAppearance({ editorFontSize })}
-          />
+          <SizeStepper label="编辑器字号" value={s().editorFontSize} min={11} max={20} onChange={(editorFontSize) => updateAppearance({ editorFontSize })} />
         </SettingRow>
-        <SettingRow label="行高间距">
-          <Segmented<EditorLineHeight>
-            label="编辑器行高"
-            value={s().editorLineHeight}
-            options={[
-              { value: "compact", label: "紧凑" },
-              { value: "normal", label: "标准" },
-              { value: "relaxed", label: "宽松" },
-            ]}
-            onChange={(editorLineHeight) => updateAppearance({ editorLineHeight })}
-          />
-        </SettingRow>
-        <SettingRow label="制表符缩进">
-          <Segmented<string>
-            label="制表符缩进"
-            value={String(s().editorTabSize)}
-            options={[
-              { value: "2", label: "2 空格" },
-              { value: "4", label: "4 空格" },
-            ]}
-            onChange={(v) => updateAppearance({ editorTabSize: v === "4" ? 4 : 2 })}
-          />
-        </SettingRow>
-        <SettingRow label="显示行号">
-          <SwitchField
-            label="编辑器显示行号"
-            checked={s().editorLineNumbers}
-            onChange={(editorLineNumbers) => updateAppearance({ editorLineNumbers })}
-          />
-        </SettingRow>
-        <SettingRow label="高亮当前行">
-          <SwitchField
-            label="编辑器高亮当前行"
-            checked={s().editorActiveLine}
-            onChange={(editorActiveLine) => updateAppearance({ editorActiveLine })}
-          />
-        </SettingRow>
-        <SettingRow label="自动换行" detail="长 SQL 超出编辑器宽度时自动折行显示">
-          <SwitchField
-            label="编辑器自动换行"
-            checked={s().editorSoftWrap}
-            onChange={(editorSoftWrap) => updateAppearance({ editorSoftWrap })}
-          />
-        </SettingRow>
+        {seg<EditorLineHeight>("行高间距", "编辑器行高", s().editorLineHeight, [{ value: "compact", label: "紧凑" }, { value: "normal", label: "标准" }, { value: "relaxed", label: "宽松" }], (editorLineHeight) => updateAppearance({ editorLineHeight }))}
+        {seg<string>("制表符缩进", "制表符缩进", String(s().editorTabSize), [{ value: "2", label: "2 空格" }, { value: "4", label: "4 空格" }], (v) => updateAppearance({ editorTabSize: v === "4" ? 4 : 2 }))}
+        {toggle("显示行号", "编辑器显示行号", s().editorLineNumbers, (editorLineNumbers) => updateAppearance({ editorLineNumbers }))}
+        {toggle("高亮当前行", "编辑器高亮当前行", s().editorActiveLine, (editorActiveLine) => updateAppearance({ editorActiveLine }))}
+        {toggle("自动换行", "编辑器自动换行", s().editorSoftWrap, (editorSoftWrap) => updateAppearance({ editorSoftWrap }), "长 SQL 超出编辑器宽度时自动折行显示")}
       </Group>
 
       <GroupLabel title="数据表格" />
       <Group>
-        <SettingRow label="表格字体" detail="表数据与查询结果网格使用的字体" first>
-          <View class="w-48">
-            <SelectField
-              label="表格字体"
-              value={s().gridFont}
-              items={GRID_FONT_OPTIONS}
-              onChange={(gridFont) => updateAppearance({ gridFont })}
-            />
-          </View>
-        </SettingRow>
+        {sel("表格字体", s().gridFont, GRID_FONT_OPTIONS, (gridFont) => updateAppearance({ gridFont }), "表数据与查询结果网格使用的字体", true)}
         <SettingRow label="表格字号" detail="默认 13 px，同步调整行高">
-          <SizeStepper
-            label="表格字号"
-            value={s().gridFontSize}
-            min={11}
-            max={18}
-            onChange={(gridFontSize) => updateAppearance({ gridFontSize })}
-          />
+          <SizeStepper label="表格字号" value={s().gridFontSize} min={11} max={18} onChange={(gridFontSize) => updateAppearance({ gridFontSize })} />
         </SettingRow>
-        <SettingRow label="行高密度" detail="紧凑适合浏览大量数据，宽松更易阅读">
-          <Segmented<GridDensity>
-            label="表格行高密度"
-            value={s().gridDensity}
-            options={[
-              { value: "compact", label: "紧凑" },
-              { value: "comfortable", label: "标准" },
-              { value: "spacious", label: "宽松" },
-            ]}
-            onChange={(gridDensity) => updateAppearance({ gridDensity })}
-          />
-        </SettingRow>
-        <SettingRow label="斑马纹交替行" detail="隔行显示浅色底纹，便于横向对齐长记录">
-          <SwitchField
-            label="表格斑马纹"
-            checked={s().gridStripe}
-            onChange={(gridStripe) => updateAppearance({ gridStripe })}
-          />
-        </SettingRow>
-        <SettingRow label="NULL 值显示" detail="单元格为空值时的占位文案">
-          <Segmented<NullDisplay>
-            label="NULL 值显示"
-            value={s().nullDisplay}
-            options={[
-              { value: "NULL", label: "NULL" },
-              { value: "(null)", label: "(null)" },
-              { value: "∅", label: "∅" },
-            ]}
-            onChange={(nullDisplay) => updateAppearance({ nullDisplay })}
-          />
-        </SettingRow>
+        {seg<GridDensity>("行高密度", "表格行高密度", s().gridDensity, [{ value: "compact", label: "紧凑" }, { value: "comfortable", label: "标准" }, { value: "spacious", label: "宽松" }], (gridDensity) => updateAppearance({ gridDensity }), "紧凑适合浏览大量数据，宽松更易阅读")}
+        {toggle("斑马纹交替行", "表格斑马纹", s().gridStripe, (gridStripe) => updateAppearance({ gridStripe }), "隔行显示浅色底纹，便于横向对齐长记录")}
+        {seg<NullDisplay>("NULL 值显示", "NULL 值显示", s().nullDisplay, [{ value: "NULL", label: "NULL" }, { value: "(null)", label: "(null)" }, { value: "∅", label: "∅" }], (nullDisplay) => updateAppearance({ nullDisplay }), "单元格为空值时的占位文案")}
       </Group>
     </View>
   );
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
-}
+const formatBytes = sizeText;
 
 function UpdateSection() {
-  const currentVersion = appInfo().version ?? "0.1.1";
+  const currentVersion = appInfo().version ?? "0.1.2";
   const checking = signal(false);
   const result = signal<AppUpdateCheck | null>(null);
   const checkError = signal<string | null>(null);
@@ -904,22 +764,13 @@ export function SettingsDialog() {
     <Panel label="设置" title="设置" width="xl" height="h-[580px]" closeButton onClose={close}>
       <View class="flex-1 flex-row border-t border-border">
         <View class="w-36 gap-0.5 p-2 border-r border-border bg-sidebar">
-          <NavItem icon="database" label="驱动" selected={section() === "drivers"} onPress={() => section.set("drivers")} />
-          <NavItem icon="sun" label="外观" selected={section() === "appearance"} onPress={() => section.set("appearance")} />
-          <NavItem icon="settings" label="通用" selected={section() === "general"} onPress={() => section.set("general")} />
-          <NavItem icon="download" label="更新" selected={section() === "update"} onPress={() => section.set("update")} />
+          {([["drivers", "database", "驱动"], ["appearance", "sun", "外观"], ["general", "settings", "通用"], ["update", "download", "更新"]] as [Section, IconName, string][]).map(([id, icon, label]) => (
+            <NavItem icon={icon} label={label} selected={section() === id} onPress={() => section.set(id)} />
+          ))}
         </View>
         <Scroll class="flex-1">
           <View class="px-6 py-5">
-            {section() === "drivers" ? (
-              <DriversSection />
-            ) : section() === "appearance" ? (
-              <AppearanceSection />
-            ) : section() === "update" ? (
-              <UpdateSection />
-            ) : (
-              <GeneralSection />
-            )}
+            {section() === "drivers" ? <DriversSection /> : section() === "appearance" ? <AppearanceSection /> : section() === "update" ? <UpdateSection /> : <GeneralSection />}
           </View>
         </Scroll>
       </View>

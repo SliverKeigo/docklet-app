@@ -35,7 +35,7 @@ export function autoMapping(columns: ColumnInfo[], titles: string[], headerRow: 
 }
 
 const pad = (n: string) => n.padStart(2, "0");
-const LOOSE_DATE = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?)?$/;
+const LOOSE_DATE = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /** A cell as it goes in a column: dates as 2005-01-31 13:45:00, blanks as null. */
 export function cellText(cell: Cell, column: ColumnInfo): Typed {
@@ -75,6 +75,7 @@ export function insertRows(
   rows: Typed[][],
   dialect: DatabaseKind = "oracle",
 ): string {
+  if (!rows.length || !columns.length) return "";
   const target = qualifyTable(schema, table, dialect);
   const cols = columns.map((c) => quoteIdentifier(c.name, dialect)).join(", ");
   const tuple = (row: Typed[]) => `(${row.map((text, i) => typedLiteral(text, columns[i].dataType, dialect)).join(", ")})`;

@@ -1,6 +1,5 @@
-// The data view's source: a page of a table's rows and, when needed, the
-// matching row count (fetched asynchronously so rows appear without waiting
-// for a full-table COUNT(*)).
+// Table page fetcher with generation-guarded LRU cache (prevents stale prefetch
+// writes after edit/rollback invalidation) and exact total-row calculation.
 import { buildCountSql, buildSelectSql, type TableQuery } from "../sql/select";
 import { execute } from "./live";
 import { connectionKindOf } from "./store";
@@ -9,22 +8,19 @@ import type { ColumnInfo, QueryColumn, Value } from "../types/database";
 export interface TablePage {
   columns: QueryColumn[];
   rows: Value[][];
-  /** Rows matching the filters, before paging; null while being counted. */
   total: number | null;
-  /** Whether at least one more row exists past this page. */
   hasMore: boolean;
   offset: number;
 }
 
-/** Small LRU cache so switching tabs or flipping to prefetched pages renders in 0 ms. */
 const PAGE_CACHE_MAX = 32;
 const pageCache = new Map<string, TablePage>();
 const inflightPrefetch = new Set<string>();
+let cacheGeneration = 0;
 
 export function getCachedPage(key: string): TablePage | null {
   const hit = pageCache.get(key);
   if (!hit) return null;
-  // Refresh LRU order.
   pageCache.delete(key);
   pageCache.set(key, hit);
   return hit;
@@ -40,21 +36,21 @@ export function setCachedPage(key: string, page: TablePage) {
 }
 
 export function clearTablePageCache(connectionId?: string) {
+  cacheGeneration++;
   if (!connectionId) {
     pageCache.clear();
     inflightPrefetch.clear();
     return;
   }
-  const needle = JSON.stringify(connectionId);
+  const prefix = `[${JSON.stringify(connectionId)},`;
   for (const key of [...pageCache.keys()]) {
-    if (key.includes(needle)) pageCache.delete(key);
+    if (key.startsWith(prefix)) pageCache.delete(key);
   }
   for (const key of [...inflightPrefetch]) {
-    if (key.includes(needle)) inflightPrefetch.delete(key);
+    if (key.startsWith(prefix)) inflightPrefetch.delete(key);
   }
 }
 
-/** Silently prefetches the next page into `pageCache` so clicking Next renders in 0 ms. */
 export function prefetchLivePage(
   cacheKey: string,
   connectionId: string,
@@ -65,18 +61,17 @@ export function prefetchLivePage(
   knownTotal: number | null,
 ) {
   if (pageCache.has(cacheKey) || inflightPrefetch.has(cacheKey)) return;
+  const gen = cacheGeneration;
   inflightPrefetch.add(cacheKey);
   fetchLivePage(connectionId, schema, table, columns, query, knownTotal)
-    .then((page) => setCachedPage(cacheKey, page))
+    .then((page) => {
+      // Discard stale prefetch if a commit, edit, rollback, or disconnect invalidated the cache.
+      if (gen === cacheGeneration) setCachedPage(cacheKey, page);
+    })
     .catch(() => {})
     .finally(() => inflightPrefetch.delete(cacheKey));
 }
 
-/**
- * Fetches one page of `schema.table` (requesting `pageSize + 1` rows to know
- * immediately whether another page exists). When all matching rows fit on or
- * end on this page, `total` is exact with no separate COUNT(*).
- */
 export async function fetchLivePage(
   connectionId: string,
   schema: string,
@@ -90,14 +85,14 @@ export async function fetchLivePage(
   const result = await execute(connectionId, buildSelectSql(schema, table, columns, query, true, probe, dialect), {
     maxRows: query.pageSize + probe,
   });
-  const offset = query.page * query.pageSize;
+  const offset = Math.max(0, Math.trunc(query.page)) * Math.max(1, Math.trunc(query.pageSize));
   const hasMore = probe ? result.rows.length > query.pageSize : offset + result.rows.length < knownTotal!;
   const rows = result.rows.length > query.pageSize ? result.rows.slice(0, query.pageSize) : result.rows;
-  const total = probe && !hasMore ? offset + rows.length : knownTotal;
+  // Only infer exact total when rows fit on this page (never fabricate total=offset for empty past-end page).
+  const total = probe && !hasMore && (rows.length > 0 || offset === 0) ? offset + rows.length : knownTotal;
   return { columns: result.columns, rows, total, hasMore, offset };
 }
 
-/** Counts every row matching `query`'s filters (runs in the background). */
 export async function fetchLiveCount(
   connectionId: string,
   schema: string,

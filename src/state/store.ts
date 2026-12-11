@@ -4,13 +4,14 @@ import { computed, signal } from "nsh";
 import type { ConnectionEnvironment, ObjectNode, QueryRun, SavedConnection } from "../types/app";
 import { restoreWorkspace, scheduleWorkspaceSave } from "./session";
 import type { ColumnInfo, DatabaseKind } from "../types/database";
-import { modifiedParts, storedName, type StructureChange } from "../sql/ddl";
+import { modifiedParts, qualifyTable, storedName, type StructureChange } from "../sql/ddl";
 import { type DataEdits, editCount, noEdits } from "../sql/edits";
+import { computeLineStarts, tokenize } from "../sql/highlight";
 import { defaultTableQuery, type Filter, type TableQuery } from "../sql/select";
 import type { Catalog } from "../sql/complete";
 import { offsetOf, splitStatements, statementAt } from "../sql/statements";
 import { cachedColumns, cachedDetails, schemaRoutineCache, closeSession, defaultSchemaOf, driverRevision, ensureColumns, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "./live";
-import { vault } from "./native";
+import { native, vault } from "./native";
 
 export interface TableRef {
   schema: string;
@@ -55,7 +56,7 @@ function tabFields() {
 }
 
 export const connections = signal<SavedConnection[]>([]);
-export const selectedConnectionId = signal<string | null>(null);
+const selectedConnectionId = signal<string | null>(null);
 export const selectedNodeId = signal<string | null>(null);
 export const filter = signal("");
 /** Filters the sidebar connection list by environment tag (`"all"` shows every connection). */
@@ -104,9 +105,6 @@ export const tabs = signal<QueryTab[]>([firstTab]);
 /** `null` once every tab is closed. */
 export const activeTabId = signal<string | null>(firstTab.id);
 
-export const selectedConnection = computed(
-  () => connections().find((c) => c.id === selectedConnectionId()) ?? null,
-);
 export const activeTab = computed(() => tabs().find((t) => t.id === activeTabId()) ?? null);
 
 /** The database engine kind of a saved connection, defaulting to `"oracle"`. */
@@ -168,8 +166,23 @@ export const activeQuerySql = computed(() => {
 });
 /** Whether the active query tab has non-whitespace SQL (flips only on empty <-> non-empty). */
 export const hasActiveQuerySql = computed(() => activeQuerySql().trim().length > 0);
-/** Parsed statements of the active query tab, shared by the editor and query bar. */
-export const queryStatements = computed(() => splitStatements(activeQuerySql()));
+/** Shared single-pass lexer tokens & line starts for the active SQL tab. */
+export const activeSqlTokens = computed(() => tokenize(activeQuerySql()));
+export const activeSqlLineStarts = computed(() => computeLineStarts(activeQuerySql()));
+/** Parsed statements of the active query tab, reusing `activeSqlTokens`. */
+export const queryStatements = computed(() => splitStatements(activeQuerySql(), activeSqlTokens()));
+/** Index of the statement containing the caret (shared by SqlEditor and QueryBar). */
+export const activeStatementIndex = computed(() => {
+  const list = queryStatements();
+  if (list.length < 2) return 0;
+  const offset = offsetOf(activeQuerySql(), cursor(), activeSqlLineStarts());
+  let index = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].start <= offset) index = i;
+    else break;
+  }
+  return index;
+});
 /** Memoized completion/highlight catalog for the active query tab's connection. */
 export const activeCatalog = computed(() => catalogOf(queryTab()?.connectionId ?? null));
 export const activeConnection = computed(
@@ -277,19 +290,22 @@ export const sidebarTree = computed<ObjectNode[]>(() => {
   }));
 });
 
-/** Every table and view read so far, for quick open: the tree without its filter. */
+/** Every table and view read so far, iterated directly from `schemaObjects` without building tree nodes. */
 export const openableObjects = computed(() => {
   const out: { id: string; label: string; group: string; view: boolean }[] = [];
+  const lists = schemaLists();
+  const objs = schemaObjects();
   for (const connection of connections()) {
-    const nodes = liveChildren(connection, "");
-    const walk = (list: ObjectNode[]) => {
-      for (const node of list) {
-        if (node.children) walk(node.children);
-        const object = objectOfNode(node.id);
-        if (object) out.push({ id: node.id, label: object.name, group: `${connection.name} · ${object.schema}`, view: object.view });
-      }
-    };
-    walk(nodes);
+    const list = lists[connection.id];
+    if (!list || list.state !== "ready") continue;
+    const base = connectionNodeId(connection.id);
+    for (const schema of visibleSchemas(connection, list.value)) {
+      const loaded = objs[`${connection.id}/${schema}`];
+      if (!loaded || loaded.state !== "ready") continue;
+      const group = `${connection.name} · ${schema}`;
+      for (const name of loaded.value.tables) out.push({ id: `${base}/${schema}.table.${name}`, label: name, group, view: false });
+      for (const name of loaded.value.views) out.push({ id: `${base}/${schema}.view.${name}`, label: name, group, view: true });
+    }
   }
   return out;
 });
@@ -446,7 +462,8 @@ export function newQueryTab(sql = "", title?: string, connectionId?: string | nu
 export function openObject(nodeId: string) {
   const object = objectOfNode(nodeId);
   if (!object) return;
-  newQueryTab(`SELECT *\nFROM ${object.schema}.${object.name}`, `${object.name} 查询`, connectionOfNode(nodeId));
+  const connId = connectionOfNode(nodeId);
+  newQueryTab(`SELECT *\nFROM ${qualifyTable(object.schema, object.name, connectionKindOf(connId))}`, `${object.name} 查询`, connId);
 }
 
 /** Opens (or brings back) the tab of the table or view of `nodeId`, on `pane`. */
@@ -565,12 +582,22 @@ const changedName = (change: StructureChange) =>
  * column twice keeps one modification, dropping it forgets its modification,
  * and a modification that changes nothing is no change.
  */
+function releaseTabResults(tab: QueryTab | undefined) {
+  const run = tab?.run;
+  if (!run) return;
+  const ids = new Set<string>();
+  if (run.result?.queryId) ids.add(run.result.queryId);
+  for (const item of run.results ?? []) if (item.result.queryId) ids.add(item.result.queryId);
+  for (const qid of ids) native.releaseResult(qid);
+}
+
 export function stageChange(tabId: string, change: StructureChange, replacing?: StructureChange) {
   const tab = tabs().find((t) => t.id === tabId);
   if (!tab) return;
+  const dialect = connectionKindOf(tab.connectionId);
   const name = replacing ? changedName(replacing) : changedName(change);
   const kept = tab.changes.filter((c) => c !== replacing && !(c.kind !== "add" && change.kind !== "add" && c.original.name === name));
-  const noop = change.kind === "modify" && !Object.values(modifiedParts(change.original, change.column)).some(Boolean);
+  const noop = change.kind === "modify" && !Object.values(modifiedParts(change.original, change.column, dialect)).some(Boolean);
   updateTab(tabId, { changes: noop ? kept : [...kept, change] });
 }
 
@@ -586,6 +613,8 @@ export function clearChanges(tabId: string) {
 export function closeTab(id: string) {
   const list = tabs();
   const index = list.findIndex((t) => t.id === id);
+  if (index < 0) return;
+  releaseTabResults(list[index]);
   const rest = list.filter((t) => t.id !== id);
   sqlSignals.delete(id);
   tabs.set(rest);
@@ -596,21 +625,26 @@ export function closeTab(id: string) {
   scheduleWorkspaceSave();
 }
 
-/** Closes every tab but `id`, keeping those with unapplied changes. */
 export function closeOtherTabs(id: string) {
   closeTabsWhere((t) => t.id !== id, id);
 }
 
-/** Closes the tabs after `id`, keeping those with unapplied changes. */
 export function closeTabsAfter(id: string) {
-  closeTabsWhere((_, i, list) => i > list.findIndex((x) => x.id === id), id);
+  const idx = tabs().findIndex((x) => x.id === id);
+  if (idx < 0) return;
+  closeTabsWhere((_, i) => i > idx, id);
 }
 
 function closeTabsWhere(close: (tab: QueryTab, index: number, list: QueryTab[]) => boolean, keep: string) {
   const list = tabs();
   const kept = list.filter((t, i) => !close(t, i, list) || unsavedCount(t) > 0);
   const keptIds = new Set(kept.map((t) => t.id));
-  for (const t of list) if (!keptIds.has(t.id)) sqlSignals.delete(t.id);
+  for (const t of list) {
+    if (!keptIds.has(t.id)) {
+      releaseTabResults(t);
+      sqlSignals.delete(t.id);
+    }
+  }
   const held = kept.filter((t) => unsavedCount(t) > 0 && close(t, list.indexOf(t), list)).length;
   tabs.set(kept);
   if (!kept.some((t) => t.id === activeTabId())) activeTabId.set(keep);
@@ -618,8 +652,8 @@ function closeTabsWhere(close: (tab: QueryTab, index: number, list: QueryTab[]) 
   scheduleWorkspaceSave();
 }
 
-/** The connection a query tab runs against. */
 export function setTabConnection(tabId: string, connectionId: string) {
+  releaseTabResults(tabs().find((t) => t.id === tabId));
   updateTab(tabId, { connectionId, run: null });
 }
 

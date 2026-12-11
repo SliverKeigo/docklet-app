@@ -21,8 +21,8 @@ export function oracleDriver(over: Partial<DriverInfo> = {}): DriverInfo {
   };
 }
 
-/** The kinds `Drivers.ensure` downloaded a driver for, across tests. */
-export const ensured: string[] = [];
+/** The driver ids `Drivers.installFromCatalog` downloaded across tests. */
+export const installedFromCatalog: string[] = [];
 
 /** `modules` with the health and `Drivers.*` stubbed over `installed`. */
 export function withDrivers(modules: object, installed: DriverInfo[] = [oracleDriver()]): object {
@@ -55,16 +55,9 @@ export function withDrivers(modules: object, installed: DriverInfo[] = [oracleDr
       ]),
     // The download: the catalog's Oracle driver, replacing any installed.
     "Drivers.installFromCatalog": (id: string) => {
+      installedFromCatalog.push(id);
       list = [...list.filter((d) => d.id !== id), oracleDriver({ version: "0.2.0" })];
       return answer();
-    },
-    // Nothing newer at launch, unless a test says otherwise.
-    "Drivers.updateAll": () => JSON.stringify({ updated: [], busy: [], failed: [] }),
-    "Drivers.ensure": (kind: string) => {
-      if (list.some((d) => d.kind === kind && d.status !== "missing" && d.status !== "incompatible")) return "null";
-      list = [...list, oracleDriver({ version: "0.2.0" })];
-      ensured.push(kind);
-      return JSON.stringify({ id: "oracle", kind, name: "Oracle", version: "0.2.0" });
     },
     "Drivers.uninstall": (id: string) => {
       list = list.filter((d) => d.id !== id);

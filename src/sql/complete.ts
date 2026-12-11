@@ -51,6 +51,9 @@ const FUNCTIONS = [
   "SYS_GUID",
 ];
 
+const KEYWORD_ITEMS: Completion[] = KEYWORDS.map((k) => ({ label: k, kind: "keyword" as const, sortText: `3${k}` }));
+const FUNCTION_ITEMS: Completion[] = FUNCTIONS.map((f) => ({ label: f, kind: "function" as const, insertText: `${f}(`, sortText: `4${f}` }));
+
 /** The words that are followed by a table name. */
 const TABLE_CONTEXT = /\b(FROM|JOIN|INTO|UPDATE|TABLE|DESCRIBE|DESC)\s+(?:[\w$#"]+\s*,\s*)*$/i;
 
@@ -176,23 +179,27 @@ function routineItems(catalog: Catalog, schema?: string): Completion[] {
 function findTable(name: string, catalog: Catalog): CatalogTable | null {
   const parts = name.toUpperCase().split(".");
   const [schema, table] = parts.length === 2 ? parts : [null, parts[0]];
+  const defaultUpper = catalog.defaultSchema?.toUpperCase() ?? null;
   return (
     catalog.tables.find(
-      (t) => t.name === table && (schema ? t.schema === schema : t.schema === catalog.defaultSchema || !catalog.defaultSchema),
+      (t) =>
+        t.name.toUpperCase() === table &&
+        (schema ? t.schema.toUpperCase() === schema : !defaultUpper || t.schema.toUpperCase() === defaultUpper),
     ) ??
-    (schema ? null : catalog.tables.find((t) => t.name === table) ?? null)
+    (schema ? null : catalog.tables.find((t) => t.name.toUpperCase() === table) ?? null)
   );
 }
 
 function tableItems(catalog: Catalog, schema?: string): Completion[] {
+  const schemaUpper = schema?.toUpperCase();
+  const defaultUpper = catalog.defaultSchema?.toUpperCase();
   return catalog.tables
-    .filter((t) => !schema || t.schema === schema)
+    .filter((t) => !schemaUpper || t.schema.toUpperCase() === schemaUpper)
     .map((t) => ({
       label: t.name,
       kind: "class" as const,
       detail: `${t.schema} · ${t.view ? "视图" : "表"}`,
-      // A table of another schema than the default one needs its schema.
-      insertText: schema || t.schema === catalog.defaultSchema ? t.name : `${t.schema}.${t.name}`,
+      insertText: schema || t.schema.toUpperCase() === defaultUpper ? t.name : `${t.schema}.${t.name}`,
       sortText: `1${t.name}`,
     }));
 }
@@ -218,8 +225,9 @@ export function completions(whole: string, at: number, catalog: Catalog): Comple
     const name = dotted[1].toUpperCase();
     const aliased = referencedTables(sql, catalog).find((r) => r.alias.toUpperCase() === name);
     if (aliased) return columnItems(catalog, aliased.table, dotted[1]);
-    if (catalog.schemas.includes(name)) return [...tableItems(catalog, name), ...routineItems(catalog, name)];
-    if ((catalog.routines ?? []).some((r) => r.kind === "SEQUENCE" && r.name === name)) {
+    const matchedSchema = catalog.schemas.find((s) => s.toUpperCase() === name);
+    if (matchedSchema) return [...tableItems(catalog, matchedSchema), ...routineItems(catalog, matchedSchema)];
+    if ((catalog.routines ?? []).some((r) => r.kind === "SEQUENCE" && r.name.toUpperCase() === name)) {
       return ["NEXTVAL", "CURRVAL"].map((label) => ({ label, kind: "keyword" as const, detail: "序列" }));
     }
     const table = findTable(name, catalog);
@@ -254,8 +262,8 @@ export function completions(whole: string, at: number, catalog: Catalog): Comple
   return [
     ...joins,
     ...columns,
-    ...KEYWORDS.map((k) => ({ label: k, kind: "keyword" as const, sortText: `3${k}` })),
-    ...FUNCTIONS.map((f) => ({ label: f, kind: "function" as const, insertText: `${f}(`, sortText: `4${f}` })),
+    ...KEYWORD_ITEMS,
+    ...FUNCTION_ITEMS,
     ...tableItems(catalog).map((t) => ({ ...t, sortText: `5${t.label}` })),
     ...routineItems(catalog),
   ];

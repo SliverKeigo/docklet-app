@@ -3,10 +3,9 @@
 // statistics, rename, truncate, drop) and its DDL as the database has it.
 // Every change runs at once, after a confirmation that shows its SQL.
 import { computed, signal, Text, View, type JSX } from "nsh";
-import { DataTable, type DataTableContextMenu, Editor } from "nsh/base";
+import { DataTable, type DataTableContextMenu } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { createTableSql, storedName } from "../sql/ddl";
-import { highlight } from "../sql/highlight";
 import {
   constraintEnabledSql,
   CONSTRAINT_LABELS,
@@ -30,8 +29,8 @@ import { activeTab, connectionKindOf, newQueryTab, openTableOf, tableColumns } f
 import type { ConstraintInfo, IndexInfo, TableDetails } from "../types/database";
 import { Button, IconButton } from "../ui/Button";
 import { TextField } from "../ui/form";
-import { appearance, editorLineHeightPx, gridFontFamily, gridFontSize, gridRowHeight, gridStripe } from "../state/appearance";
-import { Badge, Empty, GRID_CLASSES, GRID_FONT_SIZE, GRID_ROW_HEIGHT, Notice } from "../ui/surface";
+import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe } from "../state/appearance";
+import { Badge, Empty, GRID_CLASSES, Notice, SqlCodeView } from "../ui/surface";
 import { ConstraintDialog, ForeignKeyDialog, IndexDialog } from "./ObjectDialogs";
 
 const tab = () => activeTab()!;
@@ -410,30 +409,10 @@ export function TriggersPane() {
             }}
           />
         </View>
-        {current() ? <SqlView label="触发器源码" sql={current()!.source} /> : null}
+        {current() ? <SqlCodeView class="flex-1 bg-background border-t border-border" label="触发器源码" value={current()!.source} /> : null}
       </View>
     );
   })}</View>;
-}
-
-function SqlView(props: { label: string; sql: string }) {
-  return (
-    <Editor
-      class="flex-1 bg-background border-t border-border"
-      accessibilityLabel={props.label}
-      language="sql"
-      readOnly
-      highlighting={false}
-      decorations={highlight(props.sql)}
-      fontFamily={appearance().editorFont}
-      fontSize={appearance().editorFontSize}
-      lineHeight={editorLineHeightPx()}
-      lineNumbers={appearance().editorLineNumbers}
-      softWrap={appearance().editorSoftWrap}
-      classes={{ gutter: "pl-3 pr-3 bg-background", lineNumber: "text-muted-foreground", content: "pl-1 pt-1 font-mono" }}
-      value={props.sql}
-    />
-  );
 }
 
 // --- 信息 ---
@@ -574,7 +553,7 @@ export function DdlPane(props: { pending: string[] }) {
           <Notice tone="warning" text="没能从数据库读取 DDL，下面是根据列信息生成的简化版本" />
         </View>
       ) : null}
-      <SqlView label="DDL" sql={text()} />
+      <SqlCodeView class="flex-1 bg-background border-t border-border" label="DDL" value={text()} />
     </View>
   );
 }

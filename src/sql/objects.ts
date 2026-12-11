@@ -3,11 +3,11 @@
 // statistics). Text only; each statement ends in `;` and runs by itself.
 import type { ConstraintKind, DatabaseKind } from "../types/database";
 import { qualifyTable, quoteIdentifier, storedName } from "./ddl";
+import { quoteSqlString } from "./literals";
 
 export const qualified = (schema: string, name: string, dialect: DatabaseKind = "oracle") => qualifyTable(schema, name, dialect);
 
-/** A string literal: quotes doubled. */
-export const literal = (text: string) => `'${text.replace(/'/g, "''")}'`;
+export const literal = (text: string, dialect: DatabaseKind = "oracle") => quoteSqlString(text, dialect);
 
 /** Why `name` cannot name a new object; null when it can. Empty is allowed when `optional`. */
 export function nameError(name: string, optional = false): string | null {
@@ -22,12 +22,14 @@ export interface IndexDraft {
   name: string;
   unique: boolean;
   bitmap: boolean;
-  columns: { name: string; descending: boolean }[];
+  columns: { name: string; descending: boolean; expression?: boolean }[];
 }
 
 export function createIndexSql(schema: string, table: string, draft: IndexDraft, dialect: DatabaseKind = "oracle"): string {
   const kind = draft.unique ? "UNIQUE " : dialect === "oracle" && draft.bitmap ? "BITMAP " : "";
-  const keys = draft.columns.map((c) => `${quoteIdentifier(c.name, dialect)}${c.descending ? " DESC" : ""}`).join(", ");
+  const keys = draft.columns
+    .map((c) => `${c.expression ? c.name : quoteIdentifier(c.name, dialect)}${c.descending ? " DESC" : ""}`)
+    .join(", ");
   if (dialect === "postgres" || dialect === "mysql") {
     return `CREATE ${kind}INDEX ${quoteIdentifier(draft.name, dialect)} ON ${qualified(schema, table, dialect)} (${keys});`;
   }
@@ -80,7 +82,8 @@ export function addConstraintSql(schema: string, table: string, draft: Constrain
       body = `CHECK (${draft.condition.trim()})`;
       break;
     case "foreignKey": {
-      const target = draft.references!;
+      if (!draft.references) return "";
+      const target = draft.references;
       const action = target.onDelete === "NO ACTION" ? "" : ` ON DELETE ${target.onDelete}`;
       body = `FOREIGN KEY ${columnList(draft.columns, dialect)} REFERENCES ${qualified(target.schema, target.table, dialect)} ${columnList(target.columns, dialect)}${action}`;
       break;
@@ -130,11 +133,11 @@ export const dropTriggerSql = (schema: string, name: string, dialect: DatabaseKi
 
 export const tableCommentSql = (schema: string, table: string, comment: string, dialect: DatabaseKind = "oracle") =>
   dialect === "mysql"
-    ? `ALTER TABLE ${qualified(schema, table, dialect)} COMMENT = ${literal(comment.trim())};`
-    : `COMMENT ON TABLE ${qualified(schema, table, dialect)} IS ${literal(comment.trim())};`;
+    ? `ALTER TABLE ${qualified(schema, table, dialect)} COMMENT = ${literal(comment.trim(), dialect)};`
+    : `COMMENT ON TABLE ${qualified(schema, table, dialect)} IS ${literal(comment.trim(), dialect)};`;
 
 export const columnCommentSql = (schema: string, table: string, column: string, comment: string, dialect: DatabaseKind = "oracle") =>
-  `COMMENT ON COLUMN ${qualified(schema, table, dialect)}.${quoteIdentifier(column, dialect)} IS ${literal(comment.trim())};`;
+  `COMMENT ON COLUMN ${qualified(schema, table, dialect)}.${quoteIdentifier(column, dialect)} IS ${literal(comment.trim(), dialect)};`;
 
 export const renameTableSql = (schema: string, table: string, to: string, dialect: DatabaseKind = "oracle") =>
   dialect === "mysql"

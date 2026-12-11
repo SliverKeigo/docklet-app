@@ -1,4 +1,4 @@
-import { computed, keymap, Text, View } from "nsh";
+import { computed, keymap, Text, untracked, View } from "nsh";
 import { Application } from "nsh/desktop";
 import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { ConnectionDialog } from "../components/ConnectionDialog";
@@ -162,7 +162,8 @@ export function MainScreen() {
               </View>
             ))}
             {openErTabIds().map((id) => {
-              const t = tabs().find((x) => x.id === id);
+              // Read untracked so unrelated tab mutations never remount open ER diagrams.
+              const t = untracked(tabs).find((x) => x.id === id);
               return t?.connectionId && t.erSchema ? (
                 <View class={activeTabId() === id ? "flex-1" : "hidden"}>
                   <ErDiagramView connectionId={t.connectionId} schema={t.erSchema} initialFocus={t.erFocus} />

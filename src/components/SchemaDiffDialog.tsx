@@ -1,15 +1,13 @@
 // Schema Diff dialog: compares a source table against any target table across
 // schemas or open connections, lists column/index diffs, and generates migration SQL.
 import { computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
-import { Editor } from "nsh/base";
 import { diffTables, type SchemaDiffResult } from "../sql/diff";
-import { appearance, editorLineHeightPx } from "../state/appearance";
 import { copyText } from "../state/commands";
 import { cachedColumns, cachedDetails, ensureColumns, ensureDetails, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
 import { connectionKindOf, connections, newQueryTab, schemaDiffDialog, status } from "../state/store";
 import { Button } from "../ui/Button";
 import { CheckField, SelectField } from "../ui/form";
-import { Badge, Empty, Panel } from "../ui/surface";
+import { Badge, Empty, Panel, SqlCodeView } from "../ui/surface";
 
 export function SchemaDiffDialog(props: { sourceConnectionId: string; sourceSchema: string; sourceTable: string; onClose: () => void }) {
   const openConnections = computed(() => connections().filter((c) => sessions()[c.id]?.state === "open"));
@@ -234,17 +232,7 @@ export function SchemaDiffDialog(props: { sourceConnectionId: string; sourceSche
                   {sql().trim() ? "生成的迁移 SQL 预览（目标方言）" : "当前仅有多余列/索引差异，勾选左下角选项可生成 DROP 语句"}
                 </Text>
               </View>
-              <Editor
-                class="flex-1 bg-background"
-                accessibilityLabel="迁移 SQL 预览"
-                readOnly
-                softWrap
-                fontFamily={appearance().editorFont}
-                fontSize={appearance().editorFontSize}
-                lineHeight={editorLineHeightPx()}
-                classes={{ content: "px-4 pt-2 font-mono", selection: "bg-signal/25" }}
-                value={sql()}
-              />
+              <SqlCodeView label="迁移 SQL 预览" value={sql()} />
             </View>
           </View>
         )}

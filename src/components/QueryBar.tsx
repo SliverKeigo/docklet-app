@@ -1,10 +1,9 @@
 // Above the SQL editor: the connection the query runs against (each query
 // tab has its own), and which statement ⌘↵ runs when there are several.
-import { computed, Text, View } from "nsh";
-import { offsetOf } from "../sql/statements";
+import { Text, View } from "nsh";
 import { connect } from "../state/commands";
 import { sessions } from "../state/live";
-import { activeCatalog, activeQuerySql, connectionOf, connections, cursor, editorSelection, isReadOnlyConnection, queryStatements, queryTab, schemaPicker, setTabConnection } from "../state/store";
+import { activeCatalog, activeStatementIndex, connectionOf, connections, editorSelection, isReadOnlyConnection, queryStatements, queryTab, schemaPicker, setTabConnection } from "../state/store";
 import { ENVIRONMENT_META } from "../types/app";
 import { Button } from "../ui/Button";
 import { SelectField } from "../ui/form";
@@ -17,24 +16,11 @@ export function QueryBar() {
   const dotTone = () =>
     ({ open: "success", connecting: "warning", error: "danger" } as const)[session()?.state as "open"] ?? "neutral";
   const statements = queryStatements;
-  const current = computed(() => {
-    const list = statements();
-    if (list.length < 2) return 0;
-    const sql = activeQuerySql();
-    const offset = offsetOf(sql, cursor());
-    let index = 0;
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].start <= offset) index = i;
-      else break;
-    }
-    return index;
-  });
-
   const scopeText = () =>
     editorSelection()
       ? "将运行选中的 SQL"
       : statements().length > 1
-        ? `共 ${statements().length} 条语句，将运行第 ${current() + 1} 条`
+        ? `共 ${statements().length} 条语句，将运行第 ${activeStatementIndex() + 1} 条`
         : "";
 
   return (

@@ -2,7 +2,9 @@
 // separators and the shared look of the data grids.
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
-import { Dialog } from "nsh/base";
+import { Dialog, Editor } from "nsh/base";
+import { appearance, editorLineHeightPx } from "../state/appearance";
+import { highlight } from "../sql/highlight";
 import { IconButton } from "./Button";
 import { Icon, type IconName, type IconTone } from "./Icon";
 
@@ -152,7 +154,24 @@ export const GRID_CLASSES = {
 
 /** Cells of numbers and identifiers: monospaced and aligned to the end. */
 export const NUMERIC_CELL = "font-mono text-right justify-end items-end";
-/** The font size of grid cells, in points. */
-export const GRID_FONT_SIZE = 13;
-/** The row height of the grids, in points. */
-export const GRID_ROW_HEIGHT = 26;
+
+/** Shared read-only syntax-highlighted SQL viewer (used by DDL, Snippets, Diff, and Edit Preview). */
+export function SqlCodeView(props: { value: string; label?: string; class?: string }) {
+  return (
+    <Editor
+      class={props.class ?? "flex-1 bg-background"}
+      accessibilityLabel={props.label ?? "SQL 预览"}
+      language="sql"
+      highlighting={false}
+      decorations={highlight(props.value)}
+      readOnly
+      lineNumbers={appearance().editorLineNumbers}
+      softWrap={appearance().editorSoftWrap}
+      fontFamily={appearance().editorFont}
+      fontSize={appearance().editorFontSize}
+      lineHeight={editorLineHeightPx()}
+      classes={{ gutter: "pl-3 pr-3 bg-background", lineNumber: "text-muted-foreground", content: "pl-1 pt-1 font-mono", selection: "bg-signal/25" }}
+      value={props.value}
+    />
+  );
+}

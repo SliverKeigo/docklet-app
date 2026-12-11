@@ -11,7 +11,7 @@ import type { SqlSnippet } from "../types/app";
 import { KIND_LABELS } from "../types/app";
 import { Button, IconButton } from "../ui/Button";
 import { Row, SearchField, SelectField, TextField } from "../ui/form";
-import { Badge, Empty, Notice, Panel } from "../ui/surface";
+import { Badge, Empty, Notice, Panel, SqlCodeView } from "../ui/surface";
 
 const DIALECT_OPTIONS = [
   { value: "all", title: "通用 SQL" },
@@ -256,19 +256,7 @@ export function SnippetsDialog() {
                       <IconButton label="编辑片段" icon="pencil" size="sm" onPress={() => startEdit(selected()!)} />
                       <IconButton label="删除片段" icon="trash" tone="destructive" size="sm" onPress={() => void remove(selected()!)} />
                     </View>
-                    <Editor
-                      class="flex-1 bg-background"
-                      accessibilityLabel="片段预览"
-                      language="sql"
-                      readOnly
-                      highlighting={false}
-                      decorations={highlight(selected()!.sql)}
-                      fontSize={13}
-                      lineHeight={20}
-                      lineNumbers
-                      classes={{ gutter: "pl-3 pr-3 bg-background", lineNumber: "text-muted-foreground", content: "pl-1 pt-2 font-mono" }}
-                      value={selected()!.sql}
-                    />
+                    <SqlCodeView label="片段预览" value={selected()!.sql} />
                   </View>
                 ) : (
                   <Empty icon="file-code" title="选择一个片段预览" />

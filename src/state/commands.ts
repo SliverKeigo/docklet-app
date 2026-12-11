@@ -35,7 +35,7 @@ import { changeSql, orderedChanges, structureSql } from "../sql/ddl";
 import { explainSteps } from "../sql/explain";
 import { countSql, pageable, pageSql } from "../sql/paging";
 import { closeSession, endTransaction, ensureColumns, ensureDdl, ensureDetails, errorText, execute, hasPending, loadSchemaObjects, loadSchemas, newQueryId, openNativeId, openSession, cancel, setAutoCommit, transactionOf } from "./live";
-import { firstKeyword, isDdl, splitStatements } from "../sql/statements";
+import { isDdl, isModifyingStatement, splitStatements } from "../sql/statements";
 import { editStatements, missingValues, type DataEdits } from "../sql/edits";
 import { native, NativeError } from "./native";
 import { recordHistory } from "./history";
@@ -369,17 +369,10 @@ async function runStatements(tabId: string, statements: string[]) {
   else await runScript(tab.id, tab.connectionId, statements);
 }
 
-/** Statements that only read: they never need asking. */
-const READS = new Set(["SELECT", "WITH", "EXPLAIN", "DESC", "DESCRIBE", "SHOW", "VALUES"]);
-
-/**
- * Runs `statements` one after another, stopping at the first that fails.
- * What commits at once is confirmed first, all together. The last result
- * with rows is shown; 消息 lists what each statement did.
- */
 async function runScript(tabId: string, connectionId: string, statements: string[]) {
-  const mutations = statements.filter((sql) => !READS.has(firstKeyword(sql)));
-  if (mutations.length && isReadOnlyConnection(connectionId)) {
+  const readOnly = isReadOnlyConnection(connectionId);
+  const mutations = statements.filter((sql) => isModifyingStatement(sql));
+  if (mutations.length && readOnly) {
     updateTab(tabId, { run: { sql: mutations[0], result: null, error: READ_ONLY_BLOCK_MSG } });
     status.set(READ_ONLY_BLOCK_MSG);
     return;
@@ -400,7 +393,7 @@ async function runScript(tabId: string, connectionId: string, statements: string
     status.set(`正在执行第 ${index + 1} / ${statements.length} 条…`);
     const started = Date.now();
     try {
-      const result = await execute(connectionId, sql, { queryId, allowMutation: true, firstRows: FIRST_ROWS });
+      const result = await execute(connectionId, sql, { queryId, allowMutation: !readOnly, firstRows: FIRST_ROWS });
       const ms = Date.now() - started;
       if (result.totalRows != null && result.totalRows > result.rows.length) kept.push(result);
       const rows = result.totalRows ?? result.rows.length;
@@ -461,8 +454,9 @@ export async function explainActiveQuery(analyze = false) {
     updateTab(tab.id, { run: { sql, result: null, error: "这个查询没有连接：先在编辑器上方选择一个连接。" } });
     return;
   }
-  if (analyze && !READS.has(firstKeyword(sql))) {
-    if (isReadOnlyConnection(tab.connectionId)) {
+  const readOnly = isReadOnlyConnection(tab.connectionId);
+  if (analyze && isModifyingStatement(sql)) {
+    if (readOnly) {
       updateTab(tab.id, { run: { sql, result: null, error: READ_ONLY_BLOCK_MSG } });
       status.set(READ_ONLY_BLOCK_MSG);
       return;
@@ -483,7 +477,11 @@ export async function explainActiveQuery(analyze = false) {
   try {
     let last: QueryResult | null = null;
     for (const step of steps) {
-      last = await execute(connectionId, step.sql, { queryId, allowMutation: step.allowMutation, maxRows: 5000 });
+      last = await execute(connectionId, step.sql, {
+        queryId,
+        allowMutation: step.allowMutation && (!readOnly || dialect === "oracle"),
+        maxRows: 5000,
+      });
     }
     releaseRun(tab.id);
     const ms = Date.now() - started;
@@ -494,6 +492,7 @@ export async function explainActiveQuery(analyze = false) {
     resultPane.set("result");
     status.set(`${analyze ? "执行计划分析" : "执行计划"}完成 · ${ms} ms`);
   } catch (error) {
+    releaseRun(tab.id);
     updateTab(tab.id, { running: null, run: { sql, result: null, error: errorText(error) } });
     status.set("生成执行计划失败");
   }

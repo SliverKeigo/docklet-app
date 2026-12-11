@@ -5,7 +5,6 @@ import { columnKind } from "../sql/select";
 import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults } from "../state/commands";
 import { sourceTable } from "../state/copyFormats";
 import { pageable } from "../sql/paging";
-import { cellText } from "../state/gridText";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
 import { activeTab, connectionKindOf, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
@@ -15,17 +14,17 @@ import { native } from "../state/native";
 import type { DatabaseKind, QueryResult, Value } from "../types/database";
 import { gridSelection } from "./gridSelection";
 import { FindBar, gridFind } from "./FindBar";
-import { Dot, Empty, GRID_CLASSES, GRID_FONT_SIZE, GRID_ROW_HEIGHT, Notice, NUMERIC_CELL, ToolbarSeparator } from "../ui/surface";
+import { Dot, Empty, GRID_CLASSES, Notice, NUMERIC_CELL, ToolbarSeparator } from "../ui/surface";
 import { SelectField } from "../ui/form";
 import { TabBar } from "../ui/TabBar";
 import { SHORTCUTS } from "./MainToolbar";
 import { Button, IconButton } from "../ui/Button";
 import { ValueViewer, type ViewedCell } from "./ValueViewer";
 
-export function formatValue(value: Value): string {
+export function formatValue(value: Value, nullLabel = nullDisplayText()): string {
   switch (value.type) {
     case "null":
-      return nullDisplayText();
+      return nullLabel;
     case "bytes":
       return `<${value.value.length} bytes>`;
     default:
@@ -144,16 +143,19 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
       row.flatMap((value, column) => (value.type === "null" ? [{ row: window.start + i, column: column + ROW_NUMBER, class: "text-muted-foreground italic" }] : [])),
     );
   });
-  const data = computed(() =>
-    loaded().rows.map((row, i) => {
-      const out: Record<string, string> = { row: String(loaded().start + i + 1) };
-      row.forEach((value, index) => (out[String(index)] = formatValue(value)));
+  const data = computed(() => {
+    const window = loaded();
+    const nullLabel = nullDisplayText();
+    return window.rows.map((row, i) => {
+      const out: Record<string, string> = { row: String(window.start + i + 1) };
+      for (let index = 0; index < row.length; index++) out[String(index)] = formatValue(row[index], nullLabel);
       return out;
-    }),
-  );
+    });
+  });
   // Widths and column definitions computed once per ResultTable mount: moving
   // the selection or opening FindBar must not re-measure columns.
-  const widthSample = props.result.rows.slice(0, SAMPLE_ROWS).map((row) => row.map(formatValue));
+  const initialNull = nullDisplayText();
+  const widthSample = props.result.rows.slice(0, SAMPLE_ROWS).map((row) => row.map((v) => formatValue(v, initialNull)));
   const gridColumns = [
     {
       key: "row",

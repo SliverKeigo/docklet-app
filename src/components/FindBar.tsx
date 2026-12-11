@@ -53,7 +53,7 @@ export function gridFind(
   return { open, query, index, matches, classes, go, show, hide, setQuery(value: string) {
     query.set(value);
     index.set(0);
-    const first = findCells(rows(), value)[0];
+    const first = matches()[0];
     if (first) reveal(first);
   } };
 }

@@ -76,12 +76,19 @@ export function gridSelection(data: () => GridData, lead = 0, enabled?: () => bo
     return `已选 ${r.bottom - r.top + 1} 行 × ${r.right - r.left + 1} 列 · ⌘C 复制 · 右键复制为 CSV / JSON / INSERT`;
   });
 
-  /** The rows of `r`, fetched when the grid holds only some. */
+  /** The rows of `r`, fetched when the grid holds only some (correctly detects sparse array holes). */
   async function rowsOf(r: CellRange): Promise<Value[][]> {
     const { rows, load } = data();
-    const held = rows.slice(r.top, r.bottom + 1);
-    if (load && (held.length < r.bottom - r.top + 1 || held.some((row) => !row))) return load(r.top, r.bottom);
-    return held;
+    const out: Value[][] = [];
+    for (let i = r.top; i <= r.bottom; i++) {
+      const row = rows[i];
+      if (!row) {
+        if (load) return load(r.top, r.bottom);
+        continue;
+      }
+      out.push(row);
+    }
+    return out;
   }
 
   async function copy() {

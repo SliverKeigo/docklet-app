@@ -1,5 +1,6 @@
 // Execution plan statements per database dialect.
 import type { DatabaseKind } from "../types/database";
+import { tokenize } from "./highlight";
 
 export interface ExplainStep {
   sql: string;
@@ -8,7 +9,11 @@ export interface ExplainStep {
 }
 
 function stripTrailingSemicolon(sql: string): string {
-  return sql.trim().replace(/;\s*$/, "").trimEnd();
+  const tokens = tokenize(sql).filter((t) => t.kind !== "comment");
+  if (!tokens.length) return "";
+  const last = tokens[tokens.length - 1];
+  const end = last.kind === "punctuation" && sql.slice(last.start, last.end) === ";" ? last.start : sql.length;
+  return sql.slice(0, end).trim();
 }
 
 export function supportsExplainAnalyze(dialect: DatabaseKind): boolean {

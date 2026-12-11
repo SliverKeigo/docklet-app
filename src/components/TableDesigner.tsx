@@ -28,7 +28,7 @@ import { ColumnDialog } from "./ColumnDialog";
 import { Icon } from "../ui/Icon";
 import { Button, IconButton } from "../ui/Button";
 import { TabBar } from "../ui/TabBar";
-import { Badge, type BadgeTone, Empty, GRID_CLASSES, GRID_FONT_SIZE, GRID_ROW_HEIGHT } from "../ui/surface";
+import { Badge, type BadgeTone, Empty, GRID_CLASSES } from "../ui/surface";
 import { TableDataView } from "./TableDataView";
 import { ConstraintsPane, DdlPane, ForeignKeysPane, IndexesPane, InfoPane, refreshDetails, TriggersPane } from "./TableObjects";
 

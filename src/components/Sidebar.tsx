@@ -194,7 +194,8 @@ export function Sidebar() {
 
   /** Opening a connection connects it; opening a schema reads its tables and views. */
   function onExpand(ids: string[]) {
-    const opened = ids.filter((id) => !expanded().includes(id));
+    const prev = expandedSet();
+    const opened = ids.filter((id) => !prev.has(id));
     expanded.set(ids);
     for (const id of opened) {
       const connectionId = connectionOfNode(id);

@@ -1,8 +1,4 @@
-// Add or edit a connection, laid out as a macOS form: labels right-aligned on
-// the left, controls on the right, in the order a user fills them in (where
-// the database is, how to name it, who signs in, and last what to call it).
-// The connection and, when 记住密码 is on, its password are saved in the
-// local docklet.db by the native bridge.
+// Add or edit a saved connection (Oracle, PostgreSQL, MySQL, SQLite) with optional SSL & SSH tunnel.
 import { computed, keymap, Scroll, signal, Text, View } from "nsh";
 import { Button } from "../ui/Button";
 import { Notice, Panel } from "../ui/surface";
@@ -17,17 +13,44 @@ import { driverRevision, saveConnection, settingsOpen } from "../state/store";
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
 type EnvChoice = "none" | ConnectionEnvironment;
-
-const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = {
-  oracle: "1521",
-  postgres: "5432",
-  mysql: "3306",
+const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306" };
+const validPort = (raw: string) => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 && n < 65536;
 };
 
+function HostPortRow(props: {
+  label: string;
+  hostLabel: string;
+  portLabel: string;
+  host: string;
+  port: string;
+  hostPlaceholder: string;
+  portPlaceholder: string;
+  hostError: string | null;
+  portError: string | null;
+  autoFocus?: boolean;
+  onHost: (v: string) => void;
+  onPort: (v: string) => void;
+}) {
+  return (
+    <Row label={props.label} error={props.hostError ?? props.portError}>
+      <View class="flex-row items-center gap-2">
+        <View class="flex-1">
+          <TextField label={props.hostLabel} value={props.host} placeholder={props.hostPlaceholder} invalid={!!props.hostError} autoFocus={props.autoFocus} onChange={props.onHost} />
+        </View>
+        <Text class="text-ui text-muted-foreground">:</Text>
+        <View class="w-20">
+          <TextField label={props.portLabel} value={props.port} placeholder={props.portPlaceholder} invalid={!!props.portError} onChange={props.onPort} />
+        </View>
+      </View>
+    </Row>
+  );
+}
+
 export function ConnectionDialog(props: { editing: SavedConnection | null; onClose: () => void }) {
-  const initialConfig = props.editing?.config ?? null;
-  const initialTunnel = props.editing?.tunnel ?? null;
-  // Read again when drivers change in the settings opened from here.
+  const init = props.editing?.config ?? null;
+  const initTunnel = props.editing?.tunnel ?? null;
   const drivers = computed(() => {
     driverRevision();
     try {
@@ -37,44 +60,30 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     }
   });
 
-  const kind = signal<DatabaseKind>(initialConfig?.kind ?? "oracle");
+  const kind = signal<DatabaseKind>(init?.kind ?? "oracle");
   const name = signal(props.editing?.name ?? "");
-  const host = signal(initialConfig && initialConfig.kind !== "sqlite" ? initialConfig.host : "localhost");
-  const port = signal(
-    initialConfig && initialConfig.kind !== "sqlite" ? String(initialConfig.port) : DEFAULT_PORTS.oracle,
-  );
-  const connectBy = signal<OracleConnectBy>(initialConfig?.kind === "oracle" ? (initialConfig.connectBy ?? "serviceName") : "serviceName");
-  const serviceName = signal(initialConfig?.kind === "oracle" ? initialConfig.serviceName : "");
-  const database = signal(
-    initialConfig?.kind === "postgres"
-      ? initialConfig.database
-      : initialConfig?.kind === "mysql"
-        ? (initialConfig.database ?? "")
-        : "postgres",
-  );
-  const sslMode = signal<SslMode>(
-    initialConfig && initialConfig.kind !== "sqlite" ? (initialConfig.sslMode ?? "disable") : "disable",
-  );
-  const user = signal(initialConfig && initialConfig.kind !== "sqlite" ? initialConfig.user : "");
-  const filePath = signal(initialConfig?.kind === "sqlite" ? initialConfig.path : "");
-  const readOnly = signal(
-    Boolean(props.editing?.readOnly) || (initialConfig?.kind === "sqlite" && Boolean(initialConfig.readOnly)),
-  );
+  const host = signal(init && init.kind !== "sqlite" ? init.host : "localhost");
+  const port = signal(init && init.kind !== "sqlite" ? String(init.port) : DEFAULT_PORTS.oracle);
+  const connectBy = signal<OracleConnectBy>(init?.kind === "oracle" ? (init.connectBy ?? "serviceName") : "serviceName");
+  const serviceName = signal(init?.kind === "oracle" ? init.serviceName : "");
+  const database = signal(init?.kind === "postgres" ? init.database : init?.kind === "mysql" ? (init.database ?? "") : "postgres");
+  const sslMode = signal<SslMode>(init && init.kind !== "sqlite" ? (init.sslMode ?? "disable") : "disable");
+  const user = signal(init && init.kind !== "sqlite" ? init.user : "");
+  const filePath = signal(init?.kind === "sqlite" ? init.path : "");
+  const readOnly = signal(Boolean(props.editing?.readOnly) || (init?.kind === "sqlite" && Boolean(init.readOnly)));
   const environment = signal<EnvChoice>(props.editing?.environment ?? "none");
   const password = signal("");
   const remember = signal(true);
 
-  // Optional SSH bastion tunnel (network databases only).
-  const sshEnabled = signal(Boolean(initialTunnel?.enabled));
-  const sshHost = signal(initialTunnel?.host ?? "");
-  const sshPort = signal(String(initialTunnel?.port ?? 22));
-  const sshUser = signal(initialTunnel?.user ?? "");
-  const sshAuth = signal<"key" | "password">(initialTunnel?.auth ?? "key");
-  const sshKeyPath = signal(initialTunnel?.keyPath ?? "");
+  const sshEnabled = signal(Boolean(initTunnel?.enabled));
+  const sshHost = signal(initTunnel?.host ?? "");
+  const sshPort = signal(String(initTunnel?.port ?? 22));
+  const sshUser = signal(initTunnel?.user ?? "");
+  const sshAuth = signal<"key" | "password">(initTunnel?.auth ?? "key");
+  const sshKeyPath = signal(initTunnel?.keyPath ?? "");
   const sshPassword = signal("");
   const sshSaved = signal(false);
 
-  // Whether this connection's password is already saved: then an empty field keeps it.
   const saved = signal(false);
   const saving = signal(false);
   const saveError = signal<string | null>(null);
@@ -85,8 +94,10 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     }
   }
   const test = signal<TestState>({ kind: "idle" });
-  // Errors show once the user tried to save or test, not while typing the first time.
   const touched = signal(false);
+
+  const pickInto = (picker: () => Promise<{ path: string } | null>, target: { set(v: string): void }, label: string) =>
+    void picker().then((picked) => picked && target.set(picked.path), (err) => saveError.set(`${label}失败：${errorText(err)}`));
 
   function selectKind(next: DatabaseKind) {
     if (next === kind()) return;
@@ -94,9 +105,8 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     kind.set(next);
     test.set({ kind: "idle" });
     if (next !== "sqlite") {
-      const currentPort = port().trim();
       const prevDefault = prev !== "sqlite" ? DEFAULT_PORTS[prev] : "";
-      if (!currentPort || currentPort === prevDefault) port.set(DEFAULT_PORTS[next]);
+      if (!port().trim() || port().trim() === prevDefault) port.set(DEFAULT_PORTS[next]);
       if (next === "postgres" && !database().trim()) database.set("postgres");
       if (next === "mysql" && database().trim() === "postgres") database.set("");
     }
@@ -104,98 +114,48 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
 
   const errors = computed(() => {
     const k = kind();
-    if (k === "sqlite") {
-      return {
-        host: null,
-        port: null,
-        serviceName: null,
-        database: null,
-        user: null,
-        path: filePath().trim() ? null : "请输入数据库文件路径",
-        sshHost: null,
-        sshPort: null,
-        sshUser: null,
-      };
-    }
-    const portNumber = Number(port());
-    const sshPortNumber = Number(sshPort());
+    const empty = { host: null as string | null, port: null as string | null, serviceName: null as string | null, database: null as string | null, user: null as string | null, path: null as string | null, sshHost: null as string | null, sshPort: null as string | null, sshUser: null as string | null };
+    if (k === "sqlite") return { ...empty, path: filePath().trim() ? null : "请输入数据库文件路径" };
     return {
+      ...empty,
       host: host().trim() ? null : "请输入主机地址",
-      port: Number.isInteger(portNumber) && portNumber > 0 && portNumber < 65536 ? null : "端口应为 1–65535",
+      port: validPort(port()) ? null : "端口应为 1–65535",
       serviceName: k === "oracle" && !serviceName().trim() ? (connectBy() === "sid" ? "请输入 SID" : "请输入服务名") : null,
       database: k === "postgres" && !database().trim() ? "请输入数据库名" : null,
       user: user().trim() ? null : "请输入用户名",
-      path: null,
       sshHost: sshEnabled() && !sshHost().trim() ? "请输入 SSH 跳板机地址" : null,
-      sshPort: sshEnabled() && (!Number.isInteger(sshPortNumber) || sshPortNumber <= 0 || sshPortNumber >= 65536) ? "SSH 端口应为 1–65535" : null,
+      sshPort: sshEnabled() && !validPort(sshPort()) ? "SSH 端口应为 1–65535" : null,
       sshUser: sshEnabled() && !sshUser().trim() ? "请输入 SSH 用户名" : null,
     };
   });
   const valid = computed(() => Object.values(errors()).every((e) => e === null));
   const shown = (key: keyof ReturnType<typeof errors>) => (touched() ? errors()[key] : null);
   const suggestedName = () => {
-    if (kind() === "sqlite") {
-      const p = filePath().trim();
-      if (!p) return "SQLite";
-      if (p === ":memory:") return "SQLite 内存库";
-      return p.split(/[\\/]/).filter(Boolean).pop() ?? "SQLite";
-    }
-    return `${user().trim() || "user"}@${host().trim() || "host"}`;
+    if (kind() !== "sqlite") return `${user().trim() || "user"}@${host().trim() || "host"}`;
+    const p = filePath().trim();
+    return !p ? "SQLite" : p === ":memory:" ? "SQLite 内存库" : (p.split(/[\\/]/).filter(Boolean).pop() ?? "SQLite");
   };
-
-  const sslOrUndefined = (): { sslMode?: SslMode } => (sslMode() === "disable" ? {} : { sslMode: sslMode() });
 
   const config = (): ConnectionConfig => {
     const k = kind();
-    if (k === "sqlite") {
-      return {
-        kind: "sqlite",
-        path: filePath().trim(),
-        readOnly: readOnly(),
-      };
-    }
-    if (k === "postgres") {
-      return {
-        kind: "postgres",
-        host: host().trim(),
-        port: Number(port()),
-        database: database().trim(),
-        user: user().trim(),
-        ...sslOrUndefined(),
-      };
-    }
-    if (k === "mysql") {
-      return {
-        kind: "mysql",
-        host: host().trim(),
-        port: Number(port()),
-        database: database().trim() || null,
-        user: user().trim(),
-        ...sslOrUndefined(),
-      };
-    }
-    return {
-      kind: "oracle",
-      host: host().trim(),
-      port: Number(port()),
-      serviceName: serviceName().trim(),
-      connectBy: connectBy(),
-      user: user().trim(),
-      ...sslOrUndefined(),
-    };
+    if (k === "sqlite") return { kind: "sqlite", path: filePath().trim(), readOnly: readOnly() };
+    const base = { host: host().trim(), port: Number(port()), user: user().trim(), ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }) };
+    if (k === "postgres") return { kind: "postgres", ...base, database: database().trim() };
+    if (k === "mysql") return { kind: "mysql", ...base, database: database().trim() || null };
+    return { kind: "oracle", ...base, serviceName: serviceName().trim(), connectBy: connectBy() };
   };
 
-  const tunnel = (): SshTunnelConfig | undefined => {
-    if (kind() === "sqlite" || !sshEnabled()) return undefined;
-    return {
-      enabled: true,
-      host: sshHost().trim(),
-      port: Number(sshPort()),
-      user: sshUser().trim(),
-      auth: sshAuth(),
-      ...(sshAuth() === "key" && sshKeyPath().trim() ? { keyPath: sshKeyPath().trim() } : {}),
-    };
-  };
+  const tunnel = (): SshTunnelConfig | undefined =>
+    kind() === "sqlite" || !sshEnabled()
+      ? undefined
+      : {
+          enabled: true,
+          host: sshHost().trim(),
+          port: Number(sshPort()),
+          user: sshUser().trim(),
+          auth: sshAuth(),
+          ...(sshAuth() === "key" && sshKeyPath().trim() ? { keyPath: sshKeyPath().trim() } : {}),
+        };
 
   async function runTest() {
     touched.set(true);
@@ -217,16 +177,13 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     saving.set(true);
     saveError.set(null);
     try {
-      // Another host, tunnel or user ends the open session: its uncommitted changes are asked about first.
-      const nextConfig = config();
-      const nextTunnel = tunnel();
+      const nextConfig = config(), nextTunnel = tunnel();
       const reconnects =
         props.editing &&
         (JSON.stringify(props.editing.config) !== JSON.stringify(nextConfig) ||
           JSON.stringify(props.editing.tunnel ?? null) !== JSON.stringify(nextTunnel ?? null));
       if (reconnects && !(await endTransactionAsking([props.editing!.id], "修改连接"))) return;
-      const envChoice = environment();
-      const env = envChoice === "none" ? undefined : envChoice;
+      const env = environment() === "none" ? undefined : (environment() as ConnectionEnvironment);
       const id = await saveConnection({
         id: props.editing?.id,
         name: name().trim() || suggestedName(),
@@ -241,7 +198,6 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         await vault.deletePassword(id);
       } else if (password() || (!props.editing && nextConfig.kind === "mysql")) {
         await vault.setPassword(id, password());
-        // A new password: the open session (if any) was made with the old one.
         await closeSession(id);
       }
       if (nextTunnel) {
@@ -261,36 +217,27 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   }
 
   keymap.bind({ enter: () => void save(), escape: props.onClose }, { when: "always" });
+  const title = props.editing ? "编辑连接" : "新建连接";
+  const testNotice = () => {
+    const s = test();
+    return s.kind === "testing" ? "正在测试连接…" : s.kind === "ok" ? `连接成功 · ${s.text}` : s.kind === "error" ? s.text : "";
+  };
 
   return (
     <Panel
-      label={props.editing ? "编辑连接" : "新建连接"}
+      label={title}
       icon="database"
-      title={props.editing ? "编辑连接" : "新建连接"}
+      title={title}
       subtitle={`${KIND_LABELS[kind()]} 数据库`}
       width="lg"
       onClose={props.onClose}
       footerStart={
-        <Button
-          label={test().kind === "testing" ? "测试中…" : "测试连接"}
-          accessibilityLabel="测试连接"
-          icon="play"
-          variant="ghost"
-          loading={test().kind === "testing"}
-          onPress={runTest}
-        />
+        <Button label={test().kind === "testing" ? "测试中…" : "测试连接"} accessibilityLabel="测试连接" icon="play" variant="ghost" loading={test().kind === "testing"} onPress={runTest} />
       }
       footer={
         <>
           <Button label="取消" onPress={props.onClose} />
-          <Button
-            label={saving() ? "保存中…" : "保存"}
-            accessibilityLabel="保存"
-            variant="primary"
-            loading={saving()}
-            disabled={touched() && !valid()}
-            onPress={() => void save()}
-          />
+          <Button label={saving() ? "保存中…" : "保存"} accessibilityLabel="保存" variant="primary" loading={saving()} disabled={touched() && !valid()} onPress={() => void save()} />
         </>
       }
     >
@@ -298,9 +245,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         <View class="gap-3 px-5 pt-1 pb-4">
           {!drivers().includes(kind()) ? (
             <View class="flex-row items-center gap-2">
-              <View class="flex-1">
-                <Notice tone="neutral" text={`本机还没有安装 ${KIND_LABELS[kind()]} 驱动，请前往 设置 → 驱动 安装。`} />
-              </View>
+              <View class="flex-1"><Notice tone="neutral" text={`本机还没有安装 ${KIND_LABELS[kind()]} 驱动，请前往 设置 → 驱动 安装。`} /></View>
               <Button label="打开设置" variant="secondary" size="sm" onPress={() => settingsOpen.set(true)} />
             </View>
           ) : null}
@@ -313,131 +258,58 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
                 label: KIND_LABELS[k],
                 disabled: (!!props.editing && k !== kind()) || (!drivers().includes(k) && k !== kind()),
               }))}
-              onChange={(k) => selectKind(k)}
+              onChange={selectKind}
             />
           </Row>
 
           {kind() === "sqlite" ? (
             <Row label="数据库文件" error={shown("path")} hint="本地 SQLite 文件路径，或填写 :memory: 使用内存库">
               <View class="gap-1.5">
-                <TextField
-                  label="数据库文件"
-                  value={filePath()}
-                  placeholder="/path/to/data.db"
-                  invalid={!!shown("path")}
-                  autoFocus
-                  onChange={(v) => filePath.set(v)}
-                />
+                <TextField label="数据库文件" value={filePath()} placeholder="/path/to/data.db" invalid={!!shown("path")} autoFocus onChange={(v) => filePath.set(v)} />
                 <View class="flex-row items-center gap-1.5">
-                  <Button
-                    label="选择已有文件…"
-                    size="sm"
-                    variant="secondary"
-                    onPress={() =>
-                      void files.pickSqlite().then(
-                        (picked) => picked && filePath.set(picked.path),
-                        (error) => saveError.set(`选择文件失败：${errorText(error)}`),
-                      )
-                    }
-                  />
-                  <Button
-                    label="新建数据库文件…"
-                    size="sm"
-                    variant="ghost"
-                    onPress={() =>
-                      void files.createSqlite().then(
-                        (picked) => picked && filePath.set(picked.path),
-                        (error) => saveError.set(`新建文件失败：${errorText(error)}`),
-                      )
-                    }
-                  />
+                  <Button label="选择已有文件…" size="sm" variant="secondary" onPress={() => pickInto(files.pickSqlite, filePath, "选择文件")} />
+                  <Button label="新建数据库文件…" size="sm" variant="ghost" onPress={() => pickInto(files.createSqlite, filePath, "新建文件")} />
                 </View>
               </View>
             </Row>
           ) : (
             <>
-              <Row label="主机" error={shown("host") ?? shown("port")}>
-                <View class="flex-row items-center gap-2">
-                  <View class="flex-1">
-                    <TextField label="主机" value={host()} placeholder="localhost" invalid={!!shown("host")} autoFocus onChange={(v) => host.set(v)} />
-                  </View>
-                  <Text class="text-ui text-muted-foreground">:</Text>
-                  <View class="w-20">
-                    <TextField
-                      label="端口"
-                      value={port()}
-                      placeholder={DEFAULT_PORTS[kind() as Exclude<DatabaseKind, "sqlite">]}
-                      invalid={!!shown("port")}
-                      onChange={(v) => port.set(v)}
-                    />
-                  </View>
-                </View>
-              </Row>
-
+              <HostPortRow
+                label="主机"
+                hostLabel="主机"
+                portLabel="端口"
+                host={host()}
+                port={port()}
+                hostPlaceholder="localhost"
+                portPlaceholder={DEFAULT_PORTS[kind() as Exclude<DatabaseKind, "sqlite">]}
+                hostError={shown("host")}
+                portError={shown("port")}
+                autoFocus
+                onHost={(v) => host.set(v)}
+                onPort={(v) => port.set(v)}
+              />
               {kind() === "oracle" ? (
                 <>
                   <Row label="连接方式">
-                    <Segmented
-                      label="连接方式"
-                      value={connectBy()}
-                      options={[
-                        { value: "serviceName", label: "服务名" },
-                        { value: "sid", label: "SID" },
-                      ]}
-                      onChange={(v) => connectBy.set(v)}
-                    />
+                    <Segmented label="连接方式" value={connectBy()} options={[{ value: "serviceName", label: "服务名" }, { value: "sid", label: "SID" }]} onChange={(v) => connectBy.set(v)} />
                   </Row>
-
-                  <Row
-                    label={connectBy() === "sid" ? "SID" : "服务名"}
-                    error={shown("serviceName")}
-                    hint={connectBy() === "sid" ? "旧式实例标识，如 orcl" : "如 ORCLPDB1、FREEPDB1"}
-                  >
-                    <TextField
-                      label={connectBy() === "sid" ? "SID" : "服务名"}
-                      value={serviceName()}
-                      placeholder={connectBy() === "sid" ? "orcl" : "ORCLPDB1"}
-                      invalid={!!shown("serviceName")}
-                      onChange={(v) => serviceName.set(v)}
-                    />
+                  <Row label={connectBy() === "sid" ? "SID" : "服务名"} error={shown("serviceName")} hint={connectBy() === "sid" ? "旧式实例标识，如 orcl" : "如 ORCLPDB1、FREEPDB1"}>
+                    <TextField label={connectBy() === "sid" ? "SID" : "服务名"} value={serviceName()} placeholder={connectBy() === "sid" ? "orcl" : "ORCLPDB1"} invalid={!!shown("serviceName")} onChange={(v) => serviceName.set(v)} />
                   </Row>
                 </>
               ) : null}
-
               {kind() === "postgres" ? (
                 <Row label="数据库" error={shown("database")} hint="如 postgres">
-                  <TextField
-                    label="数据库"
-                    value={database()}
-                    placeholder="postgres"
-                    invalid={!!shown("database")}
-                    onChange={(v) => database.set(v)}
-                  />
+                  <TextField label="数据库" value={database()} placeholder="postgres" invalid={!!shown("database")} onChange={(v) => database.set(v)} />
                 </Row>
               ) : null}
-
               {kind() === "mysql" ? (
                 <Row label="默认库" hint="可选；留空则连接后列出所有有权限的库">
-                  <TextField
-                    label="默认库"
-                    value={database()}
-                    placeholder="可留空"
-                    onChange={(v) => database.set(v)}
-                  />
+                  <TextField label="默认库" value={database()} placeholder="可留空" onChange={(v) => database.set(v)} />
                 </Row>
               ) : null}
-
               <Row label="SSL / TLS" hint="连接云数据库或公网实例时建议开启强制加密">
-                <Segmented
-                  label="SSL 模式"
-                  value={sslMode()}
-                  options={[
-                    { value: "disable", label: "关闭" },
-                    { value: "prefer", label: "优先加密" },
-                    { value: "require", label: "强制加密" },
-                  ]}
-                  onChange={(v) => sslMode.set(v)}
-                />
+                <Segmented label="SSL 模式" value={sslMode()} options={[{ value: "disable", label: "关闭" }, { value: "prefer", label: "优先加密" }, { value: "require", label: "强制加密" }]} onChange={(v) => sslMode.set(v)} />
               </Row>
             </>
           )}
@@ -450,27 +322,10 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
               <Row label="用户名" error={shown("user")}>
                 <TextField label="用户名" value={user()} invalid={!!shown("user")} onChange={(v) => user.set(v)} />
               </Row>
-              <Row
-                label="密码"
-                hint={
-                  remember()
-                    ? saved()
-                      ? "已保存密码；留空则保持不变"
-                      : "加密保存在本机的 Docklet 数据文件中"
-                    : "不保存：每次连接时询问"
-                }
-              >
-                <TextField
-                  label="密码"
-                  value={password()}
-                  placeholder={saved() && remember() ? "••••••••（已保存）" : undefined}
-                  masked
-                  onChange={(v) => password.set(v)}
-                />
+              <Row label="密码" hint={remember() ? (saved() ? "已保存密码；留空则保持不变" : "加密保存在本机的 Docklet 数据文件中") : "不保存：每次连接时询问"}>
+                <TextField label="密码" value={password()} placeholder={saved() && remember() ? "••••••••（已保存）" : undefined} masked onChange={(v) => password.set(v)} />
               </Row>
-              <Row label="">
-                <CheckField label="记住密码" checked={remember()} onChange={(on) => remember.set(on)} />
-              </Row>
+              <Row label=""><CheckField label="记住密码" checked={remember()} onChange={(on) => remember.set(on)} /></Row>
             </>
           ) : null}
           <Row label="连接名称" hint="显示在左侧列表中，可留空">
@@ -480,23 +335,11 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
             <Segmented
               label="环境标签"
               value={environment()}
-              options={[
-                { value: "none", label: "未标记" },
-                { value: "dev", label: "开发" },
-                { value: "test", label: "测试" },
-                { value: "staging", label: "预发" },
-                { value: "prod", label: "生产" },
-              ]}
+              options={[{ value: "none", label: "未标记" }, { value: "dev", label: "开发" }, { value: "test", label: "测试" }, { value: "staging", label: "预发" }, { value: "prod", label: "生产" }]}
               onChange={(v) => environment.set(v)}
             />
           </Row>
-          <Row label="">
-            <CheckField
-              label="只读保护（禁止任何写入、导入和修改表结构）"
-              checked={readOnly()}
-              onChange={(on) => readOnly.set(on)}
-            />
-          </Row>
+          <Row label=""><CheckField label="只读保护（禁止任何写入、导入和修改表结构）" checked={readOnly()} onChange={(on) => readOnly.set(on)} /></Row>
         </View>
 
         {kind() !== "sqlite" ? (
@@ -508,48 +351,30 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
               </Row>
               {sshEnabled() ? (
                 <>
-                  <Row label="跳板机" error={shown("sshHost") ?? shown("sshPort")}>
-                    <View class="flex-row items-center gap-2">
-                      <View class="flex-1">
-                        <TextField label="SSH 主机" value={sshHost()} placeholder="bastion.example.com" invalid={!!shown("sshHost")} onChange={(v) => sshHost.set(v)} />
-                      </View>
-                      <Text class="text-ui text-muted-foreground">:</Text>
-                      <View class="w-20">
-                        <TextField label="SSH 端口" value={sshPort()} placeholder="22" invalid={!!shown("sshPort")} onChange={(v) => sshPort.set(v)} />
-                      </View>
-                    </View>
-                  </Row>
+                  <HostPortRow
+                    label="跳板机"
+                    hostLabel="SSH 主机"
+                    portLabel="SSH 端口"
+                    host={sshHost()}
+                    port={sshPort()}
+                    hostPlaceholder="bastion.example.com"
+                    portPlaceholder="22"
+                    hostError={shown("sshHost")}
+                    portError={shown("sshPort")}
+                    onHost={(v) => sshHost.set(v)}
+                    onPort={(v) => sshPort.set(v)}
+                  />
                   <Row label="SSH 用户" error={shown("sshUser")}>
                     <TextField label="SSH 用户名" value={sshUser()} placeholder="ubuntu" invalid={!!shown("sshUser")} onChange={(v) => sshUser.set(v)} />
                   </Row>
                   <Row label="认证方式">
-                    <Segmented
-                      label="SSH 认证方式"
-                      value={sshAuth()}
-                      options={[
-                        { value: "key", label: "私钥文件" },
-                        { value: "password", label: "密码" },
-                      ]}
-                      onChange={(v) => sshAuth.set(v)}
-                    />
+                    <Segmented label="SSH 认证方式" value={sshAuth()} options={[{ value: "key", label: "私钥文件" }, { value: "password", label: "密码" }]} onChange={(v) => sshAuth.set(v)} />
                   </Row>
                   {sshAuth() === "key" ? (
                     <Row label="私钥路径" hint="留空则使用默认 ~/.ssh 私钥或 ssh-agent">
                       <View class="flex-row items-center gap-1.5">
-                        <View class="flex-1">
-                          <TextField label="SSH 私钥路径" mono value={sshKeyPath()} placeholder="~/.ssh/id_ed25519" onChange={(v) => sshKeyPath.set(v)} />
-                        </View>
-                        <Button
-                          label="选择私钥…"
-                          size="sm"
-                          variant="secondary"
-                          onPress={() =>
-                            void files.pickSshKey().then(
-                              (picked) => picked && sshKeyPath.set(picked.path),
-                              (error) => saveError.set(`选择私钥失败：${errorText(error)}`),
-                            )
-                          }
-                        />
+                        <View class="flex-1"><TextField label="SSH 私钥路径" mono value={sshKeyPath()} placeholder="~/.ssh/id_ed25519" onChange={(v) => sshKeyPath.set(v)} /></View>
+                        <Button label="选择私钥…" size="sm" variant="secondary" onPress={() => pickInto(files.pickSshKey, sshKeyPath, "选择私钥")} />
                       </View>
                     </Row>
                   ) : null}
@@ -557,13 +382,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
                     label={sshAuth() === "key" ? "私钥口令" : "SSH 密码"}
                     hint={sshSaved() ? "已加密保存；留空则保持不变" : sshAuth() === "key" ? "无口令私钥可留空" : "加密保存在本机 Docklet 数据文件中"}
                   >
-                    <TextField
-                      label={sshAuth() === "key" ? "SSH 私钥口令" : "SSH 密码"}
-                      value={sshPassword()}
-                      placeholder={sshSaved() ? "••••••••（已保存）" : undefined}
-                      masked
-                      onChange={(v) => sshPassword.set(v)}
-                    />
+                    <TextField label={sshAuth() === "key" ? "SSH 私钥口令" : "SSH 密码"} value={sshPassword()} placeholder={sshSaved() ? "••••••••（已保存）" : undefined} masked onChange={(v) => sshPassword.set(v)} />
                   </Row>
                 </>
               ) : null}
@@ -571,24 +390,10 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
           </>
         ) : null}
 
-        {saveError() ? (
-          <View class="px-5 pb-4">
-            <Notice tone="danger" text={saveError()!} />
-          </View>
-        ) : null}
-
+        {saveError() ? <View class="px-5 pb-4"><Notice tone="danger" text={saveError()!} /></View> : null}
         {test().kind !== "idle" ? (
           <View class="px-5 pb-4">
-            <Notice
-              tone={test().kind === "ok" ? "success" : test().kind === "error" ? "danger" : "neutral"}
-              text={(() => {
-                const state = test();
-                if (state.kind === "testing") return "正在测试连接…";
-                if (state.kind === "ok") return `连接成功 · ${state.text}`;
-                if (state.kind === "error") return state.text;
-                return "";
-              })()}
-            />
+            <Notice tone={test().kind === "ok" ? "success" : test().kind === "error" ? "danger" : "neutral"} text={testNotice()} />
           </View>
         ) : null}
       </Scroll>

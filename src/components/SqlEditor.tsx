@@ -4,8 +4,8 @@ import { completions, joinConditionAt, qualifierAt, referencedTables, statementA
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { ensureColumns, ensureDetails, ensureRoutines, loadSchemaObjects } from "../state/live";
 import { highlight, type KnownNames } from "../sql/highlight";
-import { formatSql, offsetOf, positionOf } from "../sql/statements";
-import { activeCatalog, activeQuerySql, catalogOf, cursor, editorSelection, queryStatements, queryTab, setActiveSql, status } from "../state/store";
+import { formatSql, positionOf } from "../sql/statements";
+import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, catalogOf, cursor, editorSelection, queryStatements, queryTab, setActiveSql, status } from "../state/store";
 
 let editor: EditorRef | undefined;
 
@@ -29,36 +29,43 @@ export function SqlEditor() {
     if (!tab?.connectionId) return [];
     return referencedTables(activeQuerySql(), activeCatalog()).map((r) => r.table);
   });
-  // Read once per table named: an edit that names no new table reads nothing.
   const referencedKey = computed(() => referenced().map((t) => `${t.schema}.${t.name}`).join(","));
   effect(() => {
     if (!referencedKey()) return;
     const connectionId = queryTab()?.connectionId;
     if (connectionId) for (const table of referenced()) void ensureColumns(connectionId, table.schema, table.name);
   });
+  // Memoize table/schema Set independently of keystrokes; only columns track referenced tables.
+  const catalogTableNames = computed(() => {
+    const catalog = activeCatalog();
+    return new Set([...catalog.tables.map((t) => t.name), ...catalog.schemas]);
+  });
   const names = computed<KnownNames>(() => {
+    referencedKey();
     const catalog = activeCatalog();
     const columns = new Set<string>();
     for (const table of referenced()) for (const column of catalog.columns(table.schema, table.name)) columns.add(column.name);
-    return { tables: new Set([...catalog.tables.map((t) => t.name), ...catalog.schemas]), columns };
+    return { tables: catalogTableNames(), columns };
   });
 
-  // Memoized separately from cursor/selection: moving the caret never re-lexes
-  // the whole SQL buffer or re-splits its statements.
-  const colours = computed(() => highlight(activeQuerySql(), names()));
+  // Reuses shared single-pass `activeSqlTokens` and `activeSqlLineStarts` — zero extra lexing!
+  const colours = computed(() => highlight(activeQuerySql(), names(), activeSqlTokens(), activeSqlLineStarts()));
 
-  const activeStatementRange = computed(() => {
-    const list = queryStatements();
-    if (editorSelection() || list.length < 2) return null;
-    const sql = activeQuerySql();
-    const offset = offsetOf(sql, cursor());
-    let current = list[0];
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].start <= offset) current = list[i];
-      else break;
-    }
-    return { start: positionOf(sql, current.start), end: positionOf(sql, current.end) };
-  });
+  const activeStatementRange = computed(
+    () => {
+      const list = queryStatements();
+      if (editorSelection() || list.length < 2) return null;
+      const current = list[activeStatementIndex()] ?? list[0];
+      const sql = activeQuerySql();
+      const starts = activeSqlLineStarts();
+      return { start: positionOf(sql, current.start, starts), end: positionOf(sql, current.end, starts) };
+    },
+    {
+      equals: (a, b) =>
+        a === b ||
+        (!!a && !!b && a.start.line === b.start.line && a.start.column === b.start.column && a.end.line === b.end.line && a.end.column === b.end.column),
+    },
+  );
 
   const decorations = computed<EditorDecoration[]>(() => {
     const base = colours();

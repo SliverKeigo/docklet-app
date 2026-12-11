@@ -1,7 +1,9 @@
 // Compares two tables' columns and indexes and generates dialect-accurate
-// migration SQL to bring `target` in line with `source`.
+// migration SQL (emitting DROP INDEX before CREATE INDEX so same-name index
+// changes apply cleanly without collision).
 import { qualifyTable, quoteIdentifier } from "./ddl";
-import { createIndexSql, dropIndexSql } from "./objects";
+import { quoteSqlString } from "./literals";
+import { columnCommentSql, createIndexSql, dropIndexSql } from "./objects";
 import type { ColumnInfo, DatabaseKind, IndexInfo, TableDetails } from "../types/database";
 
 export interface ColumnDiff {
@@ -23,38 +25,35 @@ export interface IndexDiff {
 export interface SchemaDiffResult {
   columnDiffs: ColumnDiff[];
   indexDiffs: IndexDiff[];
-  /** Builds the complete migration script (`includeDrops` opts into DROP COLUMN / DROP INDEX). */
   migrationSql(includeDrops?: boolean): string;
 }
 
-const normType = (t: string) => t.trim().replace(/\s+/g, " ").toUpperCase();
+const normType = (t: string) => t.trim().replace(/\s+/g, " ").replace(/\s*,\s*/g, ",").toUpperCase();
 const normDefault = (d: string | null | undefined) => (d ?? "").trim().replace(/\s+/g, " ");
 const normComment = (c: string | null | undefined) => (c ?? "").trim();
 
-function columnDef(col: ColumnInfo, dialect: DatabaseKind): string {
-  const parts = [quoteIdentifier(col.name, dialect), col.dataType.trim()];
+function columnDef(col: ColumnInfo, dialect: DatabaseKind, nameOverride?: string): string {
+  const parts = [quoteIdentifier(nameOverride ?? col.name, dialect), col.dataType.trim()];
   const def = normDefault(col.defaultValue);
   if (def) parts.push(`DEFAULT ${def}`);
   if (!col.nullable) parts.push("NOT NULL");
-  if (dialect === "mysql" && normComment(col.comment)) {
-    parts.push(`COMMENT '${normComment(col.comment).replace(/'/g, "''")}'`);
-  }
+  const comment = normComment(col.comment);
+  if (dialect === "mysql" && comment) parts.push(`COMMENT ${quoteSqlString(comment, dialect)}`);
   return parts.join(" ");
 }
 
 function addColumnSql(schema: string, table: string, col: ColumnInfo, dialect: DatabaseKind): string[] {
   const fq = qualifyTable(schema, table, dialect);
-  const out = [`ALTER TABLE ${fq} ADD ${dialect === "oracle" ? `(${columnDef(col, dialect)})` : `COLUMN ${columnDef(col, dialect)}`};`];
+  const out = [
+    dialect === "oracle"
+      ? `ALTER TABLE ${fq} ADD (${columnDef(col, dialect)});`
+      : `ALTER TABLE ${fq} ADD COLUMN ${columnDef(col, dialect)};`,
+  ];
   const comment = normComment(col.comment);
   if (comment && (dialect === "oracle" || dialect === "postgres")) {
-    out.push(`COMMENT ON COLUMN ${fq}.${quoteIdentifier(col.name, dialect)} IS '${comment.replace(/'/g, "''")}';`);
+    out.push(columnCommentSql(schema, table, col.name, comment, dialect));
   }
   return out;
-}
-
-function dropColumnSql(schema: string, table: string, col: ColumnInfo, dialect: DatabaseKind): string[] {
-  const fq = qualifyTable(schema, table, dialect);
-  return [`ALTER TABLE ${fq} DROP COLUMN ${quoteIdentifier(col.name, dialect)};`];
 }
 
 function modifyColumnSql(
@@ -78,34 +77,26 @@ function modifyColumnSql(
     if (defChanged) parts.push(`DEFAULT ${normDefault(source.defaultValue) || "NULL"}`);
     if (nullChanged) parts.push(source.nullable ? "NULL" : "NOT NULL");
     if (parts.length > 1) out.push(`ALTER TABLE ${fq} MODIFY (${parts.join(" ")});`);
-    if (commentChanged) {
-      out.push(`COMMENT ON COLUMN ${fq}.${colIdent} IS '${normComment(source.comment).replace(/'/g, "''")}';`);
-    }
+    if (commentChanged) out.push(columnCommentSql(schema, table, target.name, normComment(source.comment), dialect));
   } else if (dialect === "postgres") {
     if (typeChanged) out.push(`ALTER TABLE ${fq} ALTER COLUMN ${colIdent} TYPE ${source.dataType.trim()};`);
     if (defChanged) {
       const def = normDefault(source.defaultValue);
       out.push(def ? `ALTER TABLE ${fq} ALTER COLUMN ${colIdent} SET DEFAULT ${def};` : `ALTER TABLE ${fq} ALTER COLUMN ${colIdent} DROP DEFAULT;`);
     }
-    if (nullChanged) {
-      out.push(`ALTER TABLE ${fq} ALTER COLUMN ${colIdent} ${source.nullable ? "DROP NOT NULL" : "SET NOT NULL"};`);
-    }
-    if (commentChanged) {
-      out.push(`COMMENT ON COLUMN ${fq}.${colIdent} IS '${normComment(source.comment).replace(/'/g, "''")}';`);
-    }
+    if (nullChanged) out.push(`ALTER TABLE ${fq} ALTER COLUMN ${colIdent} ${source.nullable ? "DROP NOT NULL" : "SET NOT NULL"};`);
+    if (commentChanged) out.push(columnCommentSql(schema, table, target.name, normComment(source.comment), dialect));
   } else if (dialect === "mysql") {
-    if (typeChanged || nullChanged || defChanged || commentChanged) {
-      out.push(`ALTER TABLE ${fq} MODIFY COLUMN ${columnDef(source, dialect)};`);
-    }
+    out.push(`ALTER TABLE ${fq} MODIFY COLUMN ${columnDef(source, dialect, target.name)};`);
   } else {
-    out.push(`-- SQLite 不支持直接修改列 ${target.name}（目标：${source.dataType}），请通过重建表迁移`);
+    out.push(`-- SQLite 不支持原地修改列 ${colIdent}，需通过新建表迁移`);
   }
   return out;
 }
 
 function indexKey(idx: IndexInfo): string {
-  const cols = idx.columns.map((c) => `${c.name.toUpperCase()}:${c.descending ? "DESC" : "ASC"}`).join(",");
-  return `${idx.unique ? "U" : "N"}:${cols}`;
+  const cols = idx.columns.map((c) => `${c.expression ? c.name.trim() : c.name.toUpperCase()}:${c.descending ? "D" : "A"}`).join(",");
+  return `${idx.unique ? "U" : "N"}|${idx.indexType.toUpperCase()}|${cols}`;
 }
 
 export function diffTables(
@@ -113,12 +104,13 @@ export function diffTables(
   target: { schema: string; table: string; columns: ColumnInfo[]; details?: TableDetails | null },
   dialect: DatabaseKind = "oracle",
 ): SchemaDiffResult {
+  const colKey = (name: string) => (dialect === "oracle" ? name.toUpperCase() : name);
   const columnDiffs: ColumnDiff[] = [];
-  const srcByName = new Map(source.columns.map((c) => [c.name.toUpperCase(), c]));
-  const dstByName = new Map(target.columns.map((c) => [c.name.toUpperCase(), c]));
+  const srcByName = new Map(source.columns.map((c) => [colKey(c.name), c]));
+  const dstByName = new Map(target.columns.map((c) => [colKey(c.name), c]));
 
   for (const sCol of source.columns) {
-    const tCol = dstByName.get(sCol.name.toUpperCase());
+    const tCol = dstByName.get(colKey(sCol.name));
     if (!tCol) {
       columnDiffs.push({
         kind: "add",
@@ -141,7 +133,7 @@ export function diffTables(
     if (changes.length) {
       columnDiffs.push({
         kind: "modify",
-        name: sCol.name,
+        name: tCol.name,
         source: sCol,
         target: tCol,
         changes,
@@ -151,21 +143,21 @@ export function diffTables(
   }
 
   for (const tCol of target.columns) {
-    if (!srcByName.has(tCol.name.toUpperCase())) {
+    if (!srcByName.has(colKey(tCol.name))) {
       columnDiffs.push({
         kind: "drop",
         name: tCol.name,
         target: tCol,
-        changes: [`目标表多余列 ${tCol.dataType}`],
-        sql: dropColumnSql(target.schema, target.table, tCol, dialect),
+        changes: [`目标表多余列 (${tCol.dataType})`],
+        sql: [`ALTER TABLE ${qualifyTable(target.schema, target.table, dialect)} DROP COLUMN ${quoteIdentifier(tCol.name, dialect)};`],
       });
     }
   }
 
   const indexDiffs: IndexDiff[] = [];
-  const srcIndexes = (source.details?.indexes ?? []).filter((i) => !i.constraint);
-  const dstIndexes = (target.details?.indexes ?? []).filter((i) => !i.constraint);
-  if (srcIndexes.length || dstIndexes.length) {
+  if (source.details && target.details) {
+    const srcIndexes = source.details.indexes.filter((i) => !i.constraint);
+    const dstIndexes = target.details.indexes.filter((i) => !i.constraint);
     const dstKeys = new Set(dstIndexes.map(indexKey));
     const srcKeys = new Set(srcIndexes.map(indexKey));
     for (const idx of srcIndexes) {
@@ -179,7 +171,12 @@ export function diffTables(
             createIndexSql(
               target.schema,
               target.table,
-              { name: idx.name, unique: idx.unique, bitmap: idx.indexType.toUpperCase() === "BITMAP", columns: idx.columns.map((c) => ({ name: c.name, descending: c.descending })) },
+              {
+                name: idx.name,
+                unique: idx.unique,
+                bitmap: idx.indexType.toUpperCase() === "BITMAP",
+                columns: idx.columns.map((c) => ({ name: c.name, descending: c.descending, expression: c.expression })),
+              },
               dialect,
             ),
           ],
@@ -208,10 +205,11 @@ export function diffTables(
         if (d.kind === "drop" && !includeDrops) continue;
         lines.push(...d.sql);
       }
-      for (const d of indexDiffs) {
-        if (d.kind === "drop" && !includeDrops) continue;
-        lines.push(...d.sql);
+      // Emit DROP INDEX before CREATE INDEX so modifying an index while keeping its name succeeds.
+      if (includeDrops) {
+        for (const d of indexDiffs) if (d.kind === "drop") lines.push(...d.sql);
       }
+      for (const d of indexDiffs) if (d.kind === "add") lines.push(...d.sql);
       return lines.join("\n");
     },
   };

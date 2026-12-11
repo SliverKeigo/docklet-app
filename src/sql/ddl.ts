@@ -1,6 +1,7 @@
 // Multi-dialect DDL for the table designer and Create Table wizard: column
 // types, identifier quoting, and ALTER / CREATE TABLE statement generation.
 import type { ColumnInfo, DatabaseKind } from "../types/database";
+import { quoteSqlString } from "./literals";
 
 export interface ColumnDraft {
   name: string;
@@ -139,7 +140,7 @@ export function storedName(name: string): string {
 /** The name as DDL writes it: bare when Oracle allows, else quoted. */
 export function identifier(name: string): string {
   const stored = storedName(name);
-  return SIMPLE.test(stored) && !RESERVED.has(stored) ? stored : `"${stored}"`;
+  return SIMPLE.test(stored) && !RESERVED.has(stored) ? stored : `"${stored.replace(/"/g, '""')}"`;
 }
 
 /** Quotes an identifier according to the database dialect (preserving case for non-Oracle). */
@@ -180,12 +181,13 @@ export function columnDefinition(draft: ColumnDraft, dialect: DatabaseKind = "or
     `${quoteIdentifier(draft.name, dialect)} ${columnType(draft, dialect)}` +
     (defaultValue ? ` DEFAULT ${defaultValue}` : "") +
     (draft.nullable ? "" : " NOT NULL") +
-    (dialect === "mysql" && comment ? ` COMMENT '${comment.replace(/'/g, "''")}'` : "")
+    (dialect === "mysql" && comment ? ` COMMENT ${quoteSqlString(comment, dialect)}` : "")
   );
 }
 
 /** One statement adding every draft, so they apply together or not at all. */
 export function addColumnSql(schema: string, table: string, drafts: ColumnDraft[], dialect: DatabaseKind = "oracle"): string {
+  if (!drafts.length) return "";
   const target = qualifyTable(schema, table, dialect);
   if (dialect !== "oracle") {
     return drafts.map((d) => `ALTER TABLE ${target} ADD COLUMN ${columnDefinition(d, dialect)};`).join("\n");
@@ -224,14 +226,14 @@ export function createTableStatements(
   const keys = columns.filter((c) => c.primaryKey).map((c) => quoteIdentifier(c.name, dialect));
   if (keys.length) lines.push(`  PRIMARY KEY (${keys.join(", ")})`);
   const comment = tableComment.trim();
-  const suffix = dialect === "mysql" && comment ? ` COMMENT = '${comment.replace(/'/g, "''")}'` : "";
+  const suffix = dialect === "mysql" && comment ? ` COMMENT = ${quoteSqlString(comment, dialect)}` : "";
   const statements = [`CREATE TABLE ${target} (\n${lines.join(",\n")}\n)${suffix};`];
   if (dialect === "oracle" || dialect === "postgres") {
-    if (comment) statements.push(`COMMENT ON TABLE ${target} IS '${comment.replace(/'/g, "''")}';`);
+    if (comment) statements.push(`COMMENT ON TABLE ${target} IS ${quoteSqlString(comment, dialect)};`);
     for (const c of columns) {
       const colComment = c.comment?.trim();
       if (colComment) {
-        statements.push(`COMMENT ON COLUMN ${target}.${quoteIdentifier(c.name, dialect)} IS '${colComment.replace(/'/g, "''")}';`);
+        statements.push(`COMMENT ON COLUMN ${target}.${quoteIdentifier(c.name, dialect)} IS ${quoteSqlString(colComment, dialect)};`);
       }
     }
   }
@@ -279,8 +281,10 @@ export function validateDraft(draft: ColumnDraft, existingNames: string[], diale
       errors.precision = `精度应为 1–${maxPrecision}`;
     }
     if (scale) {
+      const minScale = dialect === "mysql" ? 0 : -84;
+      const maxScale = dialect === "mysql" ? Math.min(30, Number(precision) || 30) : 127;
       if (!precision) errors.scale = "填写小数位前请先填写精度";
-      else if (!isInt(scale) || Number(scale) < -84 || Number(scale) > 127) errors.scale = "小数位应为 -84–127";
+      else if (!isInt(scale) || Number(scale) < minScale || Number(scale) > maxScale) errors.scale = `小数位应为 ${minScale}–${maxScale}`;
     }
   }
   if (spec.size === "fraction") {
@@ -310,18 +314,19 @@ export type StructureChange =
 
 /** A column as the editor's form holds it: its type split into its parts. */
 export function draftOf(column: ColumnInfo, dialect: DatabaseKind = "oracle"): ColumnDraft {
-  const match = /^([A-Z_0-9 ]+?)\s*(?:\(\s*(\d+|\*)\s*(?:BYTE|CHAR)?\s*(?:,\s*(-?\d+)\s*)?\))?$/i.exec(column.dataType.trim());
+  // Keep CHAR length semantics (`VARCHAR2(100 CHAR)`) and wildcard precision (`NUMBER(*,2)`) whole so edits never silently downgrade them.
+  const trimmed = column.dataType.trim();
+  const match = /^([A-Z_0-9 ]+?)\s*(?:\(\s*(\d+)\s*(?:BYTE)?\s*(?:,\s*(-?\d+)\s*)?\))?$/i.exec(trimmed);
   const base = match?.[1].trim().toUpperCase() ?? "";
   const spec = typesFor(dialect).find((t) => t.name === base);
   const fields = { name: column.name, nullable: column.nullable, defaultValue: column.defaultValue?.trim() ?? "", comment: column.comment ?? "" };
-  // A type the form cannot split (TIMESTAMP WITH TIME ZONE, XMLTYPE, ...) is kept whole.
-  if (!spec || !match) return { ...fields, type: column.dataType.trim(), length: "", precision: "", scale: "" };
-  const size = match[2] === "*" ? "" : match[2] ?? "";
+  if (!spec || !match) return { ...fields, type: trimmed, length: "", precision: "", scale: "" };
+  const size = match[2] ?? "";
   if (spec.size === "length") return { ...fields, type: spec.name, length: size, precision: "", scale: "" };
   return { ...fields, type: spec.name, length: "", precision: size, scale: match[3] ?? "" };
 }
 
-const normalType = (type: string) => type.replace(/\s+/g, "").toUpperCase();
+const normalType = (type: string) => type.replace(/\(\s*(\d+)\s+BYTE\s*\)/gi, "($1)").replace(/\s+/g, "").toUpperCase();
 
 /** What a modification changes, compared with the column as it is. */
 export function modifiedParts(original: ColumnInfo, column: ColumnDraft, dialect: DatabaseKind = "oracle") {
@@ -338,7 +343,7 @@ export function modifiedParts(original: ColumnInfo, column: ColumnDraft, dialect
 export function changeSql(schema: string, table: string, change: StructureChange, dialect: DatabaseKind = "oracle"): string[] {
   const target = qualifyTable(schema, table, dialect);
   const comment = (column: ColumnDraft) =>
-    `COMMENT ON COLUMN ${target}.${quoteIdentifier(column.name, dialect)} IS '${(column.comment ?? "").trim().replace(/'/g, "''")}';`;
+    `COMMENT ON COLUMN ${target}.${quoteIdentifier(column.name, dialect)} IS ${quoteSqlString((column.comment ?? "").trim(), dialect)};`;
 
   if (change.kind === "add") {
     if (dialect === "oracle") {

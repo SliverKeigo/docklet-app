@@ -120,13 +120,16 @@ export async function openSession(connection: SavedConnection, password?: string
   return "open";
 }
 
-/** Closes the session and forgets what was read through it. */
+/** Closes the session and frees all cached schemas, columns, details, DDL, routines, and pages. */
 export async function closeSession(connectionId: string) {
   const nativeId = openNativeId(connectionId);
   drop(sessions, connectionId);
   drop(schemaLists, connectionId);
   drop(schemaObjects, connectionId);
   drop(tableColumnCache, connectionId);
+  drop(tableDetailsCache, connectionId);
+  drop(tableDdlCache, connectionId);
+  drop(schemaRoutineCache, connectionId);
   clearTablePageCache(connectionId);
   if (nativeId) await native.disconnect(nativeId).catch(() => null);
 }

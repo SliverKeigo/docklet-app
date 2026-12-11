@@ -6,11 +6,28 @@
 // INSERT, UPDATE and DELETE of literals, held in a transaction per session
 // while it is in manual commit (rolled back on disconnect). Anything else
 // fails as the database would.
-import { columnKind, type Filter } from "../src/sql/select";
-import { bare, LITERAL, NAME, parseConditions, unquote } from "../src/sql/where";
+import { columnKind, type Filter, type FilterOp } from "../src/sql/select";
 import type { ColumnInfo, Value } from "../src/types/database";
 import { type Cell, ROWS } from "./sampleRows";
 import { COLUMNS, SCHEMAS } from "./sampleSchema";
+
+const NAME = String.raw`(?:[A-Za-z_][\w$#]*\.)?[A-Za-z_][\w$#]*`;
+const LITERAL = String.raw`'(?:[^']|'')*'|-?\d+(?:\.\d+)?|NULL`;
+const unquote = (literal: string) => (literal.startsWith("'") ? literal.slice(1, -1).replace(/''/g, "'") : literal);
+const bare = (name: string) => name.split(".").pop()!.toUpperCase();
+
+function parseConditions(where: string): Filter[] | null {
+  const filters: Filter[] = [];
+  for (const part of where.split(/\s+AND\s+/i)) {
+    const match = new RegExp(String.raw`^(${NAME})\s*(=|<>|!=|>=|<=|>|<|NOT\s+LIKE|LIKE|IS\s+NOT\s+NULL|IS\s+NULL)\s*(${LITERAL})?$`, "i").exec(part.trim());
+    if (!match) return null;
+    const op = match[2].toUpperCase().replace(/\s+/g, " ").replace("!=", "<>") as FilterOp;
+    const isNull = op === "IS NULL" || op === "IS NOT NULL";
+    if (isNull !== (match[3] === undefined)) return null;
+    filters.push({ column: bare(match[1]), op, value: isNull ? "" : unquote(match[3]) });
+  }
+  return filters;
+}
 
 const fail = (code: string, message: string): never => {
   throw new Error(JSON.stringify({ code, message }));
@@ -412,7 +429,6 @@ export function sampleDatabase(saved: unknown[] = CONNECTIONS): Record<string, (
       const path = sampleDisk.open;
       return path == null ? "null" : JSON.stringify({ path, name: baseName(path), text: sampleDisk.files[path] ?? "" });
     },
-    "Files.readSql": (path: string) => JSON.stringify({ path, name: baseName(path), text: sampleDisk.files[path] ?? "" }),
     "Files.saveSql": (path: string, _name: string, text: string) => {
       const to = path || sampleDisk.saveAs;
       if (!to) return "null";

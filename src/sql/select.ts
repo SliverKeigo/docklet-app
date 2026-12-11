@@ -2,6 +2,7 @@
 // and dialect-specific paging (Oracle, PostgreSQL, MySQL, SQLite).
 import type { ColumnInfo, DatabaseKind } from "../types/database";
 import { qualifyTable, quoteIdentifier } from "./ddl";
+import { DATE_LITERAL, NUMBER_LITERAL, quoteSqlString } from "./literals";
 
 export type FilterOp = "=" | "<>" | ">" | ">=" | "<" | "<=" | "LIKE" | "NOT LIKE" | "IS NULL" | "IS NOT NULL";
 
@@ -29,7 +30,6 @@ export interface TableQuery {
   sort: { column: string; descending: boolean } | null;
   page: number;
   pageSize: number;
-  /** A WHERE clause typed as SQL, ANDed with the conditions; empty for none. */
   where?: string;
 }
 
@@ -51,20 +51,15 @@ export function columnKind(dataType: string): ColumnKind {
   return "text";
 }
 
-const NUMBER = /^-?\d+(\.\d+)?$/;
-const DATE_TEXT = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/;
-
-/** Why a condition cannot run, or null. A condition without a value is skipped, not an error. */
 export function validateFilter(filter: Filter, dataType: string): string | null {
   const value = filter.value.trim();
   if (!needsValue(filter.op) || !value || filter.op === "LIKE" || filter.op === "NOT LIKE") return null;
   const kind = columnKind(dataType);
-  if (kind === "number" && !NUMBER.test(value)) return `${filter.column} 是数值列，请输入数字`;
-  if (kind === "date" && !DATE_TEXT.test(value)) return `${filter.column} 是日期列，请按 2005-01-31 或 2005-01-31 13:45:00 填写`;
+  if (kind === "number" && !NUMBER_LITERAL.test(value)) return `${filter.column} 是数值列，请输入数字`;
+  if (kind === "date" && !DATE_LITERAL.test(value)) return `${filter.column} 是日期列，请按 2005-01-31 或 2005-01-31 13:45:00 填写`;
   return null;
 }
 
-/** The conditions that take part: complete ones only. */
 export function activeFilters(filters: Filter[]): Filter[] {
   return filters.filter((f) => !needsValue(f.op) || f.value.trim());
 }
@@ -73,13 +68,13 @@ function literal(value: string, dataType: string, op: FilterOp, dialect: Databas
   const trimmed = value.trim();
   const kind = columnKind(dataType);
   if (op !== "LIKE" && op !== "NOT LIKE") {
-    if (kind === "number" && NUMBER.test(trimmed)) return trimmed;
-    if (kind === "date" && DATE_TEXT.test(trimmed)) {
+    if (kind === "number" && NUMBER_LITERAL.test(trimmed)) return trimmed;
+    if (kind === "date" && DATE_LITERAL.test(trimmed)) {
       if (dialect === "oracle") return trimmed.length === 10 ? `DATE '${trimmed}'` : `TIMESTAMP '${trimmed}'`;
-      return `'${trimmed}'`;
+      return quoteSqlString(trimmed, dialect);
     }
   }
-  return `'${value.replace(/'/g, "''")}'`;
+  return quoteSqlString(value, dialect);
 }
 
 function condition(filter: Filter, columns: ColumnInfo[], dialect: DatabaseKind = "oracle"): string {
@@ -93,13 +88,12 @@ function fromWhere(schema: string, table: string, columns: ColumnInfo[], query: 
   const lines = [`FROM ${qualifyTable(schema, table, dialect)}`];
   const parts = activeFilters(query.filters).map((f) => condition(f, columns, dialect));
   const where = query.where?.trim();
-  // In parentheses, so an OR typed there stays inside its own condition.
-  if (where) parts.push(parts.length ? `(${where})` : where);
+  // Newline before `)` prevents a trailing `--` line comment from swallowing the closing paren.
+  if (where) parts.push(parts.length ? (where.includes("--") ? `(${where}\n)` : `(${where})`) : where);
   if (parts.length) lines.push(`WHERE ${parts.join("\n  AND ")}`);
   return lines;
 }
 
-/** How many rows the view's conditions keep (the footer's total). */
 export function buildCountSql(
   schema: string,
   table: string,
@@ -110,7 +104,6 @@ export function buildCountSql(
   return ["SELECT COUNT(*)", ...fromWhere(schema, table, columns, query, dialect)].join("\n");
 }
 
-/** The query for the view; `paged` adds dialect-appropriate OFFSET / FETCH or LIMIT / OFFSET. */
 export function buildSelectSql(
   schema: string,
   table: string,
@@ -123,8 +116,8 @@ export function buildSelectSql(
   const lines = ["SELECT *", ...fromWhere(schema, table, columns, query, dialect)];
   if (query.sort) lines.push(`ORDER BY ${quoteIdentifier(query.sort.column, dialect)} ${query.sort.descending ? "DESC" : "ASC"}`);
   if (paged) {
-    const offset = query.page * query.pageSize;
-    const limit = query.pageSize + extra;
+    const offset = Math.max(0, Math.trunc(query.page)) * Math.max(1, Math.trunc(query.pageSize));
+    const limit = Math.max(1, Math.trunc(query.pageSize)) + Math.max(0, Math.trunc(extra));
     lines.push(dialect === "oracle" ? `OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY` : `LIMIT ${limit} OFFSET ${offset}`);
   }
   return lines.join("\n");

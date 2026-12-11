@@ -11,6 +11,7 @@ export interface SavedQueryTab {
   connectionId: string | null;
   sql: string;
   file?: { path: string; name: string } | null;
+  dirty?: boolean;
 }
 
 export interface WorkspaceSnapshot {
@@ -33,7 +34,7 @@ export function buildWorkspaceSnapshot(): WorkspaceSnapshot {
         title: t.title,
         connectionId: t.connectionId,
         sql: sql.length <= MAX_SQL_LEN ? sql : sql.slice(0, MAX_SQL_LEN),
-        ...(t.file ? { file: t.file } : {}),
+        ...(t.file ? { file: t.file, ...(t.savedSql != null && t.savedSql !== sql ? { dirty: true } : {}) } : {}),
       };
     }),
     activeIndex,
@@ -93,16 +94,17 @@ export async function restoreWorkspace() {
       connectionId: resolveConn(head.connectionId),
       sql: head.sql,
       file: head.file ?? null,
-      savedSql: head.file ? head.sql : null,
+      savedSql: head.file ? (head.dirty ? "" : head.sql) : null,
     });
     const createdIds = [first.id];
     for (const item of tail) {
       newQueryTab(item.sql, item.title || undefined, resolveConn(item.connectionId));
       const latest = tabs().at(-1)!;
-      if (item.file) updateTab(latest.id, { file: item.file, savedSql: item.sql });
+      if (item.file) updateTab(latest.id, { file: item.file, savedSql: item.dirty ? "" : item.sql });
       createdIds.push(latest.id);
     }
-    const idx = typeof parsed?.activeIndex === "number" ? Math.min(createdIds.length - 1, Math.max(0, parsed.activeIndex)) : 0;
+    const rawIdx = parsed?.activeIndex;
+    const idx = typeof rawIdx === "number" && Number.isInteger(rawIdx) ? Math.min(createdIds.length - 1, Math.max(0, rawIdx)) : 0;
     activeTabId.set(createdIds[idx]);
   } catch {
     // Ignore corrupt snapshot.

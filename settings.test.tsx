@@ -1,7 +1,7 @@
 // 设置 → 驱动: the installed drivers, stubbed (`testDrivers.ts`): no test
 // reads the real data directory.
 import { expect, open as openApp, test } from "nsh/test";
-import { ensured, oracleDriver, withDrivers } from "./testDrivers";
+import { installedFromCatalog, oracleDriver, withDrivers } from "./testDrivers";
 import type { DriverInfo } from "./src/types/database";
 
 const vault = {
@@ -58,14 +58,10 @@ test("the catalog downloads a driver, and offers a newer one", async () => {
 });
 
 test("drivers are not auto-updated at launch", async () => {
-  let updatedAtLaunch = false;
-  const modules = withDrivers(vault, [oracleDriver({ version: "0.1.1" })]) as Record<string, unknown>;
-  modules["Drivers.updateAll"] = () => {
-    updatedAtLaunch = true;
-    return JSON.stringify({ updated: [{ id: "oracle", name: "Oracle", version: "0.2.0" }], busy: [], failed: [] });
-  };
+  const before = installedFromCatalog.length;
+  const modules = withDrivers(vault, [oracleDriver({ version: "0.1.1" })]);
   const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
-  expect(updatedAtLaunch).toBe(false);
+  expect(installedFromCatalog.slice(before)).toEqual([]);
   expect(app.texts().some((t) => t.includes("已自动更新驱动"))).toBe(false);
 });
 
@@ -86,9 +82,9 @@ test("testing a connection without a driver does not auto-download one", async (
   await app.type("主机", "db.example");
   await app.type("服务名", "ORCL");
   await app.type("用户名", "scott");
-  const before = ensured.length;
+  const before = installedFromCatalog.length;
   await app.press("测试连接");
-  expect(ensured.slice(before)).toEqual([]);
+  expect(installedFromCatalog.slice(before)).toEqual([]);
   expect(app.texts()).toContain("未安装 Oracle 驱动，请先到 设置 → 驱动 中安装");
 });
 

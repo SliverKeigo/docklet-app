@@ -183,22 +183,6 @@ export interface CatalogEntry {
   available: boolean;
 }
 
-/** What `drivers.updateAll` did. */
-export interface DriverUpdateReport {
-  updated: { id: string; name: string; version: string }[];
-  /** Drivers with a later release left alone: connections are open through them. */
-  busy: string[];
-  failed: string[];
-}
-
-/** What `drivers.ensure` installed. */
-export interface DriverManifest {
-  id: string;
-  kind: DatabaseKind;
-  name: string;
-  version: string;
-}
-
 export interface DriverCheck {
   ok: boolean;
   message: string;

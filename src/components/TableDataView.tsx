@@ -3,7 +3,7 @@
 // effect on 应用筛选 (or Return in a value), as against a real database each
 // change is a round trip.
 import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
-import { DataTable, type DataTableContextMenu, type DataTableRef, Editor, Input } from "nsh/base";
+import { DataTable, type DataTableContextMenu, type DataTableRef, Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import {
   activeFilters,
@@ -31,10 +31,10 @@ import { gridSelection } from "./gridSelection";
 import { FindBar, gridFind } from "./FindBar";
 import { ValueViewer, type ViewedCell } from "./ValueViewer";
 import { RowForm } from "./RowForm";
-import { Icon, type IconName } from "../ui/Icon";
+import type { IconName } from "../ui/Icon";
 import { columnWidth, formatValue, isNumericColumn } from "./ResultGrid";
 import type { Value } from "../types/database";
-import { Badge, Empty, Panel, GRID_CLASSES, GRID_FONT_SIZE, GRID_ROW_HEIGHT, NUMERIC_CELL, ToolbarSeparator } from "../ui/surface";
+import { Badge, Empty, Panel, GRID_CLASSES, NUMERIC_CELL, SqlCodeView, ToolbarSeparator } from "../ui/surface";
 
 function BarButton(props: { label: string; primary?: boolean; disabled?: boolean; icon?: IconName; onPress: () => void }) {
   return <Button label={props.label} icon={props.icon} size="sm" variant={props.primary ? "primary" : "ghost"} disabled={props.disabled} onPress={props.onPress} />;
@@ -360,20 +360,24 @@ export function TableDataView(props: { tabId: string }) {
     const [key, direction] = sortKey().split(":");
     return sortKey() ? { key, direction: direction as "ascending" | "descending" } : null;
   });
+  // Cache JSON key strings per page so editing one cell doesn't re-stringify every row twice.
+  const rowKeyIds = computed(() => {
+    const p = page();
+    return p.rows.map((_, r) => {
+      const key = keyOf(r);
+      return key ? keyId(key) : null;
+    });
+  });
   const gridCellClasses = computed(() => {
     const p = page();
     const e = edits();
+    const ids = rowKeyIds();
     const hasDeletes = Object.keys(e.deletes).length > 0;
     const hasUpdates = Object.keys(e.updates).length > 0;
-    const hasRowEdits = hasDeletes || hasUpdates;
     const out: { row: number; column: number; class: string }[] = [];
     for (let r = 0; r < p.rows.length; r++) {
       const row = p.rows[r];
-      let id: string | null = null;
-      if (hasRowEdits) {
-        const key = keyOf(r);
-        id = key ? keyId(key) : null;
-      }
+      const id = ids[r];
       if (id && hasDeletes && id in e.deletes) {
         for (let column = 0; column < p.columns.length; column++) {
           out.push({ row: r, column: column + ROW_NUMBER, class: "bg-destructive/12 text-destructive" });
@@ -397,60 +401,50 @@ export function TableDataView(props: { tabId: string }) {
     }
     return out;
   });
-  // Compute column widths in JS once per column set (no native `autoFit`, which
-  // otherwise forces CoreText measurement across every cell of wide tables on
-  // the main thread). Widths stay stable across page flips.
   const measuredWidths = new Map<string, number>();
   const gridColumns = computed(() => {
     const p = page();
     const rowWidth = Math.max(40, String(p.offset + p.rows.length).length * 8 + 18);
     let sample: string[][] | null = null;
+    const nullLabel = nullDisplayText();
     const widthFor = (name: string, dataType: string, index: number) => {
       const existing = measuredWidths.get(name);
       if (existing != null) return existing;
-      if (!sample) sample = p.rows.slice(0, 50).map((row) => row.map(formatValue));
+      if (!sample) sample = p.rows.slice(0, 50).map((row) => row.map((v) => formatValue(v, nullLabel)));
       const minW = Math.max(columnKind(dataType) === "date" ? 170 : 90, name.length * 8 + 40);
       const w = columnWidth(name, minW, sample, index);
       measuredWidths.set(name, w);
       return w;
     };
     return [
-      {
-        key: "row",
-        title: "",
-        width: rowWidth,
-        align: "end" as const,
-        fixed: "left" as const,
-        resizable: false,
-        cellClass: GRID_CLASSES.rowHeader,
-      },
+      { key: "row", title: "", width: rowWidth, align: "end" as const, fixed: "left" as const, resizable: false, cellClass: GRID_CLASSES.rowHeader },
       ...p.columns.map((column, index) => ({
         key: String(index),
         title: column.name,
         sortable: true,
         width: widthFor(column.name, column.dataType, index),
         minWidth: 60,
-        // Numbers line up on the right in their cells; titles all start at the left.
         align: "start" as const,
         cellClass: isNumericColumn(column.dataType, p.rows, index) ? NUMERIC_CELL : null,
       })),
-      // Takes the width the columns leave, so the grid's lines reach the edge.
       { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, selectable: false },
     ];
   });
   const gridData = computed(() => {
     const p = page();
     const e = edits();
+    const ids = rowKeyIds();
     const hasUpdates = Object.keys(e.updates).length > 0;
-    const shown = (text: Typed) => (text === null ? nullDisplayText() : text);
+    const nullLabel = nullDisplayText();
     const out: Record<string, string>[] = new Array(p.rows.length + e.inserts.length);
     for (let r = 0; r < p.rows.length; r++) {
       const row = p.rows[r];
       const rec: Record<string, string> = { row: String(p.offset + r + 1) };
-      const changed = hasUpdates ? (() => { const key = keyOf(r); return key ? e.updates[keyId(key)]?.values : undefined; })() : undefined;
+      const id = hasUpdates ? ids[r] : null;
+      const changed = id ? e.updates[id]?.values : undefined;
       for (let index = 0; index < row.length; index++) {
         const name = p.columns[index].name;
-        rec[String(index)] = changed && name in changed ? shown(changed[name]) : formatValue(row[index]);
+        rec[String(index)] = changed && name in changed ? (changed[name] === null ? nullLabel : changed[name]!) : formatValue(row[index], nullLabel);
       }
       out[r] = rec;
     }
@@ -918,16 +912,7 @@ export function TableDataView(props: { tabId: string }) {
             </>
           }
         >
-          <Editor
-            class="flex-1 bg-background border-t border-border"
-            accessibilityLabel="将执行的 SQL"
-            readOnly
-            softWrap
-            fontSize={12}
-            lineHeight={18}
-            classes={{ content: "px-4 pt-2 font-mono", selection: "bg-signal/25" }}
-            value={statements()}
-          />
+          <SqlCodeView class="flex-1 bg-background border-t border-border" label="将执行的 SQL" value={statements()} />
         </Panel>
       ) : null}
     </View>

@@ -20,12 +20,14 @@ export function cellText(value: Value | undefined): string {
 
 /** The cells of `range` as tab-separated lines, with the column names first when `header`. */
 export function rangeText(columns: string[], rows: Value[][], range: CellRange, header = false): string {
+  const left = Math.max(0, range.left);
+  const right = range.right;
   const lines: string[] = [];
-  if (header) lines.push(columns.slice(range.left, range.right + 1).join("\t"));
-  for (let r = range.top; r <= range.bottom; r++) {
+  if (header) lines.push(columns.slice(left, right + 1).join("\t"));
+  for (let r = Math.max(0, range.top); r <= range.bottom; r++) {
     const row = rows[r];
     if (!row) continue;
-    lines.push(row.slice(range.left, range.right + 1).map((v) => cellText(v).replace(/[\t\n]/g, " ")).join("\t"));
+    lines.push(row.slice(left, right + 1).map((v) => cellText(v).replace(/[\t\r\n]/g, " ")).join("\t"));
   }
   return lines.join("\n");
 }
@@ -48,8 +50,11 @@ export function findCells(rows: Value[][], query: string): CellPosition[] {
   const out: CellPosition[] = [];
   rows.forEach((row, r) =>
     row.forEach((value, column) => {
-      const text = value.type === "null" ? "null" : cellText(value).toLowerCase();
-      if (text.includes(needle)) out.push({ row: r, column });
+      if (value.type === "null") {
+        if (needle === "null") out.push({ row: r, column });
+      } else if (cellText(value).toLowerCase().includes(needle)) {
+        out.push({ row: r, column });
+      }
     }),
   );
   return out;
