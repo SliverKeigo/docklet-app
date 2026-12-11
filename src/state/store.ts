@@ -11,6 +11,7 @@ import { defaultTableQuery, type Filter, type TableQuery } from "../sql/select";
 import type { Catalog } from "../sql/complete";
 import { offsetOf, splitStatements, statementAt } from "../sql/statements";
 import { cachedColumns, cachedDetails, schemaRoutineCache, closeSession, defaultSchemaOf, driverRevision, ensureColumns, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "./live";
+import { extensionDialog, type ExtensionInvocation } from "./extensions";
 import { native, vault } from "./native";
 
 export interface TableRef {
@@ -21,14 +22,13 @@ export interface TableRef {
 
 export type TablePane = "data" | "columns" | "indexes" | "constraints" | "foreignKeys" | "triggers" | "info" | "ddl";
 
-/** A query editor, or one table (`object`): its rows, columns and DDL. */
+/** A query editor, one table (`object`), or an optional tool extension tab (`extension`). */
 export interface QueryTab {
   id: string;
-  kind: "query" | "table" | "er";
+  kind: "query" | "table" | "extension";
   object: TableRef | null;
-  /** ER diagram tabs: schema being visualized and optional initial focus table. */
-  erSchema?: string;
-  erFocus?: string | null;
+  /** Optional extension tabs (`display === "tab"`): command invocation payload. */
+  extension?: ExtensionInvocation;
   /** Column changes staged in the structure tab, not yet applied to the database. */
   changes: StructureChange[];
   title: string;
@@ -71,9 +71,6 @@ export const snippetsOpen = signal(false);
 
 /** The Create Table wizard dialog is open for a schema. */
 export const createTableDialog = signal<{ connectionId: string; schema: string } | null>(null);
-
-/** The Schema Diff dialog comparing two tables across schemas or connections. */
-export const schemaDiffDialog = signal<{ connectionId: string; schema: string; table: string } | null>(null);
 
 /** The Global Search dialog (⌘K) searching schemas/columns/comments or cross-table data. */
 export const globalSearchDialog = signal<{ connectionId?: string | null; schema?: string | null; mode?: "structure" | "data" } | null>(null);
@@ -531,20 +528,31 @@ export function openTableWhere(connectionId: string | null, object: TableRef, wh
   });
 }
 
-/** Opens (or focuses) an interactive ER diagram tab for `schema` (optionally focused on `focusTable`). */
-export function openErDiagram(connectionId: string, schema: string, focusTable: string | null = null) {
+/** Runs an optional tool extension command in either a tab (`display: "tab"`) or modal dialog (`display: "dialog"`). */
+export function openExtension(invocation: ExtensionInvocation) {
+  if (invocation.command.display !== "tab") {
+    extensionDialog.set(invocation);
+    return;
+  }
   const existing = tabs().find(
-    (t) => t.kind === "er" && t.connectionId === connectionId && t.erSchema === schema && (t.erFocus ?? null) === focusTable,
+    (t) =>
+      t.kind === "extension" &&
+      t.extension?.extension.id === invocation.extension.id &&
+      t.extension?.command.id === invocation.command.id &&
+      t.connectionId === invocation.connectionId &&
+      (t.extension?.schema ?? null) === (invocation.schema ?? null) &&
+      (t.extension?.table ?? null) === (invocation.table ?? null),
   );
   if (existing) {
     activeTabId.set(existing.id);
     return;
   }
   const id = `tab-${nextTab++}`;
-  const title = focusTable ? `${focusTable} · ER` : `${schema} · ER`;
+  const scope = invocation.table ?? invocation.schema ?? "";
+  const title = scope ? `${scope} · ${invocation.extension.name}` : invocation.command.label.replace(/…$/, "");
   tabs.set([
     ...tabs(),
-    { id, kind: "er", object: null, erSchema: schema, erFocus: focusTable, ...tabFields(), title, connectionId, sql: "" },
+    { id, kind: "extension", object: null, extension: invocation, ...tabFields(), title, connectionId: invocation.connectionId, sql: "" },
   ]);
   activeTabId.set(id);
 }

@@ -86,7 +86,7 @@ function TabItem(props: { tabId: string }) {
               <View class="w-2 h-2 rounded-full bg-signal" />
             ) : (
               <Icon
-                name={tab().kind === "table" ? (tab().object?.view ? "view" : "table") : tab().kind === "er" ? "schema" : "query"}
+                name={tab().kind === "table" ? (tab().object?.view ? "view" : "table") : tab().kind === "extension" ? "schema" : "query"}
                 size={12}
                 tone={active() ? "signal" : "muted-foreground"}
               />

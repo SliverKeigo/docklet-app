@@ -3,9 +3,8 @@ import { Application } from "nsh/desktop";
 import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { ConnectionDialog } from "../components/ConnectionDialog";
 import { CreateTableDialog } from "../components/CreateTableDialog";
-import { ErDiagramView } from "../components/ErDiagramView";
+import { ExtensionDialog, ExtensionTabView } from "../components/ExtensionView";
 import { GlobalSearchDialog } from "../components/GlobalSearchDialog";
-import { SchemaDiffDialog } from "../components/SchemaDiffDialog";
 import { SnippetsDialog } from "../components/SnippetsDialog";
 import { MainToolbar, SHORTCUTS } from "../components/MainToolbar";
 import { QueryTabs } from "../components/QueryTabs";
@@ -21,9 +20,10 @@ import { HistoryDialog } from "../components/HistoryDialog";
 import { ExportDialog } from "../components/ExportDialog";
 import { ImportDialog } from "../components/ImportDialog";
 import { native } from "../state/native";
+import { extensionDialog, loadInstalledExtensions } from "../state/extensions";
 import { loadAppearance } from "../state/appearance";
 import { saveWorkspaceNow } from "../state/session";
-import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaDiffDialog, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, tabs, activeTabId } from "../state/store";
+import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, tabs, activeTabId } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
 import { Toast } from "../ui/Toast";
 import { SettingsDialog } from "../components/SettingsDialog";
@@ -38,8 +38,8 @@ const openTableTabIds = computed(
   { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
 );
 
-const openErTabIds = computed(
-  () => tabs().filter((t) => t.kind === "er").map((t) => t.id),
+const openExtensionTabIds = computed(
+  () => tabs().filter((t) => t.kind === "extension").map((t) => t.id),
   { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
 );
 
@@ -91,6 +91,7 @@ export function MainScreen() {
   const health = computed(() => (driverRevision(), healthText()));
   void loadSavedConnections();
   void loadAppearance();
+  void loadInstalledExtensions();
   // Quitting with changes not committed asks first, as disconnecting does.
   Application.on("quitRequest", async () => {
     await saveWorkspaceNow();
@@ -164,12 +165,11 @@ export function MainScreen() {
                 <TableDesigner tabId={id} />
               </View>
             ))}
-            {openErTabIds().map((id) => {
-              // Read untracked so unrelated tab mutations never remount open ER diagrams.
+            {openExtensionTabIds().map((id) => {
               const t = untracked(tabs).find((x) => x.id === id);
-              return t?.connectionId && t.erSchema ? (
+              return t?.extension ? (
                 <View class={activeTabId() === id ? "flex-1" : "hidden"}>
-                  <ErDiagramView connectionId={t.connectionId} schema={t.erSchema} initialFocus={t.erFocus} />
+                  <ExtensionTabView invocation={t.extension} />
                 </View>
               ) : null;
             })}
@@ -200,13 +200,8 @@ export function MainScreen() {
           onClose={() => createTableDialog.set(null)}
         />
       ) : null}
-      {schemaDiffDialog() ? (
-        <SchemaDiffDialog
-          sourceConnectionId={schemaDiffDialog()!.connectionId}
-          sourceSchema={schemaDiffDialog()!.schema}
-          sourceTable={schemaDiffDialog()!.table}
-          onClose={() => schemaDiffDialog.set(null)}
-        />
+      {extensionDialog() ? (
+        <ExtensionDialog invocation={extensionDialog()!} onClose={() => extensionDialog.set(null)} />
       ) : null}
       {exportDialog() ? <ExportDialog /> : null}
       {importDialog() ? <ImportDialog /> : null}

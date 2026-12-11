@@ -27,15 +27,16 @@ import {
 import { setResultPageSize } from "../state/commands";
 import { sizeText } from "../sql/objects";
 import { errorText } from "../state/live";
-import { drivers as nativeDrivers, updater, type AppUpdateCheck, type AppUpdateProgress, type DownloadedAppUpdate } from "../state/native";
+import { drivers as nativeDrivers, extensions as nativeExtensions, updater, type AppUpdateCheck, type AppUpdateProgress, type DownloadedAppUpdate } from "../state/native";
+import { installedExtensions, setInstalledExtensions } from "../state/extensions";
 import { driverRevision, forgetSessionsOf, resultPageSize, settingsOpen, status } from "../state/store";
-import type { CatalogEntry, DriverCheck, DriverInfo, DriverStatus } from "../types/database";
+import type { CatalogEntry, DriverCheck, DriverInfo, DriverStatus, ExtCatalogEntry, ExtensionInfo } from "../types/database";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
 import { Segmented, SelectField, SwitchField, TextField } from "../ui/form";
 import { Badge, Notice, Panel } from "../ui/surface";
 
-type Section = "drivers" | "appearance" | "general" | "update";
+type Section = "drivers" | "extensions" | "appearance" | "general" | "update";
 
 const STATUS: Record<DriverStatus, [string, string]> = {
   ready: ["可用", "bg-success"],
@@ -724,6 +725,205 @@ function UpdateSection() {
   );
 }
 
+function ExtensionsSection() {
+  const catalogList = signal<ExtCatalogEntry[] | null>(null);
+  const busy = signal<string | null>(null);
+  const localPath = signal("");
+  const err = signal<string | null>(null);
+
+  async function refreshList() {
+    try {
+      setInstalledExtensions(await nativeExtensions.list());
+      err.set(null);
+    } catch (e) {
+      err.set(errorText(e));
+    }
+  }
+
+  async function refreshCatalog(force = false) {
+    try {
+      if (force) catalogList.set(null);
+      catalogList.set(await nativeExtensions.catalog(force));
+    } catch (e) {
+      err.set(errorText(e));
+    }
+  }
+
+  void refreshList();
+  void refreshCatalog();
+
+  async function toggleEnabled(ext: ExtensionInfo, enabled: boolean) {
+    try {
+      setInstalledExtensions(await nativeExtensions.setEnabled(ext.id, enabled));
+      status.set(enabled ? `已启用扩展「${ext.name}」` : `已停用扩展「${ext.name}」`);
+    } catch (e) {
+      err.set(errorText(e));
+    }
+  }
+
+  async function installLocal(source = "") {
+    busy.set("local");
+    err.set(null);
+    try {
+      const next = await nativeExtensions.install(source);
+      if (next) {
+        setInstalledExtensions(next);
+        localPath.set("");
+        status.set("已安装本地扩展");
+      }
+    } catch (e) {
+      err.set(errorText(e));
+    } finally {
+      busy.set(null);
+    }
+  }
+
+  async function installCatalog(entry: ExtCatalogEntry) {
+    busy.set(entry.id);
+    err.set(null);
+    try {
+      setInstalledExtensions(await nativeExtensions.installFromCatalog(entry.id));
+      status.set(`已安装扩展「${entry.name}」${entry.version}`);
+    } catch (e) {
+      err.set(errorText(e));
+    } finally {
+      busy.set(null);
+    }
+  }
+
+  async function removeExtension(ext: ExtensionInfo) {
+    const { action } = await AlertDialog.show({
+      title: `卸载扩展「${ext.name}」？`,
+      description: "将移除扩展目录与注册菜单，可随时重新安装。",
+      actions: [
+        { id: "cancel", label: "取消", role: "cancel" },
+        { id: "remove", label: "卸载", role: "destructive" },
+      ],
+      closeOnEscape: true,
+    });
+    if (action !== "remove") return;
+    try {
+      setInstalledExtensions(await nativeExtensions.uninstall(ext.id));
+      status.set(`已卸载扩展「${ext.name}」`);
+    } catch (e) {
+      err.set(errorText(e));
+    }
+  }
+
+  const slotLabel: Record<string, string> = {
+    connection: "连接右键",
+    schema: "模式右键",
+    table: "表右键",
+    query: "查询栏",
+    global: "命令面板",
+  };
+
+  const installedIds = () => new Set(installedExtensions().map((e) => e.id));
+
+  return (
+    <View class="gap-3">
+      <SectionTitle title="扩展">
+        <Button label="刷新目录" icon="refresh" variant="ghost" size="sm" onPress={() => { void refreshList(); void refreshCatalog(true); }} />
+        <Button label="从本地目录安装…" icon="plus" variant="secondary" size="sm" loading={busy() === "local"} onPress={() => void installLocal("")} />
+      </SectionTitle>
+      <Text class="text-ui-xs text-muted-foreground">
+        低频或进阶能力以独立外部扩展形式按需接入，默认不安装、不占用主程序体积；扩展目录：{nativeExtensions.directory() || "extensions"}
+      </Text>
+      {err() ? <Notice tone="danger" text={err()!} /> : null}
+
+      <GroupLabel title={`已安装扩展 (${installedExtensions().length})`} />
+      <Group>
+        {installedExtensions().length === 0 ? (
+          <View class="px-4 py-4">
+            <Text class="text-ui-sm text-muted-foreground">尚未安装任何扩展。可在下方选择官方扩展，或点击「从本地目录安装…」加载扩展目录。</Text>
+          </View>
+        ) : (
+          installedExtensions().map((ext, i) => {
+            const [stLabel, stDot] = STATUS[ext.status];
+            return (
+              <View class={`px-4 py-3 gap-2 ${i > 0 ? "border-t border-border" : ""}`}>
+                <View class="flex-row items-center gap-2">
+                  <View class={`w-2 h-2 rounded-full ${stDot}`} />
+                  <Text class="text-ui font-medium text-foreground">{ext.name}</Text>
+                  <Badge tone="neutral" label={`v${ext.version}`} mono />
+                  <Text class="text-ui-xs text-muted-foreground">{stLabel}</Text>
+                  <View class="flex-1" />
+                  <SwitchField label={`启用 ${ext.name}`} checked={ext.enabled} onChange={(on) => void toggleEnabled(ext, on)} />
+                  <Button label="卸载" variant="ghost" size="sm" onPress={() => void removeExtension(ext)} />
+                </View>
+                {ext.description ? <Text class="text-ui-xs text-muted-foreground">{ext.description}</Text> : null}
+                {ext.commands.length ? (
+                  <View class="flex-row flex-wrap items-center gap-1">
+                    {ext.commands.map((c) => (
+                      <Badge tone="signal" label={`${slotLabel[c.slot] ?? c.slot} · ${c.label}`} />
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            );
+          })
+        )}
+      </Group>
+
+      <GroupLabel title="可选扩展目录（手动按需安装）" />
+      <Group>
+        {catalogList() === null ? (
+          <View class="px-4 py-3"><Text class="text-ui-sm text-muted-foreground">正在读取扩展目录…</Text></View>
+        ) : (
+          catalogList()!.map((entry, i) => {
+            const already = installedIds().has(entry.id);
+            return (
+              <View class={`px-4 py-3 gap-1.5 ${i > 0 ? "border-t border-border" : ""}`}>
+                <View class="flex-row items-center gap-2">
+                  <Text class="text-ui font-medium text-foreground">{entry.name}</Text>
+                  <Badge tone="neutral" label={`v${entry.version}`} mono />
+                  <View class="flex-1" />
+                  {already ? (
+                    <Badge tone="success" label="已安装" />
+                  ) : entry.available ? (
+                    <Button
+                      label={busy() === entry.id ? "安装中…" : "安装"}
+                      icon="download"
+                      variant="primary"
+                      size="sm"
+                      loading={busy() === entry.id}
+                      onPress={() => void installCatalog(entry)}
+                    />
+                  ) : (
+                    <Text class="text-ui-xs text-muted-foreground">未发布预编译包（可用本地目录安装）</Text>
+                  )}
+                </View>
+                <Text class="text-ui-xs text-muted-foreground">{entry.description}</Text>
+                {entry.repository ? (
+                  <Text class="text-ui-xs font-mono text-muted-foreground">{`github.com/${entry.repository}`}</Text>
+                ) : null}
+              </View>
+            );
+          })
+        )}
+      </Group>
+
+      <GroupLabel title="通过路径手动安装（开发调试）" />
+      <Group>
+        <View class="px-4 py-2.5 flex-row items-center gap-2">
+          <View class="flex-1">
+            <TextField
+              label="本地扩展目录路径"
+              mono
+              size="sm"
+              placeholder="包含 manifest.json 的扩展目录路径"
+              value={localPath()}
+              onChange={(v) => localPath.set(v)}
+              onSubmit={() => localPath().trim() && void installLocal(localPath().trim())}
+            />
+          </View>
+          <Button label="安装目录" variant="secondary" size="sm" disabled={!localPath().trim() || busy() === "local"} onPress={() => void installLocal(localPath().trim())} />
+        </View>
+      </Group>
+    </View>
+  );
+}
+
 function GeneralSection() {
   return (
     <View class="gap-3">
@@ -764,13 +964,13 @@ export function SettingsDialog() {
     <Panel label="设置" title="设置" width="xl" height="h-[580px]" closeButton onClose={close}>
       <View class="flex-1 flex-row border-t border-border">
         <View class="w-36 gap-0.5 p-2 border-r border-border bg-sidebar">
-          {([["drivers", "database", "驱动"], ["appearance", "sun", "外观"], ["general", "settings", "通用"], ["update", "download", "更新"]] as [Section, IconName, string][]).map(([id, icon, label]) => (
+          {([["drivers", "database", "驱动"], ["extensions", "folder", "扩展"], ["appearance", "sun", "外观"], ["general", "settings", "通用"], ["update", "download", "更新"]] as [Section, IconName, string][]).map(([id, icon, label]) => (
             <NavItem icon={icon} label={label} selected={section() === id} onPress={() => section.set(id)} />
           ))}
         </View>
         <Scroll class="flex-1">
           <View class="px-6 py-5">
-            {section() === "drivers" ? <DriversSection /> : section() === "appearance" ? <AppearanceSection /> : section() === "update" ? <UpdateSection /> : <GeneralSection />}
+            {section() === "drivers" ? <DriversSection /> : section() === "extensions" ? <ExtensionsSection /> : section() === "appearance" ? <AppearanceSection /> : section() === "update" ? <UpdateSection /> : <GeneralSection />}
           </View>
         </Scroll>
       </View>

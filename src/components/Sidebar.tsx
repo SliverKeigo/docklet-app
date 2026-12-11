@@ -6,6 +6,7 @@ import type { TreeEntry } from "nsh/base";
 import { type ConnectionEnvironment, ENVIRONMENT_META, KIND_LABELS } from "../types/app";
 import { confirmDeleteConnection, connect, copyText, disconnect, openEditConnection, openNewConnection, refresh } from "../state/commands";
 import { defaultSchemaOf, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
+import { extensionCommandsFor } from "../state/extensions";
 import {
   activeTab,
   connectionNodeId,
@@ -18,11 +19,10 @@ import {
   globalSearchDialog,
   isHiddenSchemasNode,
   isHintNode,
-  schemaDiffDialog,
   schemaPicker,
   newQueryTab,
   objectOfNode,
-  openErDiagram,
+  openExtension,
   openObject,
   openTable,
   selectedNodeId,
@@ -83,11 +83,18 @@ function RowMenu(props: { entry: TreeEntry }) {
 
   if (entry.depth === 0 && connectionId) {
     const open = sessions()[connectionId]?.state === "open";
+    const connExt = open ? extensionCommandsFor("connection") : [];
     return (
       <>
         {open ? (
           <>
             <Item label="在此连接中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId })} />
+            {connExt.map(({ extension, command }) => (
+              <Item
+                label={command.label}
+                onSelect={() => openExtension({ extension, command, connectionId })}
+              />
+            ))}
             <Item label="选择显示的模式…" onSelect={() => schemaPicker.set(connectionId)} />
             <Item label="刷新" onSelect={() => void refresh(connectionId)} />
             <Item label="断开连接" onSelect={() => void disconnect(connectionId)} />
@@ -106,6 +113,7 @@ function RowMenu(props: { entry: TreeEntry }) {
   }
   if (object) {
     const qualified = `${object.schema}.${object.name}`;
+    const tableExt = !object.view && connectionId ? extensionCommandsFor("table") : [];
     return (
       <>
         <Item label={object.view ? "打开视图" : "打开表"} onSelect={() => openTable(entry.id, "data")} />
@@ -118,8 +126,12 @@ function RowMenu(props: { entry: TreeEntry }) {
         {!object.view && connectionId ? (
           <>
             <Separator />
-            <Item label="查看关联 ER 图" onSelect={() => openErDiagram(connectionId, object.schema, object.name)} />
-            <Item label="表结构对比…" onSelect={() => schemaDiffDialog.set({ connectionId, schema: object.schema, table: object.name })} />
+            {tableExt.map(({ extension, command }) => (
+              <Item
+                label={command.label}
+                onSelect={() => openExtension({ extension, command, connectionId, schema: object.schema, table: object.name })}
+              />
+            ))}
             <Item label="导入数据…" onSelect={() => importDialog.set({ connectionId, schema: object.schema, table: object.name })} />
             <Item label="导出表…" onSelect={() => exportDialog.set({ connectionId, schema: object.schema, tables: [object.name] })} />
           </>
@@ -129,11 +141,17 @@ function RowMenu(props: { entry: TreeEntry }) {
   }
   const schema = schemaOfNode(entry.id);
   const tablesOf = schemaOfTablesNode(entry.id);
+  const schemaExt = connectionId ? extensionCommandsFor("schema") : [];
   if (tablesOf && connectionId) {
     return (
       <>
         <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema: tablesOf })} />
-        <Item label="查看 ER 关系图" onSelect={() => openErDiagram(connectionId, tablesOf)} />
+        {schemaExt.map(({ extension, command }) => (
+          <Item
+            label={command.label}
+            onSelect={() => openExtension({ extension, command, connectionId, schema: tablesOf })}
+          />
+        ))}
         <Separator />
         <Item label="导出模式…" onSelect={() => exportDialog.set({ connectionId, schema: tablesOf })} />
         <Item label="刷新" onSelect={() => void refresh(connectionId, tablesOf)} />
@@ -145,8 +163,13 @@ function RowMenu(props: { entry: TreeEntry }) {
       {schema && connectionId ? (
         <>
           <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema })} />
-          <Item label="查看 ER 关系图" onSelect={() => openErDiagram(connectionId, schema)} />
           <Item label="在此模式中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId, schema })} />
+          {schemaExt.map(({ extension, command }) => (
+            <Item
+              label={command.label}
+              onSelect={() => openExtension({ extension, command, connectionId, schema })}
+            />
+          ))}
           <Separator />
           <Item label="刷新" onSelect={() => void refresh(connectionId, schema)} />
           <Item label="隐藏此模式" onSelect={() => void hideSchema(connectionId, schema)} />

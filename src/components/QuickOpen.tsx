@@ -3,8 +3,9 @@ import { colorScheme, computed, Text, View } from "nsh";
 import { Command, Dialog } from "nsh/base";
 import { updateAppearance } from "../state/appearance";
 import { connect, newQuery, openNewConnection } from "../state/commands";
-import { sessions } from "../state/live";
-import { activeTabId, connections, globalSearchDialog, historyOpen, openableObjects, openTable, quickOpen, selectNode, settingsOpen, snippetsOpen, tabs } from "../state/store";
+import { defaultSchemaOf, sessions } from "../state/live";
+import { activeTab, activeTabId, connectionOf, connectionOfNode, connections, globalSearchDialog, historyOpen, objectOfNode, openableObjects, openExtension, openTable, quickOpen, schemaOfNode, schemaOfTablesNode, selectedNodeId, selectNode, settingsOpen, snippetsOpen, tabs } from "../state/store";
+import { extensionCommandsFor } from "../state/extensions";
 import { Icon, type IconName } from "../ui/Icon";
 import { Kbd } from "../ui/Button";
 import { SHORTCUTS } from "./MainToolbar";
@@ -36,7 +37,62 @@ export function QuickOpen() {
       keywords: ["theme", "dark", "light", "深色", "浅色", "主题"],
       run: () => updateAppearance({ colorMode: colorScheme() === "dark" ? "light" : "dark" }),
     },
-    { id: "cmd:settings", label: "设置与驱动管理", icon: "settings", keys: SHORTCUTS.settings, keywords: ["settings", "driver", "设置", "驱动"], run: () => settingsOpen.set(true) },
+    { id: "cmd:settings", label: "设置与驱动/扩展管理", icon: "settings", keys: SHORTCUTS.settings, keywords: ["settings", "driver", "extension", "设置", "驱动", "扩展"], run: () => settingsOpen.set(true) },
+    ...(() => {
+      const out: PaletteCommand[] = [];
+      const tab = activeTab();
+      const selNode = selectedNodeId();
+      const openSess = sessions();
+      const candidateConn = tab?.connectionId ?? (selNode ? connectionOfNode(selNode) : null) ?? connections().find((c) => openSess[c.id]?.state === "open")?.id ?? null;
+      const ctxConnId = candidateConn && openSess[candidateConn]?.state === "open" ? candidateConn : null;
+      const ctxConn = connectionOf(ctxConnId);
+      const ctxTable = tab?.object ?? (selNode ? objectOfNode(selNode) : null);
+      const ctxSchema = ctxTable?.schema ?? (selNode ? (schemaOfNode(selNode) ?? schemaOfTablesNode(selNode)) : null) ?? (ctxConn ? defaultSchemaOf(ctxConn) : null);
+
+      for (const { extension, command } of extensionCommandsFor("global")) {
+        out.push({
+          id: `cmd:ext:global:${extension.id}:${command.id}`,
+          label: `${extension.name}：${command.label}`,
+          icon: "folder",
+          keywords: ["ext", "extension", extension.id, extension.name, command.label],
+          run: () => openExtension({ extension, command, connectionId: ctxConnId }),
+        });
+      }
+      if (ctxConnId) {
+        for (const { extension, command } of extensionCommandsFor("connection")) {
+          out.push({
+            id: `cmd:ext:conn:${extension.id}:${command.id}`,
+            label: `${command.label}（${ctxConn?.name ?? "当前连接"}）`,
+            icon: "folder",
+            keywords: ["ext", "extension", extension.id, extension.name, command.label],
+            run: () => openExtension({ extension, command, connectionId: ctxConnId }),
+          });
+        }
+        if (ctxSchema) {
+          for (const { extension, command } of extensionCommandsFor("schema")) {
+            out.push({
+              id: `cmd:ext:schema:${extension.id}:${command.id}`,
+              label: `${command.label}（${ctxSchema}）`,
+              icon: "folder",
+              keywords: ["ext", "extension", extension.id, extension.name, command.label, ctxSchema],
+              run: () => openExtension({ extension, command, connectionId: ctxConnId, schema: ctxSchema }),
+            });
+          }
+        }
+        if (ctxTable && !ctxTable.view) {
+          for (const { extension, command } of extensionCommandsFor("table")) {
+            out.push({
+              id: `cmd:ext:table:${extension.id}:${command.id}`,
+              label: `${command.label}（${ctxTable.name}）`,
+              icon: "folder",
+              keywords: ["ext", "extension", extension.id, extension.name, command.label, ctxTable.name],
+              run: () => openExtension({ extension, command, connectionId: ctxConnId, schema: ctxTable.schema, table: ctxTable.name }),
+            });
+          }
+        }
+      }
+      return out;
+    })(),
   ]);
   const commandById = computed(() => new Map(commands().map((c) => [c.id, c])));
   const tabById = computed(() => new Map(openTabs().map((t) => [`tab:${t.id}`, t])));
