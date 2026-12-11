@@ -105,6 +105,15 @@ export function withDrivers(modules: object, installed: DriverInfo[] = [oracleDr
       list = list.filter((d) => d.id !== id);
       return answer();
     },
+    "Extensions.directory": "/extensions",
+    "Extensions.list": () => "[]",
+    "Extensions.setEnabled": () => "[]",
+    "Extensions.saveSettings": () => "[]",
+    "Extensions.install": () => "[]",
+    "Extensions.uninstall": () => "[]",
+    "Extensions.catalog": () => "[]",
+    "Extensions.installFromCatalog": () => "[]",
+    "Extensions.invoke": () => JSON.stringify({ ok: false, error: "未安装此扩展", title: "", views: [] }),
     ...(modules as Record<string, unknown>),
   };
 }

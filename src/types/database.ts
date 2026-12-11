@@ -233,3 +233,144 @@ export interface ExportedDdl {
   ddl: string;
   foreignKeys: string;
 }
+
+// --- Optional Tool Extensions (`<data_dir>/extensions/<id>/manifest.json`) ---
+
+export type ExtensionSlot = "connection" | "schema" | "table" | "query" | "global";
+export type ExtensionDisplay = "dialog" | "tab";
+
+export interface ExtensionOptionChoice {
+  value: string;
+  label: string;
+}
+
+export interface ExtensionCommandOption {
+  key: string;
+  label: string;
+  type: "boolean" | "select" | "text";
+  default?: unknown;
+  choices?: ExtensionOptionChoice[];
+}
+
+export interface ExtensionCommandSpec {
+  id: string;
+  label: string;
+  description: string;
+  slot: ExtensionSlot;
+  display: ExtensionDisplay;
+  inputs: string[];
+  options: ExtensionCommandOption[];
+}
+
+export interface ExtensionInfo {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  apiVersion: string;
+  executable: string;
+  commands: ExtensionCommandSpec[];
+  settings: DriverSetting[];
+  dir: string;
+  enabled: boolean;
+  status: DriverStatus;
+  values: Record<string, string>;
+}
+
+export interface ExtCatalogEntry {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  apiVersion: string;
+  repository: string;
+  available: boolean;
+}
+
+export interface GraphColumnRow {
+  name: string;
+  dataType: string;
+  primaryKey: boolean;
+  foreignKey: boolean;
+  nullable: boolean;
+}
+
+export interface GraphPoint {
+  x: number;
+  y: number;
+}
+
+export interface GraphNode {
+  key: string;
+  schema?: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  isolated?: boolean;
+  rows: GraphColumnRow[];
+  hiddenCount?: number;
+}
+
+export interface GraphEdge {
+  id: string;
+  parentKey: string;
+  parentColumn?: string;
+  childKey: string;
+  childColumn?: string;
+  oneToOne?: boolean;
+  selfLoop?: boolean;
+  points: GraphPoint[];
+  parentDir?: GraphPoint;
+  childDir?: GraphPoint;
+  labelPos?: GraphPoint;
+  label?: string;
+}
+
+export interface GraphPayload {
+  width: number;
+  height: number;
+  direction?: "LR" | "TB";
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  isolatedTotal?: number;
+  relatedTotal?: number;
+}
+
+export interface ReportItem {
+  title: string;
+  badge?: string;
+  tone?: "neutral" | "signal" | "success" | "warning" | "danger";
+  detail?: string;
+  meta?: string;
+  share?: number;
+}
+
+export interface ReportSection {
+  title: string;
+  items: ReportItem[];
+}
+
+export type ExtensionView =
+  | { kind: "report"; label: string; summary?: string; sections: ReportSection[] }
+  | { kind: "sql"; label: string; sql: string; hint?: string }
+  | { kind: "markdown"; label: string; text: string }
+  | { kind: "code"; label: string; text: string }
+  | { kind: "graph"; label: string; graph: GraphPayload };
+
+export interface ExtensionExport {
+  label: string;
+  fileName: string;
+  ext: string;
+  content: string;
+}
+
+export interface ExtensionResponse {
+  ok: boolean;
+  error?: string;
+  title: string;
+  subtitle?: string;
+  views: ExtensionView[];
+  exports?: ExtensionExport[];
+}

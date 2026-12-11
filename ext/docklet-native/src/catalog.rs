@@ -158,7 +158,7 @@ pub fn install_package(entry: &Entry, package: &Package, bytes: &[u8], dir: &Pat
 }
 
 /// Only plain files at the archive's top level: nothing lands outside `into`.
-fn unpack(bytes: &[u8], into: &Path) -> Result<(), DatabaseError> {
+pub(crate) fn unpack(bytes: &[u8], into: &Path) -> Result<(), DatabaseError> {
     let broken = |e: std::io::Error| internal(format!("驱动包无法解压：{e}"));
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
     for entry in archive.entries().map_err(broken)? {

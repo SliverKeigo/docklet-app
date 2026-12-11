@@ -3,6 +3,7 @@
 
 mod catalog;
 mod drivers;
+mod extensions;
 mod files;
 mod history;
 mod imports;
@@ -42,6 +43,7 @@ fn native(registry: &mut Registry) {
     registry.module::<Database>();
     registry.module::<Vault>();
     registry.module::<Drivers>();
+    registry.module::<Extensions>();
     registry.module::<Files>();
     registry.module::<Updater>();
 }
@@ -703,6 +705,102 @@ impl Drivers {
             reply(reload_drivers())
         })
         .await
+    }
+}
+
+#[module]
+pub struct Extensions;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtCatalogEntryOut {
+    #[serde(flatten)]
+    entry: extensions::ExtCatalogEntry,
+    available: bool,
+}
+
+#[module]
+impl Extensions {
+    pub fn directory() -> String {
+        extensions::extensions_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    pub async fn list() -> Result<String, String> {
+        off_thread(|| reply(extensions::installed())).await
+    }
+
+    pub async fn set_enabled(id: String, enabled: bool) -> Result<String, String> {
+        off_thread(move || {
+            let mut state = vault::extension_states().map_err(error_json)?.remove(&id).unwrap_or_default();
+            state.enabled = enabled;
+            vault::set_extension_state(&id, &state).map_err(error_json)?;
+            reply(extensions::installed())
+        })
+        .await
+    }
+
+    pub async fn save_settings(id: String, settings: String) -> Result<String, String> {
+        off_thread(move || {
+            let values: std::collections::BTreeMap<String, String> = parse("extension settings", &settings)?;
+            let mut state = vault::extension_states().map_err(error_json)?.remove(&id).unwrap_or_default();
+            state.settings = values;
+            vault::set_extension_state(&id, &state).map_err(error_json)?;
+            reply(extensions::installed())
+        })
+        .await
+    }
+
+    pub async fn install(source: String) -> Result<String, String> {
+        let picked = if source.trim().is_empty() {
+            match pick_one(OpenDialog::folders().button_label("安装此扩展目录")).await? {
+                Some(path) => path,
+                None => return Ok("null".into()),
+            }
+        } else {
+            PathBuf::from(drivers::expand_home(source.trim()))
+        };
+        off_thread(move || {
+            extensions::install_into(&picked, &extensions::extensions_dir().map_err(error_json)?).map_err(error_json)?;
+            reply(extensions::installed())
+        })
+        .await
+    }
+
+    pub async fn catalog(refresh: bool) -> Result<String, String> {
+        off_thread(move || {
+            if refresh {
+                extensions::refresh_catalog();
+            }
+            let entries: Vec<_> = extensions::catalog_entries()
+                .into_iter()
+                .map(|entry| ExtCatalogEntryOut { available: entry.package().is_some(), entry })
+                .collect();
+            reply(Ok::<_, DatabaseError>(entries))
+        })
+        .await
+    }
+
+    pub async fn install_from_catalog(id: String) -> Result<String, String> {
+        off_thread(move || {
+            extensions::install_from_catalog(&id, &extensions::extensions_dir().map_err(error_json)?).map_err(error_json)?;
+            reply(extensions::installed())
+        })
+        .await
+    }
+
+    pub async fn uninstall(id: String) -> Result<String, String> {
+        off_thread(move || {
+            extensions::uninstall_from(&id, &extensions::extensions_dir().map_err(error_json)?).map_err(error_json)?;
+            vault::delete_extension_state(&id).map_err(error_json)?;
+            reply(extensions::installed())
+        })
+        .await
+    }
+
+    pub async fn invoke(id: String, request: String) -> Result<String, String> {
+        off_thread(move || extensions::invoke(&id, &request).map_err(error_json)).await
     }
 }
 

@@ -1,5 +1,5 @@
 // Single TSX bridge to `docklet-native`: parses JSON DTOs and wraps rejections in `NativeError`.
-import { Database, Drivers, Files, Updater, Vault } from "docklet-native";
+import { Database, Drivers, Extensions, Files, Updater, Vault } from "docklet-native";
 import type { HistoryEntry, SavedConnection, SqlSnippet, SshTunnelConfig } from "../types/app";
 import type {
   CatalogEntry,
@@ -9,6 +9,9 @@ import type {
   DriverCheck,
   DriverInfo,
   ExportedDdl,
+  ExtCatalogEntry,
+  ExtensionInfo,
+  ExtensionResponse,
   NativeHealth,
   QueryRequest,
   QueryResult,
@@ -107,6 +110,19 @@ export const drivers = {
   uninstall: (id: string) => call<DriverInfo[]>(Drivers.uninstall(id)),
   catalog: (refresh = false) => call<CatalogEntry[]>(Drivers.catalog(refresh)),
   installFromCatalog: (id: string) => call<DriverInfo[]>(Drivers.installFromCatalog(id)),
+};
+
+export const extensions = {
+  directory: () => (typeof Extensions?.directory === "function" ? Extensions.directory() : ""),
+  list: () => (typeof Extensions?.list === "function" ? call<ExtensionInfo[]>(Extensions.list()) : Promise.resolve([])),
+  setEnabled: (id: string, enabled: boolean) => call<ExtensionInfo[]>(Extensions.setEnabled(id, enabled)),
+  saveSettings: (id: string, settings: Record<string, string>) => call<ExtensionInfo[]>(Extensions.saveSettings(id, JSON.stringify(settings))),
+  install: (source = "") => call<ExtensionInfo[] | null>(Extensions.install(source)),
+  uninstall: (id: string) => call<ExtensionInfo[]>(Extensions.uninstall(id)),
+  catalog: (refresh = false) =>
+    typeof Extensions?.catalog === "function" ? call<ExtCatalogEntry[]>(Extensions.catalog(refresh)) : Promise.resolve([]),
+  installFromCatalog: (id: string) => call<ExtensionInfo[]>(Extensions.installFromCatalog(id)),
+  invoke: (id: string, request: unknown) => call<ExtensionResponse>(Extensions.invoke(id, JSON.stringify(request))),
 };
 
 export const vault = {

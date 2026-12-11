@@ -184,6 +184,11 @@ fn open_connection(dir: &Path) -> Result<Connection, DatabaseError> {
              enabled INTEGER NOT NULL,
              settings TEXT NOT NULL
          );
+         CREATE TABLE IF NOT EXISTS extensions (
+             id TEXT PRIMARY KEY,
+             enabled INTEGER NOT NULL,
+             settings TEXT NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS preferences (
              key TEXT PRIMARY KEY,
              value TEXT NOT NULL
@@ -418,6 +423,45 @@ pub fn set_driver_state(id: &str, state: &DriverState) -> Result<(), DatabaseErr
 pub fn delete_driver_state(id: &str) -> Result<(), DatabaseError> {
     with_db(|db, _| {
         db.prepare_cached("DELETE FROM drivers WHERE id = ?1")
+            .map_err(storage)?
+            .execute(params![id])
+            .map(|_| ())
+            .map_err(storage)
+    })
+}
+
+pub fn extension_states() -> Result<HashMap<String, DriverState>, DatabaseError> {
+    with_db(|db, _| {
+        let mut stmt = db.prepare_cached("SELECT id, enabled, settings FROM extensions").map_err(storage)?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?)))
+            .map_err(storage)?;
+        let mut states = HashMap::new();
+        for row in rows {
+            let (id, enabled, settings) = row.map_err(storage)?;
+            states.insert(id, DriverState { enabled, settings: serde_json::from_str(&settings).unwrap_or_default() });
+        }
+        Ok(states)
+    })
+}
+
+pub fn set_extension_state(id: &str, state: &DriverState) -> Result<(), DatabaseError> {
+    let settings = serde_json::to_string(&state.settings).expect("settings serialize");
+    with_db(|db, _| {
+        db.prepare_cached(
+            "INSERT INTO extensions (id, enabled, settings) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET enabled = ?2, settings = ?3",
+        )
+        .map_err(storage)?
+        .execute(params![id, state.enabled, settings])
+        .map(|_| ())
+        .map_err(storage)
+    })
+}
+
+pub fn delete_extension_state(id: &str) -> Result<(), DatabaseError> {
+    with_db(|db, _| {
+        db.prepare_cached("DELETE FROM extensions WHERE id = ?1")
             .map_err(storage)?
             .execute(params![id])
             .map(|_| ())

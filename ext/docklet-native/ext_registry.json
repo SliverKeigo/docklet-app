@@ -1,0 +1,22 @@
+{
+  "extensions": [
+    {
+      "repository": "SliverKeigo/docklet-ext-er",
+      "id": "er-diagram",
+      "name": "ER 关系图",
+      "description": "基于 Sugiyama 分层排版与正交避障走线的交互式 ER 关系图，支持导出 PNG / SVG / Markdown / Mermaid",
+      "version": "0.1.0",
+      "apiVersion": "0.1.0",
+      "packages": {}
+    },
+    {
+      "repository": "SliverKeigo/docklet-ext-schema-diff",
+      "id": "schema-diff",
+      "name": "表结构对比 (Schema Diff)",
+      "description": "跨库或跨模式对比两张表的列与索引差异，并生成 Oracle / PostgreSQL / MySQL / SQLite 迁移 SQL",
+      "version": "0.1.0",
+      "apiVersion": "0.1.0",
+      "packages": {}
+    }
+  ]
+}
