@@ -552,7 +552,7 @@ function AppearanceSection() {
 const formatBytes = sizeText;
 
 function UpdateSection() {
-  const currentVersion = appInfo().version ?? "0.2.0";
+  const currentVersion = appInfo().version ?? "0.3.0";
   const checking = signal(false);
   const result = signal<AppUpdateCheck | null>(null);
   const checkError = signal<string | null>(null);
