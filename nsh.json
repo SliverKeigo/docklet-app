@@ -1,7 +1,7 @@
 {
   "name": "Docklet",
   "id": "io.github.sliverkeigo.docklet",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "build": 1,
   "icon": "assets/icon.png",
   "dependencies": {

@@ -3,7 +3,7 @@
   "packages": [
     {
       "name": "docklet-native",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "path": "ext/docklet-native",
       "module": "docklet-native"
     }
