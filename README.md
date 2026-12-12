@@ -39,7 +39,7 @@
 
 前往 [GitHub Releases](https://github.com/SliverKeigo/docklet-app/releases) 下载，或在应用内「设置 → 更新」手动检查并下载新版本。
 
-推送 `v*` 标签（如 `git tag -a v0.3.1 -m "Release v0.3.1" && git push origin v0.3.1`）或在 GitHub Actions 手动触发 **Release** 工作流，即可自动构建并发布以下平台的安装包与 `SHA256SUMS.txt`：
+推送 `v*` 标签（如 `git tag -a v0.3.2 -m "Release v0.3.2" && git push origin v0.3.2`）或在 GitHub Actions 手动触发 **Release** 工作流，即可自动构建并发布以下平台的安装包与 `SHA256SUMS.txt`：
 
 - **macOS Apple Silicon (`arm64`)**：`.dmg` 安装镜像 / `.zip`
 - **macOS Intel (`x86_64`)**：`.dmg` 安装镜像 / `.zip`
