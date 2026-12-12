@@ -1,4 +1,4 @@
-import { computed, effect, keymap, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import { Application } from "nsh/desktop";
 import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { ConnectionDialog } from "../components/ConnectionDialog";
@@ -17,6 +17,7 @@ import { QueryBar } from "../components/QueryBar";
 import { TableDesigner } from "../components/TableDesigner";
 import { closeActiveTab, endActiveTransaction, endTransactionAsking, cycleTab, stopActiveQuery, goToTab, newQuery, openNewConnection, openSelectedStructure, runActiveQuery, runActiveScript, toggleResults } from "../state/commands";
 import { openSqlFile, saveFilesAsking, saveSqlFile } from "../state/sqlFiles";
+import { handleDroppedFiles } from "../state/fileDrop";
 import { HistoryDialog } from "../components/HistoryDialog";
 import { ExportDialog } from "../components/ExportDialog";
 import { ImportDialog } from "../components/ImportDialog";
@@ -90,6 +91,7 @@ function healthText(): string {
 
 export function MainScreen() {
   const health = computed(() => (driverRevision(), healthText()));
+  const draggingFile = signal(false);
   void loadSavedConnections();
   void loadAppearance();
   void loadInstalledExtensions();
@@ -153,7 +155,15 @@ export function MainScreen() {
   });
 
   return (
-    <View class="flex-1 bg-background">
+    <View
+      class="flex-1 bg-background"
+      onFileDragEnter={() => draggingFile.set(true)}
+      onFileDragLeave={() => draggingFile.set(false)}
+      onFileDrop={(e) => {
+        draggingFile.set(false);
+        void handleDroppedFiles(e);
+      }}
+    >
       <MainToolbar />
       <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
         <ResizablePanel size={260} minSize={200} maxSize={420} visible={!sidebarCollapsed()}>
@@ -234,6 +244,14 @@ export function MainScreen() {
         <PasswordDialog connection={passwordPrompt()!.connection} message={passwordPrompt()!.message} done={passwordPrompt()!.done} />
       ) : null}
       {sqlParamsPrompt() ? <SqlParamsDialog {...sqlParamsPrompt()!} /> : null}
+      {draggingFile() ? (
+        <View class="absolute inset-0 items-center justify-center bg-scrim">
+          <View class="px-6 py-4 rounded-(--radius-panel) bg-popover border-2 border-signal shadow-xl gap-1 items-center">
+            <Text class="text-title font-semibold text-foreground">松开以打开文件</Text>
+            <Text class="text-ui-sm text-muted-foreground">支持 .sql 查询脚本、.sqlite / .db 数据库与 .csv / .xlsx 导入</Text>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }

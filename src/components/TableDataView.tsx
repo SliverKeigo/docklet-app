@@ -23,7 +23,7 @@ import { EXPORT_FORMATS, exportTableRows } from "../state/exporting";
 import { cellFilter, cellText } from "../state/gridText";
 import { cachedDetails, ensureDetails, errorText } from "../state/live";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
-import { activeTabId, connectionKindOf, exportDialog, importDialog, isReadOnlyConnection, openTableFiltered, setDataEdits, setFilterDraft, setTableQuery, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
+import { activeTabId, connectionKindOf, exportDialog, importDialog, isReadOnlyConnection, openTableFiltered, setDataEdits, setFilterDraft, setTableQuery, status, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
 import { fetchLiveCount, fetchLivePage, getCachedPage, prefetchLivePage, setCachedPage, type TablePage } from "../state/tableData";
 import { CheckField, SelectField, TextField } from "../ui/form";
 import { Button, IconButton } from "../ui/Button";
@@ -209,17 +209,93 @@ export function TableDataView(props: { tabId: string }) {
   const pageError = computed(() => live().error);
   const loading = computed(() => live().loading);
 
-  const viewed = signal<ViewedCell | null>(null);
-  function viewCell(row: number | null | undefined, gridColumn: number | null | undefined) {
-    if (row != null && row >= page().rows.length) {
-      const index = row - page().rows.length;
-      if (index < edits().inserts.length) rowForm.set({ index });
+  // Wide-table ergonomics: pin key columns to left (`fixed: "left"`) & hide noisy columns.
+  const pinnedCols = signal<string[]>([]);
+  const hiddenCols = signal<string[]>([]);
+  const visibleColIndices = computed(() => {
+    const cols = page().columns;
+    const hidden = hiddenCols();
+    if (!hidden.length) return cols.map((_, i) => i);
+    const set = new Set(hidden);
+    const kept = cols.map((_, i) => i).filter((i) => !set.has(cols[i].name));
+    return kept.length ? kept : cols.map((_, i) => i);
+  });
+  const visiblePageCols = computed(() => {
+    const cols = page().columns;
+    const idx = visibleColIndices();
+    return idx.length === cols.length ? cols : idx.map((i) => cols[i]);
+  });
+  const visiblePageRows = computed(() => {
+    const p = page();
+    const idx = visibleColIndices();
+    return idx.length === p.columns.length ? p.rows : p.rows.map((r) => idx.map((i) => r[i]));
+  });
+  const origColIndex = (visIdx: number) => visibleColIndices()[visIdx] ?? visIdx;
+  const visColIndex = (origIdx: number) => visibleColIndices().indexOf(origIdx);
+
+  function togglePinColumn(name: string) {
+    const cur = pinnedCols();
+    const next = cur.includes(name) ? cur.filter((c) => c !== name) : [...cur, name];
+    pinnedCols.set(next);
+    status.set(cur.includes(name) ? `已取消固定列「${name}」` : `已固定列「${name}」到左侧`);
+  }
+  function toggleHideColumn(name: string) {
+    const cur = hiddenCols();
+    if (cur.includes(name)) {
+      hiddenCols.set(cur.filter((c) => c !== name));
       return;
     }
-    const index = (gridColumn ?? -1) - ROW_NUMBER;
+    if (visibleColIndices().length <= 1) {
+      status.set("至少保留 1 列可见");
+      return;
+    }
+    cells.selection.set(null);
+    hiddenCols.set([...cur, name]);
+    pinnedCols.set(pinnedCols().filter((c) => c !== name));
+    status.set(`已隐藏列「${name}」（可在右上角「列」按钮中恢复）`);
+  }
+  function resetColumnLayout() {
+    hiddenCols.set([]);
+    pinnedCols.set([]);
+    status.set("已恢复全部列显示并取消固定");
+  }
+  function columnLayoutMenu(): MenuItem[] {
+    const cols = page().columns;
+    const hidden = new Set(hiddenCols());
+    const pinned = new Set(pinnedCols());
+    return [
+      ...(hidden.size || pinned.size
+        ? [
+            { label: "恢复全部列显示并取消固定", onSelect: resetColumnLayout },
+            { type: "separator" as const },
+          ]
+        : []),
+      ...cols.map((col) => ({
+        label: pinned.has(col.name) ? `${col.name}（已固定）` : col.name,
+        checked: !hidden.has(col.name),
+        onSelect: () => toggleHideColumn(col.name),
+      })),
+    ];
+  }
+
+  const viewed = signal<ViewedCell | null>(null);
+  function viewOrigCell(row: number | null | undefined, index: number) {
+    if (row != null && row >= page().rows.length) {
+      const insertIdx = row - page().rows.length;
+      if (insertIdx < edits().inserts.length) rowForm.set({ index: insertIdx });
+      return;
+    }
     const column = page().columns[index];
     const value = row != null ? page().rows[row]?.[index] : undefined;
     if (column && value) viewed.set({ column, value, row: page().offset + row! + 1 });
+  }
+  function viewCell(row: number | null | undefined, gridColumn: number | null | undefined) {
+    if (row != null && row >= page().rows.length) {
+      viewOrigCell(row, -1);
+      return;
+    }
+    const visIdx = (gridColumn ?? -1) - ROW_NUMBER;
+    viewOrigCell(row, visIdx >= 0 ? origColIndex(visIdx) : -1);
   }
 
   // Staged changes, saved together (UPDATE / INSERT / DELETE by primary key).
@@ -313,19 +389,19 @@ export function TableDataView(props: { tabId: string }) {
     grid?.scrollToRow(0);
   };
 
-  // The page's rows only: what is selected and copied is what is shown.
+  // The page's visible rows only: what is selected and copied is what is shown.
   const cells = gridSelection(
-    () => ({ columns: page().columns, rows: page().rows, table: `${object().schema}.${object().name}`, dialect: dialect() }),
+    () => ({ columns: visiblePageCols(), rows: visiblePageRows(), table: `${object().schema}.${object().name}`, dialect: dialect() }),
     ROW_NUMBER,
     isActiveData,
   );
   const find = gridFind(
-    () => page().rows,
+    () => visiblePageRows(),
     ROW_NUMBER,
     ({ row, column }) => {
       cells.selection.set({ row, column: column + ROW_NUMBER });
       grid?.scrollToRow(row);
-      grid?.scrollToColumn(String(column));
+      grid?.scrollToColumn(String(origColIndex(column)));
     },
     isActiveData,
   );
@@ -343,7 +419,9 @@ export function TableDataView(props: { tabId: string }) {
   };
   const singleEditableCell = () => {
     const r = singleCell();
-    return r && canEditCoords(r.top, r.left) ? { row: r.top, index: r.left } : null;
+    if (!r) return null;
+    const idx = origColIndex(r.left);
+    return canEditCoords(r.top, idx) ? { row: r.top, index: idx } : null;
   };
 
   // Right-side vertical Row Inspector (⌘I) for wide tables & direct inline editing.
@@ -363,7 +441,7 @@ export function TableDataView(props: { tabId: string }) {
   });
   const inspectedFocusedColumn = computed(() => {
     const r = cells.range();
-    return r ? r.left : null;
+    return r ? origColIndex(r.left) : null;
   });
   const inspectedStagedValues = computed<Record<string, Typed>>(() => {
     const idx = inspectedRowIndex();
@@ -381,8 +459,8 @@ export function TableDataView(props: { tabId: string }) {
   }
   function navigateInspectorRow(nextRow: number) {
     if (nextRow < 0 || nextRow >= page().rows.length) return;
-    const col = inspectedFocusedColumn() ?? 0;
-    cells.selection.set({ row: nextRow, column: col + ROW_NUMBER });
+    const visCol = Math.max(0, visColIndex(inspectedFocusedColumn() ?? 0));
+    cells.selection.set({ row: nextRow, column: visCol + ROW_NUMBER });
     grid?.scrollToRow(nextRow);
   }
 
@@ -392,7 +470,8 @@ export function TableDataView(props: { tabId: string }) {
     const cell = target ?? singleEditableCell();
     if (!cell || !canEditCoords(cell.row, cell.index)) return;
     quickEdit.set(cell);
-    cells.selection.set({ row: cell.row, column: cell.index + ROW_NUMBER });
+    const visCol = visColIndex(cell.index);
+    if (visCol >= 0) cells.selection.set({ row: cell.row, column: visCol + ROW_NUMBER });
     grid?.scrollToRow(cell.row);
     grid?.scrollToColumn(String(cell.index));
   }
@@ -465,6 +544,7 @@ export function TableDataView(props: { tabId: string }) {
     const p = page();
     const e = edits();
     const ids = rowKeyIds();
+    const vis = visibleColIndices();
     const hasDeletes = Object.keys(e.deletes).length > 0;
     const hasUpdates = Object.keys(e.updates).length > 0;
     const out: { row: number; column: number; class: string }[] = [];
@@ -472,24 +552,25 @@ export function TableDataView(props: { tabId: string }) {
       const row = p.rows[r];
       const id = ids[r];
       if (id && hasDeletes && id in e.deletes) {
-        for (let column = 0; column < p.columns.length; column++) {
-          out.push({ row: r, column: column + ROW_NUMBER, class: "bg-destructive/12 text-destructive" });
+        for (let v = 0; v < vis.length; v++) {
+          out.push({ row: r, column: v + ROW_NUMBER, class: "bg-destructive/12 text-destructive" });
         }
         continue;
       }
       const changed = id && hasUpdates ? e.updates[id]?.values : undefined;
-      for (let column = 0; column < row.length; column++) {
-        if (changed && p.columns[column].name in changed) {
-          out.push({ row: r, column: column + ROW_NUMBER, class: "bg-warning/18 text-foreground" });
-        } else if (row[column].type === "null") {
-          out.push({ row: r, column: column + ROW_NUMBER, class: "text-muted-foreground italic" });
+      for (let v = 0; v < vis.length; v++) {
+        const orig = vis[v];
+        if (changed && p.columns[orig].name in changed) {
+          out.push({ row: r, column: v + ROW_NUMBER, class: "bg-warning/18 text-foreground" });
+        } else if (row[orig]?.type === "null") {
+          out.push({ row: r, column: v + ROW_NUMBER, class: "text-muted-foreground italic" });
         }
       }
     }
     for (let i = 0; i < e.inserts.length; i++) {
       const r = p.rows.length + i;
-      for (let column = 0; column < p.columns.length; column++) {
-        out.push({ row: r, column: column + ROW_NUMBER, class: "bg-success/12" });
+      for (let v = 0; v < vis.length; v++) {
+        out.push({ row: r, column: v + ROW_NUMBER, class: "bg-success/12" });
       }
     }
     return out;
@@ -497,6 +578,8 @@ export function TableDataView(props: { tabId: string }) {
   const measuredWidths = new Map<string, number>();
   const gridColumns = computed(() => {
     const p = page();
+    const vis = visibleColIndices();
+    const pinned = new Set(pinnedCols());
     const rowWidth = Math.max(40, String(p.offset + p.rows.length).length * 8 + 18);
     let sample: string[][] | null = null;
     const nullLabel = nullDisplayText();
@@ -511,15 +594,19 @@ export function TableDataView(props: { tabId: string }) {
     };
     return [
       { key: "row", title: "", width: rowWidth, align: "end" as const, fixed: "left" as const, resizable: false, cellClass: GRID_CLASSES.rowHeader },
-      ...p.columns.map((column, index) => ({
-        key: String(index),
-        title: column.name,
-        sortable: true,
-        width: widthFor(column.name, column.dataType, index),
-        minWidth: 60,
-        align: "start" as const,
-        cellClass: isNumericColumn(column.dataType, p.rows, index) ? NUMERIC_CELL : null,
-      })),
+      ...vis.map((origIdx) => {
+        const column = p.columns[origIdx];
+        return {
+          key: String(origIdx),
+          title: pinned.has(column.name) ? `📌 ${column.name}` : column.name,
+          sortable: true,
+          fixed: pinned.has(column.name) ? ("left" as const) : undefined,
+          width: widthFor(column.name, column.dataType, origIdx),
+          minWidth: 60,
+          align: "start" as const,
+          cellClass: isNumericColumn(column.dataType, p.rows, origIdx) ? NUMERIC_CELL : null,
+        };
+      }),
       { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, selectable: false },
     ];
   });
@@ -561,9 +648,10 @@ export function TableDataView(props: { tabId: string }) {
 
   function cellMenu(event: DataTableContextMenu) {
     // The copy items are the result grid's; filters and order are this view's own.
-    const index = cells.selectAt(event);
-    if (index == null) return;
-    const column = page().columns[index];
+    const visIndex = cells.selectAt(event);
+    if (visIndex == null) return;
+    const index = visIndex >= 0 ? origColIndex(visIndex) : visIndex;
+    const column = index >= 0 ? page().columns[index] : undefined;
     const value = column && event.row != null ? page().rows[event.row]?.[index] : undefined;
     const items: MenuItem[] = [
       { label: "复制", shortcut: "mod+c", onSelect: () => void cells.copy() },
@@ -630,6 +718,12 @@ export function TableDataView(props: { tabId: string }) {
           : []),
         { label: `按 ${column.name} 升序`, onSelect: () => sortBy(false) },
         { label: `按 ${column.name} 降序`, onSelect: () => sortBy(true) },
+        { type: "separator" },
+        {
+          label: pinnedCols().includes(column.name) ? `取消固定「${column.name}」` : `固定「${column.name}」到左侧`,
+          onSelect: () => togglePinColumn(column.name),
+        },
+        { label: `隐藏列「${column.name}」`, onSelect: () => toggleHideColumn(column.name) },
       );
     } else if (editable() && event.row != null) {
       items.push(
@@ -778,6 +872,18 @@ export function TableDataView(props: { tabId: string }) {
           </Text>
         )}
         <View class="flex-1" />
+        {page().columns.length > 0 ? (
+          <Button
+            label={hiddenCols().length ? `列 (${visibleColIndices().length}/${page().columns.length})` : pinnedCols().length ? `列 (固定 ${pinnedCols().length})` : "列"}
+            accessibilityLabel="管理显示和固定的列"
+            icon="table"
+            variant="ghost"
+            size="sm"
+            selected={hiddenCols().length > 0 || pinnedCols().length > 0}
+            hint="勾选要显示的列，或恢复已隐藏/固定的列"
+            onPress={() => void Menu.popup(columnLayoutMenu())}
+          />
+        ) : null}
         <Button
           label="行详情"
           accessibilityLabel="切换右侧行详情面板"
@@ -910,36 +1016,39 @@ export function TableDataView(props: { tabId: string }) {
       ) : (
         <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
           <ResizablePanel minSize={220}>
-            <DataTable
-              // Dimmed while the next page is read, so a click is not taken for an answer.
-              class={loading() ? "flex-1 opacity-60" : "flex-1"}
-              onDoublePress={({ target }) => viewCell(target.row, target.column)}
-              accessibilityLabel="表数据"
-              fontFamily={gridFontFamily()}
-              fontSize={gridFontSize()}
-              rowHeight={gridRowHeight()}
-              headerHeight={gridRowHeight()}
-              ref={(ref) => (grid = ref)}
-              rowHeader={false}
-              stripe={gridStripe()}
-              cellSelectable
-              cellRangeSelectable
-              resizableColumns
-              classes={GRID_CLASSES}
-              selection={cells.selection()}
-              onSelectionChange={({ selection }) => cells.select(selection)}
-              onContextMenu={cellMenu}
-              sort={gridSort()}
-              onSortChange={({ sort }) =>
-                update({
-                  sort: sort ? { column: page().columns[Number(sort.key)].name, descending: sort.direction === "descending" } : null,
-                  page: 0,
-                })
-              }
-              cellClasses={find.open() ? [...gridCellClasses(), ...find.classes()] : gridCellClasses()}
-              columns={gridColumns()}
-              data={gridData()}
-            />
+            {/* Re-key DataTable only when hidden/pinned column structure changes so NSH rebuilds restored columns cleanly. */}
+            {[ `${hiddenCols().join(",")}|${pinnedCols().join(",")}` ].map(() => (
+              <DataTable
+                // Dimmed while the next page is read, so a click is not taken for an answer.
+                class={loading() ? "flex-1 opacity-60" : "flex-1"}
+                onDoublePress={({ target }) => viewCell(target.row, target.column)}
+                accessibilityLabel="表数据"
+                fontFamily={gridFontFamily()}
+                fontSize={gridFontSize()}
+                rowHeight={gridRowHeight()}
+                headerHeight={gridRowHeight()}
+                ref={(ref) => (grid = ref)}
+                rowHeader={false}
+                stripe={gridStripe()}
+                cellSelectable
+                cellRangeSelectable
+                resizableColumns
+                classes={GRID_CLASSES}
+                selection={cells.selection()}
+                onSelectionChange={({ selection }) => cells.select(selection)}
+                onContextMenu={cellMenu}
+                sort={gridSort()}
+                onSortChange={({ sort }) =>
+                  update({
+                    sort: sort ? { column: page().columns[Number(sort.key)].name, descending: sort.direction === "descending" } : null,
+                    page: 0,
+                  })
+                }
+                cellClasses={find.open() ? [...gridCellClasses(), ...find.classes()] : gridCellClasses()}
+                columns={gridColumns()}
+                data={gridData()}
+              />
+            ))}
           </ResizablePanel>
           <ResizablePanel size={340} minSize={240} maxSize={520} visible={inspectorOpen()}>
             <RowInspector
@@ -971,7 +1080,7 @@ export function TableDataView(props: { tabId: string }) {
               }}
               onOpenViewer={(colIndex) => {
                 const rowIdx = inspectedRowIndex();
-                if (rowIdx != null) viewCell(rowIdx, colIndex + ROW_NUMBER);
+                if (rowIdx != null) viewOrigCell(rowIdx, colIndex);
               }}
               onFilterValue={(colIndex) => {
                 const rowIdx = inspectedRowIndex();

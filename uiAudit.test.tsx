@@ -250,3 +250,42 @@ test("Phase 4 query extension slot: hidden when uninstalled, mounts in ResultHea
   expect(app.texts()).toContain("TABLE ACCESS FULL · EMPLOYEES");
   expect(app.texts()).toContain("全表扫描");
 });
+
+test("connection groups, pinned favorite tables, and wide-table column pin/hide work end-to-end", async () => {
+  const app = await open();
+
+  // 1. Add a grouped connection and verify group filter pill isolates it.
+  await app.press("新建连接");
+  await app.type("主机", "erp.internal");
+  await app.type("服务名", "ERPDB");
+  await app.type("用户名", "erp_user");
+  await app.type("连接名称", "ERP 主库");
+  await app.type("连接分组", "资产系统");
+  await app.press("保存");
+  expect(app.texts()).toContain("资产系统");
+  await app.press("按分组筛选：资产系统");
+  expect(app.texts()).toContain("ERP 主库");
+  expect(app.texts()).not.toContain("Sales");
+  await app.press("按分组筛选：全部分组");
+  expect(app.texts()).toContain("Sales");
+
+  // 2. Pin EMPLOYEES as favorite via sidebar right-click and verify Favorites section.
+  await app.press("HR");
+  await app.rightClick("text:EMPLOYEES");
+  await app.press("置顶收藏");
+  expect(app.texts()).toContain("常用收藏 (1)");
+  await app.press("打开收藏 EMPLOYEES");
+  expect(app.texts()).toContain("Steven");
+
+  // 3. Pin & hide columns on TableDataView via right-click and restore via toolbar button.
+  await app.rightClick("text:Steven");
+  await app.chooseMenuItem("固定「FIRST_NAME」到左侧");
+  expect(app.texts()).toContain("📌 FIRST_NAME");
+  await app.rightClick("text:Steven");
+  await app.chooseMenuItem("隐藏列「FIRST_NAME」");
+  expect(app.texts()).not.toContain("📌 FIRST_NAME");
+  expect(app.texts().some((t) => t.startsWith("列 ("))).toBe(true);
+  await app.press("管理显示和固定的列");
+  await app.chooseMenuItem("恢复全部列显示并取消固定");
+  expect(app.texts()).toContain("FIRST_NAME");
+});

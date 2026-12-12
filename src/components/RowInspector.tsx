@@ -13,6 +13,32 @@ import { Button, Hint, IconButton } from "../ui/Button";
 import { SearchField } from "../ui/form";
 import { Badge, Empty } from "../ui/surface";
 
+/** Formats a 10-digit (seconds) or 13-digit (milliseconds) Unix timestamp (2000–2100) into local readable time. */
+export function formatUnixTimestampHint(raw: string | null): { formatted: string; unit: "秒" | "毫秒" } | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  let ms: number;
+  let unit: "秒" | "毫秒";
+  if (/^\d{10}$/.test(s)) {
+    const sec = Number(s);
+    if (sec < 946_684_800 || sec > 4_102_444_800) return null;
+    ms = sec * 1000;
+    unit = "秒";
+  } else if (/^\d{13}$/.test(s)) {
+    ms = Number(s);
+    if (ms < 946_684_800_000 || ms > 4_102_444_800_000) return null;
+    unit = "毫秒";
+  } else {
+    return null;
+  }
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = (n: number, w = 2) => String(n).padStart(w, "0");
+  const base = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  const formatted = unit === "毫秒" && d.getMilliseconds() > 0 ? `${base}.${p(d.getMilliseconds(), 3)}` : base;
+  return { formatted, unit };
+}
+
 /** Click-to-copy descriptive statistics chips shown beside selection summaries. */
 export function SelectionStatsBar(props: { stats: SelectionStats | null; chips: StatChip[] }) {
   if (!props.stats || !props.chips.length) return null;
@@ -269,6 +295,7 @@ function InspectorFieldCard(props: {
     const t = effectiveTyped();
     return t === null ? { looksJson: false, valid: false } : inspectJson(t);
   });
+  const tsHint = computed(() => formatUnixTimestampHint(effectiveTyped()));
 
   // Local input buffer keeps smooth typing even while the user types an
   // intermediate invalid value (e.g. "-" or "12." before finishing a number).
@@ -382,6 +409,18 @@ function InspectorFieldCard(props: {
       )}
 
       {validationError() ? <Text class="text-ui-xs text-destructive">{validationError()!}</Text> : null}
+      {tsHint() ? (
+        <View class="flex-row items-center gap-1.5 px-2 py-1 rounded bg-signal/8 border border-signal/20">
+          <Text class="flex-1 text-ui-xs font-mono text-signal line-clamp-1">{`时间戳（${tsHint()!.unit}）· ${tsHint()!.formatted}`}</Text>
+          <Button
+            label="复制时间"
+            accessibilityLabel={`复制 ${col()!.name} 的解析时间`}
+            variant="ghost"
+            size="sm"
+            onPress={() => void copyText(tsHint()!.formatted, "解析时间")}
+          />
+        </View>
+      ) : null}
 
       <View class="flex-row items-center gap-1 pt-0.5">
         {effectiveTyped() !== null ? (
