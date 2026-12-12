@@ -14,9 +14,14 @@ async function connected(stubs: Stubs = sampleDatabase()) {
 
 async function openContextItem(app: Awaited<ReturnType<typeof openApp>>, target: string, item: string) {
   await app.waitFor(target);
-  await app.press(target);
-  await app.longPress(target);
-  if (!app.texts().includes(item)) await app.longPress(target);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await app.rightClick(target);
+    if (app.texts().includes(item)) break;
+    await app.longPress(target);
+    if (app.texts().includes(item)) break;
+    await app.wait(80);
+  }
+  await app.waitFor(`text:${item}`);
   await app.press(item);
 }
 

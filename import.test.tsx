@@ -9,9 +9,14 @@ async function importInto(table: string, stubs: Stubs = sampleDatabase()) {
   const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": withPaging(stubs) as Stubs } });
   await app.press("HR");
   await app.waitFor(`text:${table}`);
-  await app.press(`text:${table}`);
-  await app.longPress(`text:${table}`);
-  if (!app.texts().includes("导入数据…")) await app.longPress(`text:${table}`);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await app.rightClick(`text:${table}`);
+    if (app.texts().includes("导入数据…")) break;
+    await app.longPress(`text:${table}`);
+    if (app.texts().includes("导入数据…")) break;
+    await app.wait(80);
+  }
+  await app.waitFor("text:导入数据…");
   await app.press("导入数据…");
   return app;
 }
