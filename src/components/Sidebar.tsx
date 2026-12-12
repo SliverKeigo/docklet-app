@@ -27,9 +27,11 @@ import {
   objectOfNode,
   openExtension,
   openObject,
+  openRoutine,
   openTable,
   openTableOf,
   pinnedTables,
+  routineOfNode,
   selectedNodeId,
   schemaOfNode,
   selectNode,
@@ -50,6 +52,8 @@ function iconOf(entry: TreeEntry): IconName {
   if (entry.depth === 0) return "database";
   if (entry.depth === 1) return "schema";
   if (/\.views$/.test(entry.id)) return "view";
+  if (/\.routines\./.test(entry.id)) return "folder";
+  if (routineOfNode(entry.id)) return "file-code";
   // An empty folder is a leaf of the tree, but still a folder.
   if (entry.folder || /\.tables$/.test(entry.id)) return "folder";
   return objectOfNode(entry.id)?.view ? "view" : "table";
@@ -149,6 +153,19 @@ function RowMenu(props: { entry: TreeEntry }) {
             <Item label="导出表…" onSelect={() => exportDialog.set({ connectionId, schema: object.schema, tables: [object.name] })} />
           </>
         ) : null}
+      </>
+    );
+  }
+  const routine = routineOfNode(entry.id);
+  if (routine) {
+    const qualified = `${routine.schema}.${routine.name}`;
+    return (
+      <>
+        <Item label="查看源码 / DDL" onSelect={() => openRoutine(entry.id)} />
+        <Item label="新建查询" onSelect={() => newQueryTab(undefined, undefined, connectionId)} />
+        <Separator />
+        <Item label="复制名称" onSelect={() => copyText(routine.name, "名称")} />
+        <Item label="复制完整名称" onSelect={() => copyText(qualified, "完整名称")} />
       </>
     );
   }
@@ -273,6 +290,10 @@ export function Sidebar() {
         const list = expanded();
         expanded.set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
       }
+      return;
+    }
+    if (routineOfNode(id)) {
+      openRoutine(id);
       return;
     }
     openTable(id, "data");

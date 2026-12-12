@@ -4,7 +4,7 @@ import { Command, Dialog } from "nsh/base";
 import { updateAppearance } from "../state/appearance";
 import { connect, newQuery, openNewConnection } from "../state/commands";
 import { defaultSchemaOf, sessions } from "../state/live";
-import { activeQuerySql, activeTab, activeTabId, connectionKindOf, connectionOf, connectionOfNode, connections, globalSearchDialog, historyOpen, objectOfNode, openableObjects, openExtension, openTable, openTableOf, pinnedTables, queryTab, quickOpen, schemaOfNode, schemaOfTablesNode, selectedNodeId, selectNode, settingsOpen, snippetsOpen, tabs } from "../state/store";
+import { activeQuerySql, activeTab, activeTabId, connectionKindOf, connectionOf, connectionOfNode, connections, globalSearchDialog, historyOpen, objectOfNode, openableObjects, openExtension, openRoutine, openTable, openTableOf, pinnedTables, PROGRAMMABLE_KIND_LABELS, queryTab, quickOpen, routineOfNode, schemaOfNode, schemaOfTablesNode, selectedNodeId, selectNode, settingsOpen, snippetsOpen, tabs } from "../state/store";
 import { extensionCommandsFor } from "../state/extensions";
 import { Icon, type IconName } from "../ui/Icon";
 import { Kbd } from "../ui/Button";
@@ -118,7 +118,7 @@ export function QuickOpen() {
   ]);
   const commandById = computed(() => new Map(commands().map((c) => [c.id, c])));
   const tabById = computed(() => new Map(openTabs().map((t) => [`tab:${t.id}`, t])));
-  const kinds = computed(() => new Map(openableObjects().map((o) => [o.id, o.view])));
+  const kinds = computed(() => new Map(openableObjects().map((o) => [o.id, o.routineKind ? "routine" : o.view ? "view" : "table"])));
   const pinnedItems = computed(() => {
     const connMap = new Map(connections().map((c) => [c.id, c]));
     return pinnedTables()
@@ -134,7 +134,12 @@ export function QuickOpen() {
   const pinnedById = computed(() => new Map(pinnedItems().map((x) => [x.id, x.item])));
   const items = computed(() => [
     ...pinnedItems().map(({ id, label, group, keywords }) => ({ id, label, group, keywords })),
-    ...openableObjects().map((o) => ({ id: o.id, label: o.label, group: o.group, keywords: [o.group] })),
+    ...openableObjects().map((o) => ({
+      id: o.id,
+      label: o.routineKind ? `${o.label}（${PROGRAMMABLE_KIND_LABELS[o.routineKind]}）` : o.label,
+      group: o.group,
+      keywords: o.routineKind ? [o.group, o.label, o.routineKind, PROGRAMMABLE_KIND_LABELS[o.routineKind]] : [o.group],
+    })),
     ...openTabs().map((t) => ({ id: `tab:${t.id}`, label: t.title, group: "已打开标签", keywords: ["tab", t.title] })),
     ...offline().map((c) => ({ id: `connect:${c.id}`, label: `连接「${c.name}」`, group: "未连接", keywords: ["connect", c.name] })),
     ...commands().map((c) => ({ id: c.id, label: c.label, group: "快捷命令", keywords: c.keywords })),
@@ -166,7 +171,8 @@ export function QuickOpen() {
       return;
     }
     selectNode(id);
-    openTable(id);
+    if (routineOfNode(id)) openRoutine(id);
+    else openTable(id);
   }
 
   function iconFor(id: string): IconName {
@@ -174,10 +180,11 @@ export function QuickOpen() {
     if (id.startsWith("cmd:")) return commandById().get(id)?.icon ?? "play";
     if (id.startsWith("tab:")) {
       const t = tabById().get(id);
-      return t?.kind === "table" ? (t.object?.view ? "view" : "table") : "query";
+      return t?.kind === "table" ? (t.object?.view ? "view" : "table") : t?.kind === "object" ? "file-code" : "query";
     }
     if (id.startsWith("connect:")) return "database";
-    return kinds().get(id) ? "view" : "table";
+    const k = kinds().get(id);
+    return k === "routine" ? "file-code" : k === "view" ? "view" : "table";
   }
 
   return (

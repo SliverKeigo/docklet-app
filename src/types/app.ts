@@ -87,6 +87,14 @@ export interface ScriptStep {
   ms?: number;
 }
 
+export interface PinnedQueryResult {
+  id: string;
+  label: string;
+  sql: string;
+  result: QueryResult;
+  pinnedAt: number;
+}
+
 export interface QueryRun {
   sql: string;
   /** A script run: every statement and what became of it. */

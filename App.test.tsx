@@ -278,7 +278,8 @@ test("⌘P opens a table by typing part of its name", async () => {
   const app = await connected("HR", "Sales");
   await app.keyboard.press("mod+p");
   expect(app.texts()).toContain("EMPLOYEES");
-  expect(app.texts()).toContain("10 个对象");
+  expect(app.texts()).toContain("ADD_JOB_HISTORY（存储过程）");
+  expect(app.texts()).toContain("12 个对象");
   await app.type("快速打开", "orders");
   await app.keyboard.press("enter");
   expect(app.texts()).toContain("第 1–50 行，共 230 行");

@@ -5,6 +5,7 @@ import { ConnectionDialog } from "../components/ConnectionDialog";
 import { CreateTableDialog } from "../components/CreateTableDialog";
 import { ExtensionDialog, ExtensionTabView } from "../components/ExtensionView";
 import { GlobalSearchDialog } from "../components/GlobalSearchDialog";
+import { ObjectSourceView } from "../components/ObjectSourceView";
 import { SnippetsDialog } from "../components/SnippetsDialog";
 import { SqlParamsDialog } from "../components/SqlParamsDialog";
 import { MainToolbar, SHORTCUTS } from "../components/MainToolbar";
@@ -42,6 +43,11 @@ const openTableTabIds = computed(
 
 const openExtensionTabIds = computed(
   () => tabs().filter((t) => t.kind === "extension").map((t) => t.id),
+  { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
+);
+
+const openObjectTabIds = computed(
+  () => tabs().filter((t) => t.kind === "object").map((t) => t.id),
   { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
 );
 
@@ -204,6 +210,14 @@ export function MainScreen() {
               return t?.extension ? (
                 <View class={activeTabId() === id ? "flex-1" : "hidden"}>
                   <ExtensionTabView invocation={t.extension} />
+                </View>
+              ) : null;
+            })}
+            {openObjectTabIds().map((id) => {
+              const t = untracked(tabs).find((x) => x.id === id);
+              return t?.routine ? (
+                <View class={activeTabId() === id ? "flex-1" : "hidden"}>
+                  <ObjectSourceView connectionId={t.connectionId} routine={t.routine} />
                 </View>
               ) : null;
             })}

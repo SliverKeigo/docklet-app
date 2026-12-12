@@ -161,6 +161,8 @@ export async function loadSchemaObjects(connectionId: string, schema: string, fo
   try {
     const [tables, views] = await Promise.all([native.listTables(nativeId, schema), native.listViews(nativeId, schema)]);
     put(schemaObjects, key, { state: "ready", value: { tables: tables.map((t) => t.name), views: views.map((v) => v.name) } });
+    // Load programmable objects (procedures, functions, packages, sequences) non-blocking in the background.
+    void ensureRoutines(connectionId, schema, force);
   } catch (error) {
     put(schemaObjects, key, { state: "error", message: errorText(error) });
   }
@@ -213,9 +215,12 @@ export function ensureDetails(connectionId: string, schema: string, table: strin
 /** A schema's sequences and stored code, for completion (`listObjects`; none from a driver without it). */
 export const schemaRoutineCache = signal<Record<string, Loaded<SchemaObject[]>>>({});
 
-export function ensureRoutines(connectionId: string, schema: string) {
-  return ensureLoaded(schemaRoutineCache, connectionId, schema, "*", false, (id) =>
-    native.listObjects(id, schema).then((objects) => objects.filter((o) => o.kind !== "TABLE" && o.kind !== "VIEW")),
+export function ensureRoutines(connectionId: string, schema: string, force = false) {
+  return ensureLoaded(schemaRoutineCache, connectionId, schema, "*", force, (id) =>
+    native.listObjects(id, schema).then(
+      (objects) => objects.filter((o) => o.kind !== "TABLE" && o.kind !== "VIEW"),
+      () => [],
+    ),
   );
 }
 

@@ -2,9 +2,9 @@
 // native vault (the local docklet.db).
 import { computed, signal } from "nsh";
 import type { SqlParamsPromptState } from "../components/SqlParamsDialog";
-import type { ConnectionEnvironment, ObjectNode, PinnedTable, QueryRun, SavedConnection } from "../types/app";
+import type { ConnectionEnvironment, ObjectNode, PinnedQueryResult, PinnedTable, QueryRun, SavedConnection } from "../types/app";
 import { restoreWorkspace, scheduleWorkspaceSave } from "./session";
-import type { ColumnInfo, DatabaseKind } from "../types/database";
+import type { ColumnInfo, DatabaseKind, QueryResult } from "../types/database";
 import { modifiedParts, qualifyTable, storedName, type StructureChange } from "../sql/ddl";
 import { type DataEdits, editCount, noEdits } from "../sql/edits";
 import { computeLineStarts, tokenize } from "../sql/highlight";
@@ -21,13 +21,33 @@ export interface TableRef {
   view: boolean;
 }
 
+export type ProgrammableKind = "PROCEDURE" | "FUNCTION" | "PACKAGE" | "SEQUENCE" | "TRIGGER";
+
+export interface ProgrammableRef {
+  schema: string;
+  name: string;
+  kind: ProgrammableKind;
+}
+
+export const PROGRAMMABLE_KIND_LABELS: Record<ProgrammableKind, string> = {
+  PROCEDURE: "存储过程",
+  FUNCTION: "函数",
+  PACKAGE: "程序包",
+  SEQUENCE: "序列",
+  TRIGGER: "触发器",
+};
+
+const PROGRAMMABLE_ORDER: ProgrammableKind[] = ["PROCEDURE", "FUNCTION", "PACKAGE", "SEQUENCE", "TRIGGER"];
+
 export type TablePane = "data" | "columns" | "indexes" | "constraints" | "foreignKeys" | "triggers" | "info" | "ddl";
 
-/** A query editor, one table (`object`), or an optional tool extension tab (`extension`). */
+/** A query editor, one table (`object`), a programmable object source (`routine`), or an optional tool extension tab (`extension`). */
 export interface QueryTab {
   id: string;
-  kind: "query" | "table" | "extension";
+  kind: "query" | "table" | "extension" | "object";
   object: TableRef | null;
+  /** Programmable object tabs (`kind === "object"`): procedure, function, package, sequence, or trigger. */
+  routine?: ProgrammableRef;
   /** Optional extension tabs (`display === "tab"`): command invocation payload. */
   extension?: ExtensionInvocation;
   /** Column changes staged in the structure tab, not yet applied to the database. */
@@ -36,6 +56,8 @@ export interface QueryTab {
   connectionId: string | null;
   sql: string;
   run: QueryRun | null;
+  /** Query tabs: user-pinned result snapshots kept across re-runs for before/after comparison. */
+  pinnedResults: PinnedQueryResult[];
   /** Table tabs: the sub-tab shown. */
   pane: TablePane;
   /** Table tabs: the conditions, order and page the rows are shown with. */
@@ -53,7 +75,7 @@ export interface QueryTab {
 }
 
 function tabFields() {
-  return { changes: [], run: null, pane: "data" as TablePane, dataQuery: defaultTableQuery(), filterDraft: [], running: null, dataEdits: noEdits(), file: null, savedSql: null };
+  return { changes: [], run: null, pinnedResults: [] as PinnedQueryResult[], pane: "data" as TablePane, dataQuery: defaultTableQuery(), filterDraft: [], running: null, dataEdits: noEdits(), file: null, savedSql: null };
 }
 
 export const connections = signal<SavedConnection[]>([]);
@@ -128,8 +150,8 @@ export const sidebarCollapsed = signal(false);
 
 /** The result panel is folded down to its tab bar (⌘J). */
 export const resultCollapsed = signal(false);
-/** Which view of the run the result panel shows: its rows, or what each statement did. */
-export const resultPane = signal<"result" | "message">("result");
+/** Which view of the run the result panel shows: `"result"`, `"message"`, or `"pin:<id>"`. */
+export const resultPane = signal<string>("result");
 
 /** Rows per page of a SELECT's result; 0 shows all of them (kept native, fetched as the grid scrolls). */
 export const resultPageSize = signal(1000);
@@ -250,6 +272,12 @@ export function objectOfNode(nodeId: string): { schema: string; name: string; vi
   return match ? { schema: match[1], name: match[3], view: match[2] === "view" } : null;
 }
 
+/** `schema`, `kind`, and `name` of a programmable object node (procedure/function/package/sequence/trigger), else null. */
+export function routineOfNode(nodeId: string): ProgrammableRef | null {
+  const match = /\/([^/.]+)\.routine\.(PROCEDURE|FUNCTION|PACKAGE|SEQUENCE|TRIGGER)\.(.+)$/.exec(nodeId);
+  return match ? { schema: match[1], kind: match[2] as ProgrammableKind, name: match[3] } : null;
+}
+
 /** The schema of a schema node (`conn:x/HR`), else null. */
 export function schemaOfNode(nodeId: string): string | null {
   const match = /^conn:[^/]+\/([^/.]+)$/.exec(nodeId);
@@ -311,12 +339,34 @@ function liveChildren(connection: SavedConnection, query: string): ObjectNode[] 
       names.filter(keep).map((name) => ({ id: `${base}/${schema}.${kind}.${name}`, label: name }));
     const tables = leaves("table", objects.value.tables);
     const views = leaves("view", objects.value.views);
+    const routineFolders: ObjectNode[] = [];
+    const routines = schemaRoutineCache()[`${connection.id}/${schema}.*`];
+    if (routines?.state === "ready" && routines.value.length > 0) {
+      const byKind = new Map<ProgrammableKind, string[]>();
+      for (const obj of routines.value) {
+        const k = obj.kind.toUpperCase() as ProgrammableKind;
+        if (!(k in PROGRAMMABLE_KIND_LABELS)) continue;
+        const arr = byKind.get(k) ?? [];
+        if (!arr.includes(obj.name)) arr.push(obj.name);
+        byKind.set(k, arr);
+      }
+      for (const k of PROGRAMMABLE_ORDER) {
+        const listForKind = (byKind.get(k) ?? []).filter(keep);
+        if (listForKind.length === 0) continue;
+        routineFolders.push({
+          id: `${base}/${schema}.routines.${k}`,
+          label: `${PROGRAMMABLE_KIND_LABELS[k]} (${listForKind.length})`,
+          children: listForKind.map((name) => ({ id: `${base}/${schema}.routine.${k}.${name}`, label: name })),
+        });
+      }
+    }
     return {
       id,
       label: schema,
       children: [
         { id: `${base}/${schema}.tables`, label: `表 (${tables.length})`, children: tables },
         { id: `${base}/${schema}.views`, label: `视图 (${views.length})`, children: views },
+        ...routineFolders,
       ],
     };
   }), ...more];
@@ -340,11 +390,12 @@ export const sidebarTree = computed<ObjectNode[]>(() => {
   }));
 });
 
-/** Every table and view read so far, iterated directly from `schemaObjects` without building tree nodes. */
+/** Every table, view, and loaded programmable object, iterated directly from caches without building tree nodes. */
 export const openableObjects = computed(() => {
-  const out: { id: string; label: string; group: string; view: boolean }[] = [];
+  const out: { id: string; label: string; group: string; view: boolean; routineKind?: ProgrammableKind }[] = [];
   const lists = schemaLists();
   const objs = schemaObjects();
+  const routineMap = schemaRoutineCache();
   for (const connection of connections()) {
     const list = lists[connection.id];
     if (!list || list.state !== "ready") continue;
@@ -355,6 +406,14 @@ export const openableObjects = computed(() => {
       const group = `${connection.name} · ${schema}`;
       for (const name of loaded.value.tables) out.push({ id: `${base}/${schema}.table.${name}`, label: name, group, view: false });
       for (const name of loaded.value.views) out.push({ id: `${base}/${schema}.view.${name}`, label: name, group, view: true });
+      const routines = routineMap[`${connection.id}/${schema}.*`];
+      if (routines?.state === "ready") {
+        for (const r of routines.value) {
+          const k = r.kind.toUpperCase() as ProgrammableKind;
+          if (!(k in PROGRAMMABLE_KIND_LABELS)) continue;
+          out.push({ id: `${base}/${schema}.routine.${k}.${r.name}`, label: r.name, group, view: false, routineKind: k });
+        }
+      }
     }
   }
   return out;
@@ -380,12 +439,13 @@ export function selectNode(nodeId: string) {
 
 /** Writes the connections to the vault's file. */
 function persistConnections() {
-  const saved = connections().map(({ id, name, config, schemas, environment, readOnly, tunnel }) => ({
+  const saved = connections().map(({ id, name, config, schemas, environment, group, readOnly, tunnel }) => ({
     id,
     name,
     config,
     ...(schemas ? { schemas } : {}),
     ...(environment ? { environment } : {}),
+    ...(group?.trim() ? { group: group.trim() } : {}),
     ...(readOnly ? { readOnly } : {}),
     ...(tunnel?.enabled ? { tunnel } : {}),
   }));
@@ -597,6 +657,58 @@ export function openTableWhere(connectionId: string | null, object: TableRef, wh
     filterDraft: [],
     dataQuery: { ...defaultTableQuery(), where, page: 0 },
   });
+}
+
+/** Opens (or focuses) a read-only source/DDL tab for a programmable object (procedure, function, package, sequence, trigger). */
+export function openRoutine(nodeId: string) {
+  const routine = routineOfNode(nodeId);
+  if (routine) openRoutineOf(connectionOfNode(nodeId), routine);
+}
+
+export function openRoutineOf(connectionId: string | null, routine: ProgrammableRef) {
+  const existing = tabs().find(
+    (t) =>
+      t.kind === "object" &&
+      t.connectionId === connectionId &&
+      t.routine?.schema === routine.schema &&
+      t.routine?.kind === routine.kind &&
+      t.routine?.name === routine.name,
+  );
+  if (existing) {
+    activeTabId.set(existing.id);
+    return;
+  }
+  const id = `tab-${nextTab++}`;
+  tabs.set([...tabs(), { id, kind: "object", object: null, routine, ...tabFields(), title: routine.name, connectionId, sql: "" }]);
+  activeTabId.set(id);
+}
+
+let nextPinId = 1;
+/** Snapshots `result` onto the active query tab so subsequent re-runs keep it for side-by-side comparison. */
+export function pinQueryResult(tabId: string, sql: string, result: QueryResult) {
+  const target = tabs().find((t) => t.id === tabId && t.kind === "query");
+  if (!target) return;
+  const seq = nextPinId++;
+  const rows = result.totalRows ?? result.rows.length;
+  const pin: PinnedQueryResult = {
+    id: `p-${seq}`,
+    label: `固定 ${target.pinnedResults.length + 1} (${rows} 行 · ${result.elapsedMs}ms)`,
+    sql,
+    result,
+    pinnedAt: Date.now(),
+  };
+  updateTab(tabId, { pinnedResults: [...target.pinnedResults, pin] });
+  resultPane.set(`pin:${pin.id}`);
+  status.set(`已固定结果快照「${pin.label}」，重新执行 SQL 后可切页对比`);
+}
+
+/** Removes a pinned result snapshot from `tabId`. */
+export function unpinQueryResult(tabId: string, pinId: string) {
+  const target = tabs().find((t) => t.id === tabId);
+  if (!target) return;
+  const next = target.pinnedResults.filter((p) => p.id !== pinId);
+  updateTab(tabId, { pinnedResults: next });
+  if (resultPane() === `pin:${pinId}`) resultPane.set("result");
 }
 
 /** Runs an optional tool extension command in either a tab (`display: "tab"`) or modal dialog (`display: "dialog"`). */
