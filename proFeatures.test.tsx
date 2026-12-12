@@ -369,3 +369,81 @@ test("Installed tool extensions dynamically mount on Sidebar and render dialog +
   expect(app.texts()).toContain("2 张表 · 1 条关系");
   expect(shown(app, "关系图画布")).toBe(true);
 });
+
+test("SQL bind parameter prompt detects :name placeholders, previews SQL, and runs with filled values", async () => {
+  const app = await connected("HR");
+  await app.type("SQL 编辑器", "select employee_id, first_name from employees where first_name = :fname");
+  await app.press("运行");
+
+  expect(app.texts()).toContain("填写 SQL 绑定参数");
+  expect(app.texts()).toContain(":fname");
+  await app.type("参数 :fname 值", "Steven");
+  await app.press("代入参数并执行");
+
+  expect(app.texts()).not.toContain("填写 SQL 绑定参数");
+  expect(app.texts()).toContain("Steven");
+  expect(app.texts()).not.toContain("Neena");
+});
+
+test("ConnectionDialog quick-fills fields from a pasted connection URI and saves cleanly", async () => {
+  const app = await open();
+  await app.keyboard.press("mod+n");
+  expect(app.texts()).toContain("新建连接");
+
+  await app.type("连接 URI", "oracle://scott:tiger@10.0.0.8:1522/FREEPDB1");
+  await app.press("解析填充");
+  expect(app.texts()).toContain("已自动填充 Oracle 连接字段（含密码）");
+
+  await app.press("保存");
+  expect(app.texts()).toContain("scott@10.0.0.8");
+});
+
+test("Settings → General exports encrypted connection backup and imports connections live", async () => {
+  const base = sampleDatabase() as Stubs;
+  const importedConn = {
+    id: "imported-pg",
+    name: "Prod Analytics",
+    config: { kind: "postgres", host: "pg.internal", port: 5432, database: "analytics", user: "ro" },
+  };
+  const exportedArgs: [boolean, string][] = [];
+  const stubs: Stubs = {
+    ...base,
+    "Vault.exportBackup": (includePasswords: boolean, passphrase: string) => {
+      exportedArgs.push([includePasswords, passphrase]);
+      return JSON.stringify({ path: "/tmp/docklet-connections.json", name: "docklet-connections.json", count: 2, encrypted: includePasswords });
+    },
+    "Vault.pickBackup": () =>
+      JSON.stringify({ path: "/tmp/docklet-connections.json", name: "docklet-connections.json", encrypted: true, count: null }),
+    "Vault.importBackup": (_path: string, passphrase: string, mode: string) => {
+      expect(passphrase).toBe("secret99");
+      expect(mode).toBe("merge");
+      return JSON.stringify({
+        imported: 1,
+        updated: 0,
+        total: 3,
+        passwordsRestored: 1,
+        connections: [
+          ...JSON.parse(String((base["Vault.listConnections"] as () => string)())),
+          importedConn,
+        ],
+      });
+    },
+  };
+
+  const app = await open(stubs);
+  await app.press("设置");
+  await app.press("通用");
+  await app.press("同时加密导出已保存的数据库和 SSH 密码");
+  await app.type("备份加密口令", "secret99");
+  await app.press("导出连接备份…");
+  expect(exportedArgs).toEqual([[true, "secret99"]]);
+  expect(app.texts().some((t) => t.includes("已导出 2 个连接到「docklet-connections.json」"))).toBe(true);
+
+  await app.press("选择备份文件…");
+  expect(app.texts()).toContain("加密备份（含密码）");
+  await app.type("解密口令", "secret99");
+  await app.press("确认导入连接");
+  expect(app.texts().some((t) => t.includes("新增 1 个、更新 0 个连接，恢复 1 项已保存密码"))).toBe(true);
+  await app.keyboard.press("Escape");
+  expect(app.texts()).toContain("Prod Analytics");
+});

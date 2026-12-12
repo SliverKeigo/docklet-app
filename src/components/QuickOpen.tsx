@@ -4,7 +4,7 @@ import { Command, Dialog } from "nsh/base";
 import { updateAppearance } from "../state/appearance";
 import { connect, newQuery, openNewConnection } from "../state/commands";
 import { defaultSchemaOf, sessions } from "../state/live";
-import { activeTab, activeTabId, connectionOf, connectionOfNode, connections, globalSearchDialog, historyOpen, objectOfNode, openableObjects, openExtension, openTable, quickOpen, schemaOfNode, schemaOfTablesNode, selectedNodeId, selectNode, settingsOpen, snippetsOpen, tabs } from "../state/store";
+import { activeQuerySql, activeTab, activeTabId, connectionKindOf, connectionOf, connectionOfNode, connections, globalSearchDialog, historyOpen, objectOfNode, openableObjects, openExtension, openTable, queryTab, quickOpen, schemaOfNode, schemaOfTablesNode, selectedNodeId, selectNode, settingsOpen, snippetsOpen, tabs } from "../state/store";
 import { extensionCommandsFor } from "../state/extensions";
 import { Icon, type IconName } from "../ui/Icon";
 import { Kbd } from "../ui/Button";
@@ -57,6 +57,28 @@ export function QuickOpen() {
           keywords: ["ext", "extension", extension.id, extension.name, command.label],
           run: () => openExtension({ extension, command, connectionId: ctxConnId }),
         });
+      }
+      const qt = queryTab();
+      if (qt) {
+        for (const { extension, command } of extensionCommandsFor("query")) {
+          out.push({
+            id: `cmd:ext:query:${extension.id}:${command.id}`,
+            label: `${command.label}（${qt.title}）`,
+            icon: "query",
+            keywords: ["ext", "extension", "query", "explain", extension.id, extension.name, command.label],
+            run: () => {
+              const cid = qt.connectionId ?? ctxConnId;
+              const sql = qt.run?.sql || activeQuerySql();
+              openExtension({
+                extension,
+                command,
+                connectionId: cid,
+                sql,
+                queryContext: { sql, dialect: connectionKindOf(cid), result: qt.run?.result ?? null },
+              });
+            },
+          });
+        }
       }
       if (ctxConnId) {
         for (const { extension, command } of extensionCommandsFor("connection")) {

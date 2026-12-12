@@ -1,14 +1,21 @@
 // Reactive state for optional out-of-process Tool Extensions (`<data_dir>/extensions`).
 // When zero extensions are installed, core menus and toolbars stay completely uncluttered.
-import { computed, signal } from "nsh";
-import type { ExtensionCommandSpec, ExtensionInfo, ExtensionSlot } from "../types/database";
+import { signal } from "nsh";
+import type { ExtensionCommandSpec, ExtensionInfo, ExtensionSlot, QueryResult } from "../types/database";
 import { extensions as nativeExtensions } from "./native";
 
-export interface ExtensionContext {
+export interface ExtensionQueryContext {
+  sql: string;
+  dialect: string;
+  result: QueryResult | null;
+}
+
+interface ExtensionContext {
   connectionId: string | null;
   schema?: string | null;
   table?: string | null;
   sql?: string | null;
+  queryContext?: ExtensionQueryContext | null;
 }
 
 export interface ExtensionInvocation extends ExtensionContext {
@@ -42,7 +49,3 @@ export function extensionCommandsFor(slot: ExtensionSlot): { extension: Extensio
   }
   return out;
 }
-
-export const hasAnyReadyExtension = computed(() =>
-  installedExtensions().some((e) => e.status === "ready" && e.commands.length > 0),
-);

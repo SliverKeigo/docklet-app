@@ -385,7 +385,7 @@ export function GraphCanvas(props: {
         <IconButton label="放大" icon="chevron-right" size="sm" tone="muted-foreground" onPress={() => zoomBy(1.18)} />
         <Button label="适应画布" variant="ghost" size="sm" onPress={fitToView} />
         <ToolbarSeparator />
-        <Button label={exportingPng() ? "导出中…" : "导出 PNG (2x)"} icon="download" variant="ghost" size="sm" disabled={exportingPng()} onPress={() => void exportPng()} />
+        <Button label={exportingPng() ? "导出中…" : "导出高清 PNG"} icon="download" variant="ghost" size="sm" disabled={exportingPng()} onPress={() => void exportPng()} />
       </View>
 
       <Canvas

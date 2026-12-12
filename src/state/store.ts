@@ -1,6 +1,7 @@
 // App state as signals. Saved connections and their passwords are kept by the
 // native vault (the local docklet.db).
 import { computed, signal } from "nsh";
+import type { SqlParamsPromptState } from "../components/SqlParamsDialog";
 import type { ConnectionEnvironment, ObjectNode, QueryRun, SavedConnection } from "../types/app";
 import { restoreWorkspace, scheduleWorkspaceSave } from "./session";
 import type { ColumnInfo, DatabaseKind } from "../types/database";
@@ -74,6 +75,9 @@ export const createTableDialog = signal<{ connectionId: string; schema: string }
 
 /** The Global Search dialog (⌘K) searching schemas/columns/comments or cross-table data. */
 export const globalSearchDialog = signal<{ connectionId?: string | null; schema?: string | null; mode?: "structure" | "data" } | null>(null);
+
+/** Prompt shown when running SQL that contains `:name`, `$1`, or `?` bind parameters. */
+export const sqlParamsPrompt = signal<SqlParamsPromptState | null>(null);
 
 export { driverRevision } from "./live";
 
@@ -544,8 +548,11 @@ export function openExtension(invocation: ExtensionInvocation) {
       (t.extension?.table ?? null) === (invocation.table ?? null),
   );
   if (existing) {
-    activeTabId.set(existing.id);
-    return;
+    if (invocation.command.slot !== "query") {
+      activeTabId.set(existing.id);
+      return;
+    }
+    tabs.set(tabs().filter((t) => t.id !== existing.id));
   }
   const id = `tab-${nextTab++}`;
   const scope = invocation.table ?? invocation.schema ?? "";

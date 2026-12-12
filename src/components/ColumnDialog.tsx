@@ -1,7 +1,7 @@
 // Stages a new column, or a change of an existing one (name, type, default,
 // nullability). Nothing runs here: the change joins the tab's unapplied
 // changes, and the dialog previews the SQL it will become.
-import { computed, keymap, signal, Text, View } from "nsh";
+import { computed, keymap, Scroll, signal, Text, View } from "nsh";
 import { Button } from "../ui/Button";
 import { Notice, Panel } from "../ui/surface";
 import {
@@ -53,7 +53,8 @@ export function ColumnDialog(props: {
     return statements.length ? statements.join("\n") : "没有修改";
   });
   const shown = (field: DraftField) => (touched() ? check().errors[field] ?? null : null);
-  const spec = () => typeSpec(draft().type, dialect);
+  const spec = computed(() => typeSpec(draft().type, dialect), { equals: (a, b) => a.name === b.name });
+  const sizeKind = computed(() => spec().size);
 
   function add() {
     touched.set(true);
@@ -62,7 +63,7 @@ export function ColumnDialog(props: {
     props.onClose();
   }
 
-  keymap.bind({ enter: add, escape: props.onClose }, { when: "always" });
+  keymap.bind({ "mod+enter": add, escape: props.onClose }, { when: "always" });
 
   return (
     <Panel
@@ -79,7 +80,7 @@ export function ColumnDialog(props: {
         </>
       }
     >
-
+      <Scroll class="max-h-[420px]">
         <View class="gap-3 px-5 pt-1 pb-4">
           <Row label="列名" error={shown("name")} hint={dialect === "oracle" ? "不加引号的名称会转成大写" : "保持区分大小写"}>
             <TextField
@@ -102,14 +103,14 @@ export function ColumnDialog(props: {
               onChange={(value) => set({ type: value, length: typeSpec(value, dialect).defaultLength ?? "", precision: "", scale: "" })}
             />
           </Row>
-          {spec().size === "length" ? (
+          {sizeKind() === "length" ? (
             <Row label="长度" error={shown("length")} hint={`1–${spec().maxLength}`}>
               <View class="w-28">
                 <TextField label="长度" value={draft().length} invalid={!!shown("length")} onChange={(length) => set({ length })} />
               </View>
             </Row>
           ) : null}
-          {spec().size === "precision" ? (
+          {sizeKind() === "precision" ? (
             <Row label="精度" error={shown("precision") ?? shown("scale")} hint={`都留空表示不限精度的 ${spec().name}`}>
               <View class="flex-row items-center gap-2">
                 <View class="w-20">
@@ -122,7 +123,7 @@ export function ColumnDialog(props: {
               </View>
             </Row>
           ) : null}
-          {spec().size === "fraction" ? (
+          {sizeKind() === "fraction" ? (
             <Row label="秒精度" error={shown("precision")} hint={dialect === "oracle" ? "0–9，留空为 6" : "0–6，留空为默认"}>
               <View class="w-20">
                 <TextField label="秒精度" value={draft().precision} placeholder="6" invalid={!!shown("precision")} onChange={(precision) => set({ precision })} />
@@ -154,7 +155,7 @@ export function ColumnDialog(props: {
             </Text>
           </View>
         </View>
-
+      </Scroll>
     </Panel>
   );
 }

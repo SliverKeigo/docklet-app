@@ -2,7 +2,7 @@
 // foreign keys both ways, triggers, the table's information (comment,
 // statistics, rename, truncate, drop) and its DDL as the database has it.
 // Every change runs at once, after a confirmation that shows its SQL.
-import { computed, signal, Text, View, type JSX } from "nsh";
+import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
 import { DataTable, type DataTableContextMenu } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { createTableSql, storedName } from "../sql/ddl";
@@ -437,83 +437,86 @@ export function InfoPane() {
     const { schema, name } = object();
     const draft = () => comment() ?? d.comment ?? "";
     const kind = view ? "视图" : d.stats.temporary ? "临时表" : d.stats.partitioned ? "分区表" : "表";
-    const renameError = renaming().trim() ? nameError(renaming()) : null;
+    // Lazy closure so typing into `新表名` never tracks `renaming()` inside `withDetails` and remounts InfoPane.
+    const renameError = () => (renaming().trim() ? nameError(renaming()) : null);
     const renamedLabel = () => (dialect === "oracle" ? storedName(renaming()) : renaming().trim());
     return (
-      <View class="flex-1 p-5 gap-5">
-        <View class="gap-0.5">
-          <Fact label="类型" value={kind} />
-          <Fact label="列" value={String(tableColumns(tab()).length)} />
-          {view ? null : (
-            <>
-              <Fact label="行数" value={d.stats.numRows != null ? d.stats.numRows.toLocaleString() : "—"} note={d.stats.lastAnalyzed ? `统计于 ${d.stats.lastAnalyzed}，不是实时计数` : "还没有收集过统计信息"} />
-              <Fact label="占用空间" value={sizeText(d.stats.sizeBytes)} note={d.stats.sizeBytes == null ? (dialect === "oracle" ? "没有权限读取 DBA_SEGMENTS" : undefined) : dialect === "oracle" ? "表段，不含索引和 LOB" : undefined} />
-              <Fact label="表空间" value={d.stats.tablespace ?? "—"} />
-              <Fact label="索引 / 约束" value={`${d.indexes.length} / ${d.constraints.length}`} />
-              <Fact label="触发器" value={String(d.triggers.length)} />
-            </>
-          )}
-          <Fact label="创建时间" value={d.stats.created ?? "—"} />
-          <Fact label="最后修改结构" value={d.stats.lastDdl ?? "—"} />
-        </View>
-
-        {dialect !== "sqlite" ? (
-          <View class="gap-2">
-            <Text class="text-ui-sm font-semibold text-foreground">注释</Text>
-            <View class="flex-row items-center gap-2">
-              <TextField label="表注释" class="flex-1" value={draft()} placeholder="没有注释" onChange={(v) => comment.set(v)} />
-              <Button
-                label="保存注释"
-                variant="secondary"
-                disabled={draft().trim() === (d.comment ?? "").trim()}
-                onPress={() => void run([tableCommentSql(schema, name, draft(), dialect)], "注释已保存").then(() => comment.set(null))}
-              />
-            </View>
-          </View>
-        ) : null}
-
-        <View class="gap-2">
-          <Text class="text-ui-sm font-semibold text-foreground">操作</Text>
-          {view ? null : (
-            <View class="flex-row items-center gap-2">
-              <TextField label="新表名" mono class="w-64" value={renaming()} placeholder={`${name} 的新名称`} invalid={!!renameError} onChange={(v) => renaming.set(v)} />
-              <Button
-                label="重命名"
-                variant="secondary"
-                disabled={!renaming().trim() || !!renameError}
-                onPress={() =>
-                  void runTableStatements(tab().id, [renameTableSql(schema, name, renaming(), dialect)], `已重命名为 ${renamedLabel()}`, { renamedTo: renamedLabel() }).then((ok) => ok && renaming.set(""))
-                }
-              />
-              <Text class="text-ui-xs text-muted-foreground">引用它的视图、存储过程可能需要同步修改</Text>
-            </View>
-          )}
-          <View class="flex-row items-center gap-2">
+      <Scroll class="flex-1">
+        <View class="p-5 gap-5">
+          <View class="gap-0.5">
+            <Fact label="类型" value={kind} />
+            <Fact label="列" value={String(tableColumns(tab()).length)} />
             {view ? null : (
               <>
-                <Button
-                  label="收集统计信息"
-                  variant="secondary"
-                  hint={dialect === "oracle" ? "DBMS_STATS.GATHER_TABLE_STATS，更新行数等统计" : "ANALYZE，更新查询优化器的表统计信息"}
-                  onPress={() => void run([gatherStatsSql(schema, name, dialect)], "统计信息已更新")}
-                />
-                <Button
-                  label="清空表…"
-                  variant="secondary"
-                  hint={dialect === "sqlite" ? "DELETE FROM：删除表中全部行" : "TRUNCATE：删除全部行，不能回滚"}
-                  onPress={() => void run([truncateTableSql(schema, name, dialect)], `已清空 ${name}`)}
-                />
+                <Fact label="行数" value={d.stats.numRows != null ? d.stats.numRows.toLocaleString() : "—"} note={d.stats.lastAnalyzed ? `统计于 ${d.stats.lastAnalyzed}，不是实时计数` : "还没有收集过统计信息"} />
+                <Fact label="占用空间" value={sizeText(d.stats.sizeBytes)} note={d.stats.sizeBytes == null ? (dialect === "oracle" ? "没有权限读取空间统计（DBA_SEGMENTS）" : undefined) : dialect === "oracle" ? "表段，不含索引和大字段（LOB）" : undefined} />
+                <Fact label="表空间" value={d.stats.tablespace ?? "—"} />
+                <Fact label="索引 / 约束" value={`${d.indexes.length} / ${d.constraints.length}`} />
+                <Fact label="触发器" value={String(d.triggers.length)} />
               </>
             )}
-            <Button
-              label={view ? "删除视图…" : "删除表…"}
-              variant="danger"
-              hint={view ? undefined : dialect === "oracle" ? "DROP TABLE：表进入回收站，可用 FLASHBACK TABLE 恢复" : "DROP TABLE：永久删除整张表及其数据"}
-              onPress={() => void runTableStatements(tab().id, [dropTableSql(schema, name, view, dialect)], `已删除 ${name}`, { dropped: true })}
-            />
+            <Fact label="创建时间" value={d.stats.created ?? "—"} />
+            <Fact label="最后修改结构" value={d.stats.lastDdl ?? "—"} />
+          </View>
+
+          {dialect !== "sqlite" ? (
+            <View class="gap-2">
+              <Text class="text-ui-sm font-semibold text-foreground">注释</Text>
+              <View class="flex-row items-center gap-2">
+                <TextField label="表注释" class="flex-1" value={draft()} placeholder="没有注释" onChange={(v) => comment.set(v)} />
+                <Button
+                  label="保存注释"
+                  variant="secondary"
+                  disabled={draft().trim() === (d.comment ?? "").trim()}
+                  onPress={() => void run([tableCommentSql(schema, name, draft(), dialect)], "注释已保存").then(() => comment.set(null))}
+                />
+              </View>
+            </View>
+          ) : null}
+
+          <View class="gap-2">
+            <Text class="text-ui-sm font-semibold text-foreground">操作</Text>
+            {view ? null : (
+              <View class="flex-row flex-wrap items-center gap-2">
+                <TextField label="新表名" mono class="w-64" value={renaming()} placeholder={`${name} 的新名称`} invalid={!!renameError()} onChange={(v) => renaming.set(v)} />
+                <Button
+                  label="重命名"
+                  variant="secondary"
+                  disabled={!renaming().trim() || !!renameError()}
+                  onPress={() =>
+                    void runTableStatements(tab().id, [renameTableSql(schema, name, renaming(), dialect)], `已重命名为 ${renamedLabel()}`, { renamedTo: renamedLabel() }).then((ok) => ok && renaming.set(""))
+                  }
+                />
+                <Text class="text-ui-xs text-muted-foreground">引用它的视图、存储过程可能需要同步修改</Text>
+              </View>
+            )}
+            <View class="flex-row flex-wrap items-center gap-2">
+              {view ? null : (
+                <>
+                  <Button
+                    label="收集统计信息"
+                    variant="secondary"
+                    hint={dialect === "oracle" ? "DBMS_STATS.GATHER_TABLE_STATS，更新行数等统计" : "ANALYZE，更新查询优化器的表统计信息"}
+                    onPress={() => void run([gatherStatsSql(schema, name, dialect)], "统计信息已更新")}
+                  />
+                  <Button
+                    label="清空表…"
+                    variant="secondary"
+                    hint={dialect === "sqlite" ? "DELETE FROM：删除表中全部行" : "TRUNCATE：删除全部行，不能回滚"}
+                    onPress={() => void run([truncateTableSql(schema, name, dialect)], `已清空 ${name}`)}
+                  />
+                </>
+              )}
+              <Button
+                label={view ? "删除视图…" : "删除表…"}
+                variant="danger"
+                hint={view ? undefined : dialect === "oracle" ? "DROP TABLE：表进入回收站，可用 FLASHBACK TABLE 恢复" : "DROP TABLE：永久删除整张表及其数据"}
+                onPress={() => void runTableStatements(tab().id, [dropTableSql(schema, name, view, dialect)], `已删除 ${name}`, { dropped: true })}
+              />
+            </View>
           </View>
         </View>
-      </View>
+      </Scroll>
     );
   })}</View>;
 }

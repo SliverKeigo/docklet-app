@@ -1,7 +1,7 @@
 // ⌘F (Ctrl+F) over a grid: finds the text in the rows it holds, marks the
 // matches, and moves the selection through them (Return, ⇧Return). It finds
 // in what is loaded; a whole table is searched with its conditions.
-import { computed, keymap, signal, Text, View } from "nsh";
+import { computed, effect, keymap, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input } from "nsh/base";
 import { type CellPosition, findCells } from "../state/gridText";
@@ -9,8 +9,8 @@ import type { Value } from "../types/database";
 import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/Button";
 
-export const MATCH_CLASS = "bg-warning/40";
-export const CURRENT_MATCH_CLASS = "bg-warning/70";
+const MATCH_CLASS = "bg-warning/40";
+const CURRENT_MATCH_CLASS = "bg-warning/70";
 
 /**
  * Find state of a grid. `lead` is how many grid columns come before the
@@ -42,13 +42,15 @@ export function gridFind(
   }
 
   function show() {
-    if (enabled && !enabled()) return;
     open.set(true);
   }
   function hide() {
     open.set(false);
   }
-  keymap.bind({ "mod+f": show, "ctrl+f": show }, { when: "always" });
+  effect(() => {
+    if (enabled && !enabled()) return;
+    return keymap.bind({ "mod+f": show, "ctrl+f": show }, { when: "always" });
+  });
 
   return { open, query, index, matches, classes, go, show, hide, setQuery(value: string) {
     query.set(value);

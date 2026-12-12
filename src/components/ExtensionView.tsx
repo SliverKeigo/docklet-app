@@ -9,7 +9,7 @@ import { copyText } from "../state/commands";
 import type { ExtensionInvocation } from "../state/extensions";
 import { cachedColumns, cachedDetails, ensureColumns, ensureDetails, errorText, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
 import { extensions as nativeExtensions, files } from "../state/native";
-import { connectionKindOf, connections, newQueryTab, openTableOf, status } from "../state/store";
+import { activeQuerySql, connectionKindOf, connections, newQueryTab, openTableOf, queryTab, status } from "../state/store";
 import type { ExtensionCommandOption, ExtensionExport, ExtensionResponse, ExtensionView as ExtOutputView } from "../types/database";
 import { Button } from "../ui/Button";
 import { CheckField, Segmented, SelectField, TextField } from "../ui/form";
@@ -33,6 +33,7 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
   const needsTargetTable = command.inputs.includes("targetTable");
   const needsSchemaMeta = command.inputs.includes("schemaMetadata");
   const needsTableMeta = command.inputs.includes("tableMetadata");
+  const needsQueryContext = command.inputs.includes("queryContext");
 
   const options = signal<Record<string, unknown>>(defaultOptions(command.options));
   const setOpt = (key: string, val: unknown) => options.set({ ...options(), [key]: val });
@@ -156,6 +157,26 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, names.length)) }, () => worker()));
         if (disposed || ticket !== runTicket) return;
         data.tables = tablesOut.filter(Boolean);
+      }
+
+      if (needsQueryContext) {
+        const snap = props.invocation.queryContext;
+        const qt = untracked(queryTab);
+        const rawSql = snap?.sql ?? props.invocation.sql ?? (qt ? untracked(activeQuerySql) || qt.run?.sql || "" : "");
+        const rawDialect = snap?.dialect ?? connectionKindOf(connectionId ?? qt?.connectionId ?? null);
+        const rawResult = snap !== undefined ? snap?.result ?? null : qt?.run?.result ?? null;
+        data.queryContext = {
+          sql: rawSql,
+          dialect: rawDialect,
+          result: rawResult
+            ? {
+                columns: rawResult.columns,
+                rows: rawResult.rows.slice(0, 2000),
+                rowsAffected: rawResult.rowsAffected,
+                elapsedMs: rawResult.elapsedMs,
+              }
+            : null,
+        };
       }
 
       progress.set(`正在运行扩展「${extension.name}」…`);
@@ -396,7 +417,7 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
                 <View class="gap-1.5">
                   <Text class="text-ui-xs font-semibold text-muted-foreground">{sec.title}</Text>
                   {sec.items.length === 0 ? (
-                    <Text class="text-ui-sm text-muted-foreground px-2 py-1">无差异</Text>
+                    <Text class="text-ui-sm text-muted-foreground px-2 py-1">暂无内容</Text>
                   ) : (
                     sec.items.map((item) => (
                       <View class="p-2.5 rounded-(--radius) border border-border/80 bg-card gap-1">
@@ -465,7 +486,7 @@ export function ExtensionDialog(props: { invocation: ExtensionInvocation; onClos
       subtitle={sub}
       icon="settings"
       width="xl"
-      height="h-[600px]"
+      height="h-[540px]"
       closeButton
       onClose={props.onClose}
       footer={<Button label="关闭" onPress={props.onClose} />}

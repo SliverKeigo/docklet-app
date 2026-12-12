@@ -1,0 +1,252 @@
+// Headless UI regression suite covering Phase 2 (multi-viewport responsiveness,
+// dark/light themes, focus-loss reactivity fixes, modal Escape & multi-tab
+// shortcut isolation, self-explanatory labels) and Phase 4 (`query` extension slot).
+import { expect, open as openApp, test } from "nsh/test";
+import { sampleDatabase } from "./testdata/sampleDatabase";
+import { withPaging } from "./testPaging";
+
+type Stubs = Record<string, (...args: any[]) => unknown>;
+
+const open = (stubs: Stubs = sampleDatabase(), opts: { width?: number; height?: number; colorScheme?: "light" | "dark" } = {}) =>
+  openApp("./App.tsx", {
+    platform: "macos",
+    width: opts.width ?? 1280,
+    height: opts.height ?? 800,
+    colorScheme: opts.colorScheme ?? "light",
+    modules: { "docklet-native": withPaging(stubs) as Stubs },
+  });
+
+function expectWithinViewport(
+  layout: { x: number; y: number; width: number; height: number; hidden: boolean; clipped: boolean } | null,
+  vw: number,
+  vh: number,
+  label: string,
+) {
+  expect(layout).not.toBeNull();
+  expect(layout!.hidden).toBe(false);
+  expect(layout!.width).toBeGreaterThan(0);
+  expect(layout!.height).toBeGreaterThan(0);
+  if (layout!.x < -1 || layout!.y < -1 || layout!.x + layout!.width > vw + 1 || layout!.y + layout!.height > vh + 1) {
+    throw new Error(`${label} overflowed ${vw}x${vh}: ${JSON.stringify(layout)}`);
+  }
+}
+
+test("multi-viewport (900x600, 1280x800, 1600x1000) & light/dark modes keep toolbar and modals within bounds", async () => {
+  const app = await open(sampleDatabase(), { width: 900, height: 600, colorScheme: "light" });
+  await app.press("HR");
+
+  for (const [w, h, scheme] of [
+    [900, 600, "light"],
+    [900, 600, "dark"],
+    [1280, 800, "light"],
+    [1600, 1000, "dark"],
+  ] as const) {
+    await app.setViewport(w, h);
+    await app.setColorScheme(scheme);
+
+    expectWithinViewport(app.layout("新建连接"), w, h, `新建连接@${w}x${h}`);
+    expectWithinViewport(app.layout("新建查询"), w, h, `新建查询@${w}x${h}`);
+    expectWithinViewport(app.layout("设置"), w, h, `设置@${w}x${h}`);
+  }
+
+  // Verify key modal dialogs fit completely inside the narrow 900x600 viewport.
+  await app.setViewport(900, 600);
+
+  // SettingsDialog fits & closes with Escape; backup checkbox renders visible text (SwitchField bug regression).
+  await app.press("设置");
+  expectWithinViewport(app.layout("通用"), 900, 600, "SettingsDialog通用@900x600");
+  await app.press("通用");
+  expect(app.texts()).toContain("同时加密导出已保存的数据库和 SSH 密码");
+  await app.keyboard.press("escape");
+  expect(app.texts()).not.toContain("连接备份与跨设备迁移");
+
+  // GlobalSearchDialog fits inside 900x600 & closes cleanly with Escape.
+  await app.keyboard.press("mod+k");
+  expectWithinViewport(app.layout("text:关闭"), 900, 600, "GlobalSearchDialog关闭@900x600");
+  expect(app.texts().some((t) => t.includes("盘點"))).toBe(false);
+  await app.keyboard.press("escape");
+  expect(app.texts()).not.toContain("跨表检索结构与注释");
+
+  // ConnectionDialog fits inside 900x600 & URI Enter parses instead of closing/saving.
+  await app.press("新建连接");
+  expectWithinViewport(app.layout("保存"), 900, 600, "ConnectionDialog保存@900x600");
+  await app.type("连接 URI", "postgres://alice:secret@db.internal:5433/orders\n");
+  expect(app.texts()).toContain("保存");
+  expect(app.texts().some((t) => t.includes("PostgreSQL"))).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.texts()).not.toContain("测试连接");
+});
+
+test("focus-loss regression: continuous typing in CreateTableDialog, ColumnDialog, InfoPane, and RowInspector", async () => {
+  const app = await open({
+    ...sampleDatabase(),
+    "Database.describeDetails": () =>
+      JSON.stringify({
+        comment: "员工表",
+        indexes: [],
+        constraints: [],
+        referencedBy: [],
+        triggers: [],
+        stats: { numRows: 22, sizeBytes: 65536, tablespace: "USERS", partitioned: false, temporary: false, created: "2026-01-01", lastDdl: "2026-01-02", lastAnalyzed: "2026-01-02" },
+        viewQuery: null,
+      }),
+  });
+  await app.press("HR");
+
+  // 1. CreateTableDialog: per-row signals prevent remounting inputs on every keystroke.
+  await app.rightClick("text:表 (6)");
+  await app.press("新建表…");
+  await app.type("新表名", "ORDERS_NEW");
+  await app.clear("第 1 列名称");
+  await app.type("第 1 列名称", "ORDER_ID");
+  await app.clear("第 2 列名称");
+  await app.type("第 2 列名称", "CUSTOMER_EMAIL");
+  await app.clear("第 2 列长度");
+  await app.type("第 2 列长度", "128");
+  await app.type("第 2 列默认值", "'none'");
+  expect(app.value("新表名")).toBe("ORDERS_NEW");
+  expect(app.value("第 1 列名称")).toBe("ORDER_ID");
+  expect(app.value("第 2 列名称")).toBe("CUSTOMER_EMAIL");
+  expect(app.value("第 2 列长度")).toBe("128");
+  expect(app.value("第 2 列默认值")).toBe("'none'");
+  await app.keyboard.press("escape");
+
+  // 2. ColumnDialog: typing length continuously never unmounts the input.
+  await app.press("EMPLOYEES");
+  await app.keyboard.press("mod+d");
+  await app.press("添加列");
+  await app.type("列名", "NICKNAME_EXT");
+  await app.clear("长度");
+  await app.type("长度", "256");
+  await app.type("默认值", "'anon'");
+  expect(app.value("列名")).toBe("NICKNAME_EXT");
+  expect(app.value("长度")).toBe("256");
+  expect(app.value("默认值")).toBe("'anon'");
+  await app.keyboard.press("escape");
+
+  // 3. TableObjects InfoPane: typing new table name continuously keeps full value.
+  await app.press("信息");
+  await app.type("新表名", "EMPLOYEES_V2");
+  expect(app.value("新表名")).toBe("EMPLOYEES_V2");
+
+  // 4. RowInspector: editing a filtered field stays pinned even when new value no longer matches filter & exceeds 145 chars.
+  await app.press("数据");
+  await app.press("text:Steven");
+  await app.keyboard.press("mod+i");
+  await app.type("筛选行详情字段", "Steven");
+  expect(app.accessibility("字段 FIRST_NAME")).not.toBeNull();
+  await app.clear("字段 FIRST_NAME");
+  const longText = "CompletelyDifferentValue_" + "x".repeat(140);
+  await app.type("字段 FIRST_NAME", longText);
+  expect(app.accessibility("字段 FIRST_NAME")).not.toBeNull();
+  expect(app.value("字段 FIRST_NAME")).toBe(longText);
+});
+
+test("multi-tab shortcut isolation: hidden table tab does not swallow mod+f for active tab", async () => {
+  const app = await open();
+  await app.press("HR");
+  await app.press("EMPLOYEES");
+  await app.keyboard.press("mod+d");
+  await app.press("数据");
+
+  // Open a second table tab, then switch back to EMPLOYEES via previous-tab shortcut.
+  await app.press("DEPARTMENTS");
+  await app.keyboard.press("mod+d");
+  await app.press("数据");
+  await app.keyboard.press("mod+shift+[");
+
+  // Press mod+f: active tab EMPLOYEES must receive it (not hidden tab DEPARTMENTS).
+  await app.keyboard.press("mod+f");
+  expect(app.accessibility("查找值")).not.toBeNull();
+  await app.type("查找值", "Steven");
+  expect(app.texts()).toContain("1 / 1");
+  await app.keyboard.press("escape");
+  expect(app.accessibility("查找值")).toBeNull();
+});
+
+test("Phase 4 query extension slot: hidden when uninstalled, mounts in ResultHeader and passes queryContext when installed", async () => {
+  // With 0 extensions installed, ResultHeader stays completely uncluttered.
+  const bare = await open();
+  await bare.press("HR");
+  expect(bare.accessibility("可视化执行计划诊断")).toBeNull();
+
+  // With explain-visualizer installed, ResultHeader mounts the query slot command and invokes with queryContext.
+  let invokedPayload: any = null;
+  const explainExt = {
+    id: "explain-visualizer",
+    name: "执行计划诊断 (Explain)",
+    description: "可视化执行计划树与风险分析",
+    version: "0.1.0",
+    apiVersion: "0.1.0",
+    executable: "docklet-ext-explain",
+    dir: "/extensions/explain-visualizer",
+    enabled: true,
+    status: "ready",
+    values: {},
+    settings: [],
+    commands: [
+      {
+        id: "analyze-plan",
+        label: "可视化执行计划诊断",
+        description: "解析当前查询结果中的执行计划",
+        slot: "query",
+        display: "tab",
+        inputs: ["queryContext"],
+        options: [],
+      },
+    ],
+  };
+
+  const stubs: Stubs = {
+    ...sampleDatabase(),
+    "Extensions.list": () => JSON.stringify([explainExt]),
+    "Extensions.invoke": (_extId: string, reqJson: string) => {
+      invokedPayload = JSON.parse(reqJson);
+      return JSON.stringify({
+        ok: true,
+        title: "执行计划诊断",
+        subtitle: "1 个执行节点 · 1 处性能风险",
+        views: [
+          {
+            kind: "report",
+            label: "执行计划分析",
+            summary: "检测到全表扫描风险（TABLE ACCESS FULL）",
+            sections: [
+              {
+                title: "执行计划树",
+                items: [
+                  {
+                    title: "TABLE ACCESS FULL · EMPLOYEES",
+                    badge: "全表扫描",
+                    tone: "warning",
+                    meta: "Cost 42",
+                    share: 0.85,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        exports: [],
+      });
+    },
+  };
+
+  const app = await open(stubs);
+  await app.press("HR");
+  await app.type("SQL 编辑器", "select employee_id, first_name from employees");
+  await app.press("运行");
+  expect(app.accessibility("可视化执行计划诊断")).not.toBeNull();
+
+  await app.press("可视化执行计划诊断");
+  expect(invokedPayload).not.toBeNull();
+  expect(invokedPayload.command).toBe("analyze-plan");
+  expect(invokedPayload.data.queryContext.sql).toContain("select employee_id, first_name from employees");
+  expect(invokedPayload.data.queryContext.dialect).toBe("oracle");
+  expect(invokedPayload.data.queryContext.result.columns.length).toBe(2);
+  expect(invokedPayload.data.queryContext.result.rows.length).toBeGreaterThan(0);
+
+  expect(app.texts()).toContain("检测到全表扫描风险（TABLE ACCESS FULL）");
+  expect(app.texts()).toContain("TABLE ACCESS FULL · EMPLOYEES");
+  expect(app.texts()).toContain("全表扫描");
+});

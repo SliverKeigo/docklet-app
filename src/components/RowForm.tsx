@@ -39,7 +39,7 @@ export function RowForm(props: {
     <Panel
       label={props.values ? "修改待新增的行" : "新增行"}
       title={props.values ? "修改待新增的行" : "新增行"}
-      subtitle={`${props.table} · 留空的列使用默认值，没有默认值则为 NULL`}
+      subtitle={`${props.table} · 留空的列使用默认值或 NULL；确定后加入待写入列表，点底部「写入数据库」才会生效`}
       icon="plus"
       width="lg"
       height="h-[480px]"

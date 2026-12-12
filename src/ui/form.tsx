@@ -107,6 +107,8 @@ export function SwitchField(props: { label: string; checked: boolean; disabled?:
 
 export function CheckField(props: {
   label: string;
+  accessibilityLabel?: string;
+  hideLabel?: boolean;
   checked: boolean;
   /** A full-width list row with a hover band, its extra content at the end. */
   row?: boolean;
@@ -117,12 +119,12 @@ export function CheckField(props: {
     <Checkbox
       class={`flex-row items-center gap-2 h-7 rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring/50 ${props.row ? "px-2 hover:bg-accent" : "self-start"}`}
       indicatorClass="w-4 h-4 items-center justify-center rounded-[4px] border border-input bg-card checked:bg-signal checked:border-signal"
-      accessibilityLabel={props.label}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
       checked={props.checked}
       onChange={({ checked }) => props.onChange(checked)}
       indicator={props.checked ? <Icon name="check" size={11} tone="signal-foreground" /> : undefined}
     >
-      <Text class={`${props.row ? "flex-1" : ""} text-ui text-foreground`}>{props.label}</Text>
+      {props.hideLabel ? null : <Text class={`${props.row ? "flex-1" : ""} text-ui text-foreground`}>{props.label}</Text>}
       {props.children ?? null}
     </Checkbox>
   );
@@ -170,8 +172,8 @@ export function Divider() {
 }
 
 
-export const POPUP_CLASS = "p-1 rounded-(--radius-panel) bg-popover border border-border shadow-lg";
-export const ITEM_CLASS = "px-2 h-7 justify-center rounded-(--radius) focus:bg-accent selected:bg-accent";
+const POPUP_CLASS = "p-1 rounded-(--radius-panel) bg-popover border border-border shadow-lg";
+const ITEM_CLASS = "px-2 h-7 justify-center rounded-(--radius) focus:bg-accent selected:bg-accent";
 
 /** A `Select` with a trigger that shows the chosen item (the base one draws none). */
 export function SelectField(props: {

@@ -35,7 +35,9 @@ function ColumnPicker(props: { label: string; columns: string[]; picked: string[
               <View class="flex-1">
                 <CheckField
                   row
-                  label={`${props.label} ${column}`}
+                  hideLabel
+                  label={column}
+                  accessibilityLabel={`${props.label} ${column}`}
                   checked={at >= 0}
                   onChange={(on) => props.onChange(on ? [...props.picked, column] : props.picked.filter((c) => c !== column))}
                 >
@@ -93,9 +95,10 @@ export function IndexDialog(props: { onClose: () => void }) {
   const sql = computed(() => (errors().length ? "" : createIndexSql(schema, table, draft(), dialect)));
   const indexLabel = () => (dialect === "oracle" ? storedName(draft().name) : draft().name.trim());
   const go = () => !errors().length && void submit(busy, [sql()], `已创建索引 ${indexLabel()}`, props.onClose);
-  keymap.bind({ escape: props.onClose }, { when: "always" });
+  keymap.bind({ escape: props.onClose, "mod+enter": go }, { when: "always" });
   return (
     <Panel label="新建索引" icon="plus" title="新建索引" subtitle={`${schema}.${table} · 确认后立即执行`} width="md" onClose={props.onClose} footer={<Footer label="创建" disabled={!!errors().length} busy={busy()} onCancel={props.onClose} onSubmit={go} />}>
+      <Scroll class="max-h-[420px]">
       <View class="gap-3 px-5 pt-1 pb-4">
         <Row label="名称" hint={dialect === "oracle" ? "不加引号的名称会转成大写" : undefined}>
           <TextField label="索引名称" mono value={draft().name} autoFocus onChange={(name) => set({ name })} />
@@ -120,7 +123,9 @@ export function IndexDialog(props: { onClose: () => void }) {
             onChange={(picked) => set({ columns: picked.map((name) => draft().columns.find((c) => c.name === name) ?? { name, descending: false }) })}
             extra={(column) => (
               <CheckField
-                label={`${column} 降序`}
+                hideLabel
+                label="降序"
+                accessibilityLabel={`${column} 降序`}
                 checked={!!draft().columns.find((c) => c.name === column)?.descending}
                 onChange={(descending) => set({ columns: draft().columns.map((c) => (c.name === column ? { ...c, descending } : c)) })}
               >
@@ -131,6 +136,7 @@ export function IndexDialog(props: { onClose: () => void }) {
         </Row>
         <Preview sql={sql()} errors={errors()} />
       </View>
+      </Scroll>
     </Panel>
   );
 }
@@ -151,9 +157,10 @@ export function ConstraintDialog(props: { hasPrimaryKey: boolean; onClose: () =>
   // Only once complete: a foreign key without its target has no SQL yet.
   const sql = computed(() => (errors().length ? "" : addConstraintSql(schema, table, draft(), dialect)));
   const go = () => !errors().length && void submit(busy, [sql()], "约束已添加", props.onClose);
-  keymap.bind({ escape: props.onClose }, { when: "always" });
+  keymap.bind({ escape: props.onClose, "mod+enter": go }, { when: "always" });
   return (
     <Panel label="新建约束" icon="plus" title="新建约束" subtitle={`${schema}.${table} · 确认后立即执行`} width="md" onClose={props.onClose} footer={<Footer label="添加" disabled={!!errors().length} busy={busy()} onCancel={props.onClose} onSubmit={go} />}>
+      <Scroll class="max-h-[420px]">
       <View class="gap-3 px-5 pt-1 pb-4">
         <Row label="类型" hint={props.hasPrimaryKey ? "这张表已有主键" : null}>
           <Segmented
@@ -181,6 +188,7 @@ export function ConstraintDialog(props: { hasPrimaryKey: boolean; onClose: () =>
         )}
         <Preview sql={sql()} errors={errors()} />
       </View>
+      </Scroll>
     </Panel>
   );
 }
@@ -227,10 +235,11 @@ export function ForeignKeyDialog(props: { onClose: () => void }) {
   // Only once complete: a foreign key without its target has no SQL yet.
   const sql = computed(() => (errors().length ? "" : addConstraintSql(schema, table, draft(), dialect)));
   const go = () => !errors().length && void submit(busy, [sql()], `已添加外键 ${name().trim() ? quoteIdentifier(name(), dialect) : ""}`, props.onClose);
-  keymap.bind({ escape: props.onClose }, { when: "always" });
+  keymap.bind({ escape: props.onClose, "mod+enter": go }, { when: "always" });
 
   return (
     <Panel label="新建外键" icon="plus" title="新建外键" subtitle={`${schema}.${table} · 确认后立即执行`} width="lg" onClose={props.onClose} footer={<Footer label="添加" disabled={!!errors().length} busy={busy()} onCancel={props.onClose} onSubmit={go} />}>
+      <Scroll class="max-h-[420px]">
       <View class="gap-3 px-5 pt-1 pb-4">
         <Row label="名称" hint="可留空，由数据库命名">
           <TextField label="外键名称" mono value={name()} autoFocus onChange={(v) => name.set(v)} />
@@ -264,6 +273,7 @@ export function ForeignKeyDialog(props: { onClose: () => void }) {
         </Row>
         <Preview sql={sql()} errors={errors()} />
       </View>
+      </Scroll>
     </Panel>
   );
 }

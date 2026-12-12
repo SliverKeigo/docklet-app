@@ -1,7 +1,7 @@
 // The selection of a grid of values, shared by the table data and query
 // result grids: the cells it covers, what the footer says of it, ⌘C, and
 // copying it as CSV, JSON, INSERT and the like.
-import { computed, keymap, signal } from "nsh";
+import { computed, effect, keymap, signal } from "nsh";
 import type { DataTableContextMenu, DataTableSelection } from "nsh/base";
 import type { MenuItem } from "nsh/desktop";
 import { copyText } from "../state/commands";
@@ -12,7 +12,7 @@ import { errorText } from "../state/live";
 import { status } from "../state/store";
 import type { DatabaseKind, QueryColumn, Value } from "../types/database";
 
-export interface GridData {
+interface GridData {
   columns: QueryColumn[];
   /** By row number; a grid that holds only some rows leaves holes. */
   rows: Value[][];
@@ -103,7 +103,10 @@ export function gridSelection(data: () => GridData, lead = 0, enabled?: () => bo
       status.set(`复制失败：${errorText(error)}`);
     }
   }
-  keymap.bind({ "mod+c": () => { if (!enabled || enabled()) void copy(); } });
+  effect(() => {
+    if (enabled && !enabled()) return;
+    return keymap.bind({ "mod+c": () => void copy() });
+  });
 
   /** Rows `top..=bottom` (all columns, or the selection's) as `format`. */
   async function copyAs(format: CopyFormat, r: CellRange) {

@@ -397,7 +397,7 @@ export function GlobalSearchDialog(props: {
       subtitle="跨表搜索表名、字段名、注释、索引与约束，或在多个表中反查指定数据值"
       icon="search"
       width="xl"
-      height="h-[580px]"
+      height="h-[540px]"
       closeButton
       onClose={() => {
         cancelRunning();
@@ -417,7 +417,7 @@ export function GlobalSearchDialog(props: {
       ) : (
         <View class="flex-1">
           <View class="px-5 pb-3 gap-2.5 border-b border-border bg-muted/25">
-            <View class="flex-row items-center gap-2">
+            <View class="flex-row flex-wrap items-center gap-2">
               <Segmented<SearchMode>
                 label="搜索模式"
                 bareLabels
@@ -434,7 +434,7 @@ export function GlobalSearchDialog(props: {
                 }}
               />
               <View class="flex-1" />
-              <View class="w-48">
+              <View class="w-40">
                 <SelectField
                   label="搜索连接"
                   compact
@@ -447,7 +447,7 @@ export function GlobalSearchDialog(props: {
                   }}
                 />
               </View>
-              <View class="w-44">
+              <View class="w-36">
                 <SelectField
                   label="搜索模式范围"
                   compact
@@ -568,7 +568,7 @@ export function GlobalSearchDialog(props: {
                 <Empty
                   icon="search"
                   title="跨表检索结构与注释"
-                  detail="例如输入字段名 ASSET_CODE、中文业务注释「盘點 / 资产」或索引前缀，一键定位到目标表"
+                  detail="例如输入字段名 ASSET_CODE、中文业务注释「盘点 / 资产」或索引前缀，一键定位到目标表"
                 />
               ) : visibleStructureHits().length === 0 ? (
                 <Empty icon="search" title={`未找到匹配「${keyword().trim()}」的结构对象`} detail="可尝试更换关键词，或切换上方「搜索模式范围」" />

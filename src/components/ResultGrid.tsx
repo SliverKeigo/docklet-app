@@ -6,7 +6,8 @@ import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults }
 import { sourceTable } from "../state/copyFormats";
 import { pageable } from "../sql/paging";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
-import { activeTab, connectionKindOf, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
+import { activeQuerySql, activeTab, connectionKindOf, openExtension, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
+import { extensionCommandsFor } from "../state/extensions";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
 import { filterResultIndices, sortResultIndices } from "../state/resultFilter";
 import type { ScriptStep } from "../types/app";
@@ -197,14 +198,17 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     cells.selection.set({ row: nextRow, column: col + ROW_NUMBER });
     grid?.scrollToRow(nextRow);
   }
-  keymap.bind(
-    {
-      "mod+i": () => {
-        if (isActiveResult() && total > 0) toggleInspector();
+  effect(() => {
+    if (!isActiveResult()) return;
+    return keymap.bind(
+      {
+        "mod+i": () => {
+          if (total > 0) toggleInspector();
+        },
       },
-    },
-    { when: "always" },
-  );
+      { when: "always" },
+    );
+  });
 
   // Only the null cells, computed once per result (or per local filter/sort change).
   const nullClasses = computed(() => {
@@ -311,7 +315,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
           {canLocalTransform ? (
             <View class="flex-row items-center gap-1.5">
               <SearchField
-                class="w-60"
+                class="w-44"
                 label="本地筛选当前结果"
                 placeholder="筛选当前结果（支持 列名:值）"
                 size="sm"
@@ -341,7 +345,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
               ) : null}
             </View>
           ) : (
-            <Text class="text-ui-xs text-muted-foreground">全部行流式模式（切回分页模式即可启用本地筛选与排序）</Text>
+            <Text class="text-ui-xs text-muted-foreground line-clamp-1">当前为「全部行」模式，暂不支持本地筛选与排序（切回分页模式即可启用）</Text>
           )}
           <View class="flex-1" />
           <Button
@@ -410,7 +414,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
         </Empty>
       ) : (
         <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
-          <ResizablePanel minSize={300}>
+          <ResizablePanel minSize={220}>
             <DataTable
               class="flex-1"
               accessibilityLabel="查询结果"
@@ -571,7 +575,7 @@ export function ResultHeader() {
         ]}
         onChange={show}
       />
-      <View class="flex-1 flex-row items-center justify-end gap-2">
+      <View class="flex-1 min-w-0 flex-row items-center justify-end gap-2">
         {queryTab()?.running ? (
           <RunningClock />
         ) : run()?.result ? (
@@ -582,6 +586,31 @@ export function ResultHeader() {
             <Text class="text-ui-xs text-destructive">执行失败</Text>
           </View>
         ) : null}
+        {extensionCommandsFor("query").map(({ extension, command }) => (
+          <Button
+            label={command.label.replace(/…$/, "")}
+            accessibilityLabel={command.label}
+            variant="ghost"
+            size="sm"
+            hint={command.description}
+            onPress={() => {
+              const qt = queryTab();
+              const cid = qt?.connectionId ?? null;
+              const sql = qt?.run?.sql || activeQuerySql();
+              openExtension({
+                extension,
+                command,
+                connectionId: cid,
+                sql,
+                queryContext: {
+                  sql,
+                  dialect: connectionKindOf(cid),
+                  result: qt?.run?.result ?? null,
+                },
+              });
+            }}
+          />
+        ))}
       </View>
       <View class="justify-center">
         <IconButton

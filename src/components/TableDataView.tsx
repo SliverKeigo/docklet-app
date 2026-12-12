@@ -415,26 +415,33 @@ export function TableDataView(props: { tabId: string }) {
   }
 
   // Keyboard ergonomics inside an active table data tab: ⌘R refreshes, ⌥←/⌥→ flips pages, ⌘I toggles Row Inspector, F2 quick-edits.
-  keymap.bind(
-    {
-      "mod+r": () => {
-        if (isActiveData() && !live().loading) reload.set(reload() + 1);
+  effect(() => {
+    if (!isActiveData()) return;
+    return keymap.bind(
+      {
+        "mod+r": () => {
+          if (!live().loading) reload.set(reload() + 1);
+        },
+        "alt+left": () => {
+          if (query().page > 0) update({ page: query().page - 1 });
+        },
+        "alt+right": () => {
+          if (pages() != null ? query().page + 1 < pages()! : page().hasMore) update({ page: query().page + 1 });
+        },
+        "mod+i": () => {
+          toggleInspector();
+        },
+        f2: () => {
+          if (!viewed() && !rowForm()) openQuickEdit();
+        },
       },
-      "alt+left": () => {
-        if (isActiveData() && query().page > 0) update({ page: query().page - 1 });
-      },
-      "alt+right": () => {
-        if (isActiveData() && (pages() != null ? query().page + 1 < pages()! : page().hasMore)) update({ page: query().page + 1 });
-      },
-      "mod+i": () => {
-        if (isActiveData()) toggleInspector();
-      },
-      f2: () => {
-        if (isActiveData() && !viewed() && !rowForm()) openQuickEdit();
-      },
-    },
-    { when: "always" },
-  );
+      { when: "always" },
+    );
+  });
+  effect(() => {
+    if (!preview()) return;
+    return keymap.bind({ escape: () => preview.set(false) }, { when: "always" });
+  });
 
   // The grid's props, each a computed of only what it shows: an edit of the
   // tab (a condition being typed, a pane) must not rebuild thousands of cells.
@@ -902,7 +909,7 @@ export function TableDataView(props: { tabId: string }) {
         )
       ) : (
         <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
-          <ResizablePanel minSize={300}>
+          <ResizablePanel minSize={220}>
             <DataTable
               // Dimmed while the next page is read, so a click is not taken for an answer.
               class={loading() ? "flex-1 opacity-60" : "flex-1"}
@@ -1150,12 +1157,12 @@ function QuickEditBar(props: {
 
   return (
     <View class="border-b border-signal/35 bg-signal/6 px-2.5 py-1.5 gap-1">
-      <View class="flex-row items-center gap-2">
+      <View class="flex-row items-center gap-2 min-w-0">
         <Badge tone="signal" label={`第 ${props.rowNumber} 行`} mono />
-        <Text class="text-ui-xs font-mono font-semibold text-foreground">{props.column.name}</Text>
-        <Text class="text-ui-xs font-mono text-muted-foreground">{props.column.dataType}</Text>
+        <Text class="max-w-36 text-ui-xs font-mono font-semibold text-foreground line-clamp-1">{props.column.name}</Text>
+        <Text class="max-w-24 text-ui-xs font-mono text-muted-foreground line-clamp-1">{props.column.dataType}</Text>
         <Input
-          class={`flex-1 h-7 px-2 rounded-(--radius) border text-ui-sm font-mono bg-card text-foreground placeholder:text-muted-foreground ${
+          class={`flex-1 min-w-0 h-7 px-2 rounded-(--radius) border text-ui-sm font-mono bg-card text-foreground placeholder:text-muted-foreground ${
             error() ? "border-destructive" : "border-signal/60 focus:border-ring focus:ring-2 focus:ring-ring/20"
           }`}
           accessibilityLabel="快速编辑值"

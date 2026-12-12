@@ -103,7 +103,7 @@ export function ImportDialog() {
       subtitle="把 CSV 或 Excel 文件中的行插入到这张表"
       icon="upload"
       width="xl"
-      height="h-[600px]"
+      height="h-[540px]"
       onClose={close}
       footerStart={
         <View class="flex-1">

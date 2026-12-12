@@ -25,13 +25,13 @@ export function QueryBar() {
 
   return (
     <View
-      class={`flex-row items-center gap-2 px-3 h-8 border-b ${
+      class={`flex-row items-center gap-2 px-3 h-8 border-b min-w-0 overflow-hidden ${
         connection()?.environment === "prod" ? "border-destructive/40 bg-destructive/8" : "border-border bg-muted/30"
       }`}
     >
       <Dot tone={dotTone()} />
       <Text class="text-ui-xs text-muted-foreground">连接</Text>
-      <View class="w-44">
+      <View class="w-36">
         {connections().length ? (
           <SelectField
             label="查询的连接"
@@ -71,8 +71,8 @@ export function QueryBar() {
       ) : null}
       <View class="flex-1" />
       {scopeText() ? (
-        <View class="px-2 h-5 justify-center rounded bg-muted border border-border">
-          <Text class="text-ui-xs text-muted-foreground">{scopeText()}</Text>
+        <View class="px-2 h-5 justify-center rounded bg-muted border border-border min-w-0">
+          <Text class="text-ui-xs text-muted-foreground line-clamp-1">{scopeText()}</Text>
         </View>
       ) : null}
     </View>

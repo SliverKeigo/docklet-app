@@ -40,7 +40,7 @@ export function Panel(props: {
       onClose={props.onClose}
       onCancel={props.onClose}
     >
-      <View class={`${WIDTH[props.width ?? "md"]} ${props.height ?? ""} rounded-(--radius-panel) bg-popover border border-border shadow-xl overflow-hidden`}>
+      <View class={`${WIDTH[props.width ?? "md"]} max-w-[96%] max-h-[92%] ${props.height ?? ""} rounded-(--radius-panel) bg-popover border border-border shadow-xl overflow-hidden`}>
         <View class="flex-row items-center gap-3 px-5 pt-4 pb-3">
           {props.icon ? (
             <View class="w-8 h-8 items-center justify-center rounded-(--radius) bg-muted border border-border">

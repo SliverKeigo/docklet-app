@@ -69,15 +69,15 @@ export function StatusBar(props: { health: string }) {
           onPress={() => void connect(activeConnection()!.id)}
         >
           <Dot tone={state().dot} />
-          <Text class="text-ui-xs text-muted-foreground">{connectionLabel()}</Text>
+          <Text class="max-w-[320px] text-ui-xs text-muted-foreground line-clamp-1">{connectionLabel()}</Text>
         </BaseButton>
       ) : (
-        <View class="flex-row items-center gap-1.5">
+        <View class="flex-row items-center gap-1.5 min-w-0">
           <Dot tone={state().dot} />
-          <Text class="text-ui-xs text-muted-foreground">{connectionLabel()}</Text>
+          <Text class="max-w-[320px] text-ui-xs text-muted-foreground line-clamp-1">{connectionLabel()}</Text>
         </View>
       )}
-      <View class="flex-1 flex-row items-center gap-1.5">
+      <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
         {status() && tone() !== "neutral" ? <Dot tone={tone()} /> : null}
         <Text class={messageClass()}>{status()}</Text>
       </View>

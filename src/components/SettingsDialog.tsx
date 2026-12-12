@@ -1,7 +1,7 @@
 // 设置 (⌘,): the database drivers, each a process installed apart from the
 // app, and the general options. Laid out as macOS settings: a grouped list
 // per section, a row per thing, the rarely needed parts one press away.
-import { appInfo, cleanup, openUrl, Scroll, signal, Text, View } from "nsh";
+import { appInfo, cleanup, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import {
@@ -27,13 +27,13 @@ import {
 import { setResultPageSize } from "../state/commands";
 import { sizeText } from "../sql/objects";
 import { errorText } from "../state/live";
-import { drivers as nativeDrivers, extensions as nativeExtensions, updater, type AppUpdateCheck, type AppUpdateProgress, type DownloadedAppUpdate } from "../state/native";
+import { drivers as nativeDrivers, extensions as nativeExtensions, updater, vault as nativeVault, type AppUpdateCheck, type AppUpdateProgress, type BackupPreview, type DownloadedAppUpdate } from "../state/native";
 import { installedExtensions, setInstalledExtensions } from "../state/extensions";
-import { driverRevision, forgetSessionsOf, resultPageSize, settingsOpen, status } from "../state/store";
+import { connections, driverRevision, forgetSessionsOf, resultPageSize, settingsOpen, status } from "../state/store";
 import type { CatalogEntry, DriverCheck, DriverInfo, DriverStatus, ExtCatalogEntry, ExtensionInfo } from "../types/database";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
-import { Segmented, SelectField, SwitchField, TextField } from "../ui/form";
+import { CheckField, Segmented, SelectField, SwitchField, TextField } from "../ui/form";
 import { Badge, Notice, Panel } from "../ui/surface";
 
 type Section = "drivers" | "extensions" | "appearance" | "general" | "update";
@@ -925,6 +925,88 @@ function ExtensionsSection() {
 }
 
 function GeneralSection() {
+  const includePasswords = signal(false);
+  const exportPassphrase = signal("");
+  const exporting = signal(false);
+  const picked = signal<BackupPreview | null>(null);
+  const importMode = signal<"merge" | "replace">("merge");
+  const importPassphrase = signal("");
+  const importing = signal(false);
+  const backupNotice = signal<{ tone: "success" | "danger"; text: string } | null>(null);
+
+  async function doExport() {
+    backupNotice.set(null);
+    if (includePasswords() && exportPassphrase().length < 6) {
+      backupNotice.set({ tone: "danger", text: "加密导出含密码的备份时，口令长度不能少于 6 位。" });
+      return;
+    }
+    exporting.set(true);
+    try {
+      const res = await nativeVault.exportBackup(includePasswords(), exportPassphrase());
+      if (res) {
+        exportPassphrase.set("");
+        const desc = res.encrypted ? "（含密码，已用口令加密保护）" : "（仅连接配置，不含密码）";
+        const msg = `已导出 ${res.count} 个连接到「${res.name}」${desc}`;
+        backupNotice.set({ tone: "success", text: msg });
+        status.set(msg);
+      }
+    } catch (err) {
+      backupNotice.set({ tone: "danger", text: `导出失败：${errorText(err)}` });
+    } finally {
+      exporting.set(false);
+    }
+  }
+
+  async function doPick() {
+    backupNotice.set(null);
+    try {
+      const info = await nativeVault.pickBackup();
+      if (info) {
+        picked.set(info);
+        importPassphrase.set("");
+      }
+    } catch (err) {
+      backupNotice.set({ tone: "danger", text: `无法读取备份文件：${errorText(err)}` });
+    }
+  }
+
+  async function doImport() {
+    const file = picked();
+    if (!file) return;
+    backupNotice.set(null);
+    if (file.encrypted && !importPassphrase()) {
+      backupNotice.set({ tone: "danger", text: "此备份文件已加密，请先输入导出时设置的口令。" });
+      return;
+    }
+    if (importMode() === "replace" && connections().length > 0) {
+      const { action } = await AlertDialog.show({
+        title: "覆盖当前全部连接？",
+        description: `现有 ${connections().length} 个连接及其保存的密码将被备份文件内容替换，无法撤销。`,
+        actions: [
+          { id: "cancel", label: "取消", role: "cancel" },
+          { id: "replace", label: "覆盖导入", role: "destructive" },
+        ],
+        closeOnEscape: true,
+      });
+      if (action !== "replace") return;
+    }
+    importing.set(true);
+    try {
+      const res = await nativeVault.importBackup(file.path, importPassphrase(), importMode());
+      connections.set(res.connections);
+      picked.set(null);
+      importPassphrase.set("");
+      const pwNote = res.passwordsRestored > 0 ? `，恢复 ${res.passwordsRestored} 项已保存密码` : "";
+      const msg = `导入完成：新增 ${res.imported} 个、更新 ${res.updated} 个连接${pwNote}（当前共 ${res.total} 个）`;
+      backupNotice.set({ tone: "success", text: msg });
+      status.set(msg);
+    } catch (err) {
+      backupNotice.set({ tone: "danger", text: `导入失败：${errorText(err)}` });
+    } finally {
+      importing.set(false);
+    }
+  }
+
   return (
     <View class="gap-3">
       <SectionTitle title="通用" />
@@ -938,6 +1020,109 @@ function GeneralSection() {
           />
         </SettingRow>
       </Group>
+
+      <GroupLabel title="连接备份与跨设备迁移" />
+      <Group>
+        <View class="px-4 py-3 gap-2.5">
+          <View class="flex-row items-center justify-between gap-2">
+            <View class="flex-1 gap-0.5">
+              <Text class="text-ui text-foreground">导出连接配置</Text>
+              <Text class="text-ui-xs text-muted-foreground">
+                {includePasswords()
+                  ? "使用你设置的口令跨平台加密保护，备份文件中不含明文密码"
+                  : `当前共 ${connections().length} 个连接；默认仅导出主机、端口、用户名等配置，不含任何密码`}
+              </Text>
+            </View>
+            <Button
+              label={exporting() ? "导出中…" : "导出连接备份…"}
+              icon="download"
+              variant="secondary"
+              size="sm"
+              loading={exporting()}
+              disabled={exporting() || connections().length === 0}
+              onPress={() => void doExport()}
+            />
+          </View>
+          <CheckField
+            label="同时加密导出已保存的数据库和 SSH 密码"
+            checked={includePasswords()}
+            onChange={(on) => {
+              includePasswords.set(on);
+              backupNotice.set(null);
+            }}
+          />
+          {includePasswords() ? (
+            <TextField
+              label="备份加密口令"
+              masked
+              size="sm"
+              placeholder="设置至少 6 位口令，在新设备导入时需输入此口令"
+              value={exportPassphrase()}
+              onChange={(v) => exportPassphrase.set(v)}
+            />
+          ) : null}
+        </View>
+
+        <View class="px-4 py-3 gap-2.5 border-t border-border">
+          <View class="flex-row items-center justify-between gap-2">
+            <View class="flex-1 gap-0.5">
+              <Text class="text-ui text-foreground">从备份文件导入连接</Text>
+              <Text class="text-ui-xs text-muted-foreground">
+                导入时可选择「合并到现有连接」或「覆盖现有连接」，跨 macOS / Windows / Linux 通用
+              </Text>
+            </View>
+            <Button label="选择备份文件…" icon="upload" variant="secondary" size="sm" onPress={() => void doPick()} />
+          </View>
+
+          {picked() ? (
+            <View class="p-3 rounded-(--radius) border border-border bg-muted/35 gap-2.5">
+              <View class="flex-row items-center gap-2">
+                <Text class="flex-1 text-ui-sm font-medium text-foreground line-clamp-1">{picked()!.name}</Text>
+                <Badge
+                  tone={picked()!.encrypted ? "signal" : "neutral"}
+                  label={picked()!.encrypted ? "加密备份（含密码）" : `${picked()!.count ?? 0} 个连接（不含密码）`}
+                />
+              </View>
+              <View class="flex-row items-center justify-between gap-2">
+                <Text class="text-ui-xs text-muted-foreground">导入方式</Text>
+                <Segmented<"merge" | "replace">
+                  label="导入方式"
+                  value={importMode()}
+                  options={[
+                    { value: "merge", label: "合并到现有连接" },
+                    { value: "replace", label: "覆盖现有连接" },
+                  ]}
+                  onChange={(m) => importMode.set(m)}
+                />
+              </View>
+              {picked()!.encrypted ? (
+                <TextField
+                  label="解密口令"
+                  masked
+                  size="sm"
+                  placeholder="输入导出此备份时设置的口令"
+                  value={importPassphrase()}
+                  onChange={(v) => importPassphrase.set(v)}
+                  onSubmit={() => void doImport()}
+                />
+              ) : null}
+              <View class="flex-row items-center justify-end gap-2">
+                <Button label="取消" variant="ghost" size="sm" onPress={() => { picked.set(null); importPassphrase.set(""); }} />
+                <Button
+                  label={importing() ? "导入中…" : "确认导入连接"}
+                  variant="primary"
+                  size="sm"
+                  loading={importing()}
+                  disabled={importing()}
+                  onPress={() => void doImport()}
+                />
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </Group>
+
+      {backupNotice() ? <Notice tone={backupNotice()!.tone} text={backupNotice()!.text} /> : null}
     </View>
   );
 }
@@ -960,8 +1145,9 @@ export function SettingsDialog() {
   void reload();
   void loadCatalog();
   const close = () => settingsOpen.set(false);
+  keymap.bind({ escape: close }, { when: "always" });
   return (
-    <Panel label="设置" title="设置" width="xl" height="h-[580px]" closeButton onClose={close}>
+    <Panel label="设置" title="设置" width="xl" height="h-[540px]" closeButton onClose={close}>
       <View class="flex-1 flex-row border-t border-border">
         <View class="w-36 gap-0.5 p-2 border-r border-border bg-sidebar">
           {([["drivers", "database", "驱动"], ["extensions", "folder", "扩展"], ["appearance", "sun", "外观"], ["general", "settings", "通用"], ["update", "download", "更新"]] as [Section, IconName, string][]).map(([id, icon, label]) => (

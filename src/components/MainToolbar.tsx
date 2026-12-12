@@ -78,7 +78,7 @@ export function MainToolbar() {
   const isQuery = () => tab()?.kind === "query";
   return (
     <TitleBar class="h-11 border-b border-border bg-sidebar">
-      <View class="flex-1 flex-row items-center gap-0.5 px-2">
+      <View class="flex-1 min-w-0 flex-row items-center gap-0.5 px-2 overflow-hidden">
         <IconButton
           icon="panel-left"
           label={sidebarCollapsed() ? "展开侧边栏" : "收起侧边栏"}
@@ -162,7 +162,7 @@ export function MainToolbar() {
         <BaseButton
           accessibilityLabel="快速打开"
           tooltip={<Hint text="快速切换表、视图、标签或执行命令" keys={SHORTCUTS.quickOpen} />}
-          class="flex-row items-center gap-2 flex-1 max-w-60 min-w-28 h-7 px-2.5 mr-1 rounded-(--radius) bg-background border border-border/90 hover:border-input transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
+          class="flex-row items-center gap-2 flex-1 max-w-60 min-w-20 h-7 px-2.5 mr-1 rounded-(--radius) bg-background border border-border/90 hover:border-input transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
           onPress={() => quickOpen.set(true)}
         >
           <Icon name="search" size={13} tone="muted-foreground" />

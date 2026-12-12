@@ -4,8 +4,8 @@ import { keymap, Text, View } from "nsh";
 import { Button as BaseButton, Tooltip } from "nsh/base";
 import { Icon, type IconName, type IconTone } from "./Icon";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-export type ButtonSize = "sm" | "md";
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+type ButtonSize = "sm" | "md";
 
 const FRAME: Record<ButtonSize, string> = {
   sm: "flex-row items-center justify-center h-6 px-2 gap-1 rounded-(--radius)",

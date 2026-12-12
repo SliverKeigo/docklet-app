@@ -26,6 +26,7 @@ import {
   unsavedCount,
   fileChanged,
   resultPageSize,
+  sqlParamsPrompt,
   status,
   tabs,
   unstageChange,
@@ -33,6 +34,7 @@ import {
 } from "./store";
 import { changeSql, orderedChanges, structureSql } from "../sql/ddl";
 import { explainSteps } from "../sql/explain";
+import { detectSqlParams } from "../sql/params";
 import { countSql, pageable, pageSql } from "../sql/paging";
 import { closeSession, endTransaction, ensureColumns, ensureDdl, ensureDetails, errorText, execute, hasPending, loadSchemaObjects, loadSchemas, newQueryId, openNativeId, openSession, cancel, setAutoCommit, transactionOf } from "./live";
 import { isDdl, isModifyingStatement, splitStatements } from "../sql/statements";
@@ -351,6 +353,25 @@ export async function runActiveScript() {
   await runStatements(tab.id, splitStatements(tab.sql).map((s) => s.text));
 }
 
+/** Prompts for values if any statement contains `:name`, `$1`, or `?` bind placeholders. */
+async function resolveSqlParams(statements: string[], connectionId: string, actionLabel: string): Promise<string[] | null> {
+  const dialect = connectionKindOf(connectionId);
+  const detected = detectSqlParams(statements, dialect);
+  if (!detected.params.length) return statements;
+  return new Promise<string[] | null>((resolve) => {
+    sqlParamsPrompt.set({
+      statements,
+      detected,
+      dialect,
+      actionLabel,
+      done: (resolved) => {
+        sqlParamsPrompt.set(null);
+        resolve(resolved);
+      },
+    });
+  });
+}
+
 async function runStatements(tabId: string, statements: string[]) {
   const tab = tabs().find((t) => t.id === tabId);
   if (!tab) return;
@@ -364,9 +385,14 @@ async function runStatements(tabId: string, statements: string[]) {
     updateTab(tab.id, { run: { sql: statements[0], result: null, error: "这个查询没有连接：先在编辑器上方选择一个连接。" } });
     return;
   }
+  const resolved = await resolveSqlParams(statements, tab.connectionId, "代入参数并执行");
+  if (!resolved) {
+    status.set("已取消执行");
+    return;
+  }
   if (!(await connect(tab.connectionId))) return;
-  if (statements.length === 1) await runLive(tab.id, tab.connectionId, statements[0], false);
-  else await runScript(tab.id, tab.connectionId, statements);
+  if (resolved.length === 1) await runLive(tab.id, tab.connectionId, resolved[0], false);
+  else await runScript(tab.id, tab.connectionId, resolved);
 }
 
 async function runScript(tabId: string, connectionId: string, statements: string[]) {
@@ -448,12 +474,18 @@ export async function explainActiveQuery(analyze = false) {
     status.set("没有可分析的语句");
     return;
   }
-  const sql = statements[0];
+  const rawSql = statements[0];
   resultCollapsed.set(false);
   if (!tab.connectionId) {
-    updateTab(tab.id, { run: { sql, result: null, error: "这个查询没有连接：先在编辑器上方选择一个连接。" } });
+    updateTab(tab.id, { run: { sql: rawSql, result: null, error: "这个查询没有连接：先在编辑器上方选择一个连接。" } });
     return;
   }
+  const resolved = await resolveSqlParams([rawSql], tab.connectionId, analyze ? "代入参数并分析" : "代入参数并查看计划");
+  if (!resolved) {
+    status.set("已取消执行计划");
+    return;
+  }
+  const sql = resolved[0];
   const readOnly = isReadOnlyConnection(tab.connectionId);
   if (analyze && isModifyingStatement(sql)) {
     if (readOnly) {

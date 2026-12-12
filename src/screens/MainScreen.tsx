@@ -1,4 +1,4 @@
-import { computed, keymap, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, Text, untracked, View } from "nsh";
 import { Application } from "nsh/desktop";
 import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { ConnectionDialog } from "../components/ConnectionDialog";
@@ -6,6 +6,7 @@ import { CreateTableDialog } from "../components/CreateTableDialog";
 import { ExtensionDialog, ExtensionTabView } from "../components/ExtensionView";
 import { GlobalSearchDialog } from "../components/GlobalSearchDialog";
 import { SnippetsDialog } from "../components/SnippetsDialog";
+import { SqlParamsDialog } from "../components/SqlParamsDialog";
 import { MainToolbar, SHORTCUTS } from "../components/MainToolbar";
 import { QueryTabs } from "../components/QueryTabs";
 import { ResultGrid, ResultHeader } from "../components/ResultGrid";
@@ -23,7 +24,7 @@ import { native } from "../state/native";
 import { extensionDialog, loadInstalledExtensions } from "../state/extensions";
 import { loadAppearance } from "../state/appearance";
 import { saveWorkspaceNow } from "../state/session";
-import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, tabs, activeTabId } from "../state/store";
+import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, sqlParamsPrompt, tabs, activeTabId } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
 import { Toast } from "../ui/Toast";
 import { SettingsDialog } from "../components/SettingsDialog";
@@ -83,7 +84,7 @@ function healthText(): string {
     const drivers = health.drivers.length ? health.drivers.join(", ") : "无";
     return `Native ${health.status} · driver-api ${health.driverApiVersion} · 驱动 ${drivers}`;
   } catch (error) {
-    return `Native 不可用：${String(error)}`;
+    return `本地数据库引擎不可用：${String(error)}`;
   }
 }
 
@@ -98,36 +99,58 @@ export function MainScreen() {
     if ((await saveFilesAsking()) && (await endTransactionAsking(connections().map((c) => c.id), "退出"))) Application.quit();
   });
 
-  // Bound while the screen is mounted. `always`: ⌘↵ must work while the SQL
-  // editor has the focus, which is where it is pressed.
-  keymap.bind(
-    {
-      [SHORTCUTS.run]: () => void runActiveQuery(),
-      [SHORTCUTS.runScript]: () => void runActiveScript(),
-      [SHORTCUTS.openFile]: () => void openSqlFile(),
-      [SHORTCUTS.saveFile]: () => activeTab()?.kind === "query" && void saveSqlFile(activeTab()!.id),
-      [SHORTCUTS.saveFileAs]: () => activeTab()?.kind === "query" && void saveSqlFile(activeTab()!.id, true),
-      [SHORTCUTS.history]: () => historyOpen.set(true),
-      [SHORTCUTS.snippets]: () => snippetsOpen.set(true),
-      [SHORTCUTS.stop]: () => void stopActiveQuery(),
-      [SHORTCUTS.newQuery]: newQuery,
-      [SHORTCUTS.closeTab]: closeActiveTab,
-      [SHORTCUTS.newConnection]: openNewConnection,
-      [SHORTCUTS.structure]: openSelectedStructure,
-      [SHORTCUTS.format]: () => activeTab()?.kind === "query" && formatActiveSql(),
-      [SHORTCUTS.quickOpen]: () => quickOpen.set(true),
-      [SHORTCUTS.globalSearch]: () => globalSearchDialog.set({}),
-      [SHORTCUTS.settings]: () => settingsOpen.set(true),
-      [SHORTCUTS.nextTab]: () => cycleTab(1),
-      [SHORTCUTS.previousTab]: () => cycleTab(-1),
-      [SHORTCUTS.commit]: () => void endActiveTransaction(true),
-      [SHORTCUTS.rollback]: () => void endActiveTransaction(false),
-      [SHORTCUTS.toggleSidebar]: () => sidebarCollapsed.set(!sidebarCollapsed()),
-      [SHORTCUTS.toggleResults]: () => activeTab()?.kind === "query" && toggleResults(),
-      ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`mod+${n}`, () => goToTab(n)])),
-    },
-    { when: "always" },
+  const hasOpenModal = computed(
+    () =>
+      !!(
+        connectionDialog() ||
+        quickOpen() ||
+        globalSearchDialog() ||
+        historyOpen() ||
+        snippetsOpen() ||
+        createTableDialog() ||
+        extensionDialog() ||
+        exportDialog() ||
+        importDialog() ||
+        settingsOpen() ||
+        schemaPicker() ||
+        passwordPrompt() ||
+        sqlParamsPrompt()
+      ),
   );
+
+  // Bound while no modal dialog is open. `always`: ⌘↵ must work while the SQL
+  // editor has the focus, which is where it is pressed.
+  effect(() => {
+    if (hasOpenModal()) return;
+    return keymap.bind(
+      {
+        [SHORTCUTS.run]: () => void runActiveQuery(),
+        [SHORTCUTS.runScript]: () => void runActiveScript(),
+        [SHORTCUTS.openFile]: () => void openSqlFile(),
+        [SHORTCUTS.saveFile]: () => activeTab()?.kind === "query" && void saveSqlFile(activeTab()!.id),
+        [SHORTCUTS.saveFileAs]: () => activeTab()?.kind === "query" && void saveSqlFile(activeTab()!.id, true),
+        [SHORTCUTS.history]: () => historyOpen.set(true),
+        [SHORTCUTS.snippets]: () => snippetsOpen.set(true),
+        [SHORTCUTS.stop]: () => void stopActiveQuery(),
+        [SHORTCUTS.newQuery]: newQuery,
+        [SHORTCUTS.closeTab]: closeActiveTab,
+        [SHORTCUTS.newConnection]: openNewConnection,
+        [SHORTCUTS.structure]: openSelectedStructure,
+        [SHORTCUTS.format]: () => activeTab()?.kind === "query" && formatActiveSql(),
+        [SHORTCUTS.quickOpen]: () => quickOpen.set(true),
+        [SHORTCUTS.globalSearch]: () => globalSearchDialog.set({}),
+        [SHORTCUTS.settings]: () => settingsOpen.set(true),
+        [SHORTCUTS.nextTab]: () => cycleTab(1),
+        [SHORTCUTS.previousTab]: () => cycleTab(-1),
+        [SHORTCUTS.commit]: () => void endActiveTransaction(true),
+        [SHORTCUTS.rollback]: () => void endActiveTransaction(false),
+        [SHORTCUTS.toggleSidebar]: () => sidebarCollapsed.set(!sidebarCollapsed()),
+        [SHORTCUTS.toggleResults]: () => activeTab()?.kind === "query" && toggleResults(),
+        ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`mod+${n}`, () => goToTab(n)])),
+      },
+      { when: "always" },
+    );
+  });
 
   return (
     <View class="flex-1 bg-background">
@@ -136,7 +159,7 @@ export function MainScreen() {
         <ResizablePanel size={260} minSize={200} maxSize={420} visible={!sidebarCollapsed()}>
           <Sidebar />
         </ResizablePanel>
-        <ResizablePanel minSize={480}>
+        <ResizablePanel minSize={360}>
           <View class="flex-1">
             <QueryTabs />
             {/* Hidden, not unmounted, under a table tab: rebuilding the editor
@@ -210,6 +233,7 @@ export function MainScreen() {
       {passwordPrompt() ? (
         <PasswordDialog connection={passwordPrompt()!.connection} message={passwordPrompt()!.message} done={passwordPrompt()!.done} />
       ) : null}
+      {sqlParamsPrompt() ? <SqlParamsDialog {...sqlParamsPrompt()!} /> : null}
     </View>
   );
 }

@@ -60,6 +60,13 @@ export function RowInspector(props: {
   onClose: () => void;
 }) {
   const fieldFilter = signal("");
+  // Keep any field the user started editing visible even if its edited value stops matching `fieldFilter`.
+  const pinnedCols = new Set<number>();
+  effect(() => {
+    fieldFilter();
+    props.rowIndex();
+    pinnedCols.clear();
+  });
   const infoByName = computed(() => {
     const map = new Map<string, ColumnInfo>();
     for (const info of props.columnInfos?.() ?? []) map.set(info.name, info);
@@ -77,6 +84,10 @@ export function RowInspector(props: {
       const staged = props.stagedValues?.() ?? {};
       const out: number[] = [];
       for (let i = 0; i < cols.length; i++) {
+        if (pinnedCols.has(i)) {
+          out.push(i);
+          continue;
+        }
         const col = cols[i];
         const info = infos.get(col.name);
         if (col.name.toLowerCase().includes(q) || col.dataType.toLowerCase().includes(q) || info?.comment?.toLowerCase().includes(q)) {
@@ -207,7 +218,14 @@ export function RowInspector(props: {
                       return !!(props.editable?.() && props.onStage && info && !info.primaryKey && !isBinary(info.dataType));
                     }}
                     focused={() => props.focusedColumn?.() === index}
-                    onStage={props.onStage ? (v) => props.onStage!(index, v) : undefined}
+                    onStage={
+                      props.onStage
+                        ? (v) => {
+                            pinnedCols.add(index);
+                            props.onStage!(index, v);
+                          }
+                        : undefined
+                    }
                     onRevert={props.onRevertField ? () => props.onRevertField!(index) : undefined}
                     onOpenViewer={props.onOpenViewer ? () => props.onOpenViewer!(index) : undefined}
                     onFilterValue={props.onFilterValue ? () => props.onFilterValue!(index) : undefined}
@@ -242,9 +260,10 @@ function InspectorFieldCard(props: {
   });
   const isModified = () => props.staged() !== undefined;
   const textValue = () => effectiveTyped() ?? "";
+  // Only switch to multiline preview on external/DB values (never unmount inline <Input> mid-typing past 140 chars).
   const isLongOrMultiline = computed(() => {
-    const t = textValue();
-    return t.includes("\n") || t.length > 140;
+    const raw = valueText(props.value()) ?? "";
+    return raw.includes("\n") || raw.length > 140;
   });
   const jsonInfo = computed(() => {
     const t = effectiveTyped();

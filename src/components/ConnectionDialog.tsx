@@ -1,11 +1,12 @@
 // Add or edit a saved connection (Oracle, PostgreSQL, MySQL, SQLite) with optional SSL & SSH tunnel.
-import { computed, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Button } from "../ui/Button";
 import { Notice, Panel } from "../ui/surface";
 import { CheckField, Divider, Row, Segmented, TextField } from "../ui/form";
 import type { ConnectionEnvironment, SavedConnection, SshTunnelConfig } from "../types/app";
 import { KIND_LABELS } from "../types/app";
 import type { ConnectionConfig, DatabaseKind, OracleConnectBy, SslMode } from "../types/database";
+import { parseConnectionUri } from "../sql/connectionUri";
 import { describeError, files, native, NativeError, vault } from "../state/native";
 import { endTransactionAsking } from "../state/commands";
 import { closeSession, errorText, requireDriver } from "../state/live";
@@ -95,6 +96,39 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   }
   const test = signal<TestState>({ kind: "idle" });
   const touched = signal(false);
+  const uriText = signal("");
+  const uriFeedback = signal<{ ok: boolean; text: string } | null>(null);
+
+  function applyUri() {
+    const parsed = parseConnectionUri(uriText());
+    if (!parsed.ok) {
+      uriFeedback.set({ ok: false, text: parsed.error });
+      return;
+    }
+    const v = parsed.value;
+    kind.set(v.kind);
+    test.set({ kind: "idle" });
+    if (v.kind === "sqlite") {
+      if (v.filePath) filePath.set(v.filePath);
+      if (v.readOnly !== undefined) readOnly.set(v.readOnly);
+    } else {
+      if (v.host) host.set(v.host);
+      if (v.port) port.set(String(v.port));
+      if (v.user !== undefined) user.set(v.user);
+      if (v.password !== undefined) password.set(v.password);
+      if (v.sslMode) sslMode.set(v.sslMode);
+      if (v.kind === "oracle") {
+        if (v.connectBy) connectBy.set(v.connectBy);
+        if (v.serviceName !== undefined) serviceName.set(v.serviceName);
+      } else if (v.database !== undefined) {
+        database.set(v.database);
+      }
+    }
+    uriFeedback.set({
+      ok: true,
+      text: `已自动填充 ${KIND_LABELS[v.kind]} 连接字段${v.password ? "（含密码）" : ""}`,
+    });
+  }
 
   const pickInto = (picker: () => Promise<{ path: string } | null>, target: { set(v: string): void }, label: string) =>
     void picker().then((picked) => picked && target.set(picked.path), (err) => saveError.set(`${label}失败：${errorText(err)}`));
@@ -216,7 +250,10 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     }
   }
 
-  keymap.bind({ enter: () => void save(), escape: props.onClose }, { when: "always" });
+  effect(() => {
+    if (settingsOpen()) return;
+    return keymap.bind({ "mod+enter": () => void save(), escape: props.onClose }, { when: "always" });
+  });
   const title = props.editing ? "编辑连接" : "新建连接";
   const testNotice = () => {
     const s = test();
@@ -241,8 +278,33 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         </>
       }
     >
-      <Scroll class="max-h-[540px]">
+      <Scroll class="max-h-[420px]">
         <View class="gap-3 px-5 pt-1 pb-4">
+          {!props.editing ? (
+            <Row
+              label="快捷 URI"
+              error={uriFeedback() && !uriFeedback()!.ok ? uriFeedback()!.text : null}
+              hint={uriFeedback()?.ok ? uriFeedback()!.text : "可选：粘贴 postgres://、mysql://、oracle://、sqlite:// 或 jdbc:... 一键拆填下方字段"}
+            >
+              <View class="flex-row items-center gap-2">
+                <View class="flex-1">
+                  <TextField
+                    label="连接 URI"
+                    mono
+                    size="sm"
+                    placeholder="postgres://user:pass@host:5432/dbname?sslmode=require"
+                    value={uriText()}
+                    onChange={(v) => {
+                      uriText.set(v);
+                      if (uriFeedback()) uriFeedback.set(null);
+                    }}
+                    onSubmit={applyUri}
+                  />
+                </View>
+                <Button label="解析填充" variant="secondary" size="sm" disabled={!uriText().trim()} onPress={applyUri} />
+              </View>
+            </Row>
+          ) : null}
           {!drivers().includes(kind()) ? (
             <View class="flex-row items-center gap-2">
               <View class="flex-1"><Notice tone="neutral" text={`本机还没有安装 ${KIND_LABELS[kind()]} 驱动，请前往 设置 → 驱动 安装。`} /></View>

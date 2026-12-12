@@ -18,7 +18,7 @@ const SHOWN = 200;
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** 今天 14:03, 昨天 09:12, or 12-07 18:40 (with the year when not this one). */
-export function whenText(ranAt: number, now = new Date()): string {
+function whenText(ranAt: number, now = new Date()): string {
   const at = new Date(ranAt);
   const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();

@@ -263,7 +263,7 @@ export function TableDesigner(props: { tabId: string }) {
               />
             )}
             <View class="flex-1" />
-            <Text class="pr-1 text-ui-xs text-muted-foreground">
+            <Text class="pr-1 min-w-0 text-ui-xs text-muted-foreground line-clamp-1">
               {readOnly() ? "当前连接已开启「只读保护」，不能修改表结构" : object().view ? "视图的列不能在这里修改" : "双击行编辑 · 右键查看更多操作"}
             </Text>
           </View>
