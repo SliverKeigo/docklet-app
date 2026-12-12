@@ -179,6 +179,36 @@
           "size": 116998
         }
       }
+    },
+    {
+      "repository": "SliverKeigo/docklet-ext-sql-lint",
+      "id": "sql-lint",
+      "name": "SQL 安全与性能审查 (SQL Lint)",
+      "description": "离线静态审查 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 的 SQL 安全性、索引性能隐患与建表规范，并生成审计报告",
+      "version": "0.1.0",
+      "apiVersion": "0.1.0",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.0/docklet-ext-sql-lint-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "306250e3c8e0fe0262e1cc5de89d13baf482d9a1bbdd3a018770adcafe6027ee",
+          "size": 211299
+        },
+        "darwin-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.0/docklet-ext-sql-lint-0.1.0-darwin-x64.tar.gz",
+          "sha256": "7b2288417045360e90d47a6f688d5d5535b75550716b2401fd94b609bddb0b6e",
+          "size": 221552
+        },
+        "linux-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.0/docklet-ext-sql-lint-0.1.0-linux-x64.tar.gz",
+          "sha256": "deb5461aca1c11a539e78cb58e7be4b6e896def7f9bfbf887102311e121be35a",
+          "size": 225757
+        },
+        "windows-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.0/docklet-ext-sql-lint-0.1.0-windows-x64.tar.gz",
+          "sha256": "21c93afacb3ad1abaaf03e7d236f4cce836a2f734368caa4a2de817cc2ff8e93",
+          "size": 131588
+        }
+      }
     }
   ]
 }
