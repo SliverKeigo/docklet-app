@@ -9,6 +9,7 @@ import { defaultSchemaOf, loadSchemaObjects, schemaLists, schemaObjects, session
 import { extensionCommandsFor } from "../state/extensions";
 import {
   activeTab,
+  connectionGroups,
   connectionNodeId,
   connectionOfNode,
   connections,
@@ -17,19 +18,24 @@ import {
   envFilter,
   filter,
   globalSearchDialog,
+  groupFilter,
   isHiddenSchemasNode,
   isHintNode,
+  isPinnedTable,
   schemaPicker,
   newQueryTab,
   objectOfNode,
   openExtension,
   openObject,
   openTable,
+  openTableOf,
+  pinnedTables,
   selectedNodeId,
   schemaOfNode,
   selectNode,
   setVisibleSchemas,
   sidebarTree,
+  togglePinTable,
   visibleSchemas,
   exportDialog,
   importDialog,
@@ -114,11 +120,18 @@ function RowMenu(props: { entry: TreeEntry }) {
   if (object) {
     const qualified = `${object.schema}.${object.name}`;
     const tableExt = !object.view && connectionId ? extensionCommandsFor("table") : [];
+    const pinned = isPinnedTable(connectionId, object.schema, object.name);
     return (
       <>
         <Item label={object.view ? "打开视图" : "打开表"} onSelect={() => openTable(entry.id, "data")} />
         <Item label="查看结构" onSelect={() => openTable(entry.id, "columns")} />
         <Item label="在查询中打开" onSelect={() => openObject(entry.id)} />
+        {connectionId ? (
+          <Item
+            label={pinned ? "取消置顶收藏" : "置顶收藏"}
+            onSelect={() => void togglePinTable({ connectionId, schema: object.schema, name: object.name, view: object.view })}
+          />
+        ) : null}
         <Item label="新建查询" onSelect={() => newQueryTab(undefined, undefined, connectionId)} />
         <Separator />
         <Item label="复制名称" onSelect={() => copyText(object.name, "名称")} />
@@ -318,6 +331,7 @@ export function Sidebar() {
                 {sessions()[connection.id]?.state === "connecting" ? (
                   <Badge tone="warning" label="连接中…" />
                 ) : null}
+                {connection.group?.trim() ? <Badge tone="neutral" label={connection.group.trim()} /> : null}
                 {connection.environment ? (
                   <Badge tone={ENVIRONMENT_META[connection.environment].tone} label={ENVIRONMENT_META[connection.environment].label} />
                 ) : null}
@@ -347,6 +361,21 @@ export function Sidebar() {
     const order: ConnectionEnvironment[] = ["dev", "test", "staging", "prod"];
     return order.filter((e) => connections().some((c) => c.environment === e));
   });
+  const hasUngrouped = computed(() => connections().some((c) => !c.group?.trim()));
+  const visiblePinned = computed(() => {
+    const q = filter().trim().toLowerCase();
+    const connMap = new Map(connections().map((c) => [c.id, c]));
+    return pinnedTables()
+      .filter((p) => connMap.has(p.connectionId) && (!q || p.name.toLowerCase().includes(q) || p.schema.toLowerCase().includes(q)))
+      .map((p) => ({ ...p, connName: connMap.get(p.connectionId)!.name }));
+  });
+  async function openPinned(item: { connectionId: string; schema: string; name: string; view: boolean }) {
+    if (sessions()[item.connectionId]?.state !== "open") {
+      const ok = await connect(item.connectionId);
+      if (!ok) return;
+    }
+    openTableOf(item.connectionId, { schema: item.schema, name: item.name, view: item.view }, "data");
+  }
 
   return (
     <View class="flex-1 bg-sidebar">
@@ -404,6 +433,59 @@ export function Sidebar() {
               </BaseButton>
             );
           })}
+        </View>
+      ) : null}
+      {connectionGroups().length > 0 ? (
+        <View class="flex-row flex-wrap items-center gap-1 px-2 pb-1.5">
+          {[
+            { id: "all", label: "全部分组" },
+            ...connectionGroups().map((g) => ({ id: g, label: g })),
+            ...(hasUngrouped() ? [{ id: "__ungrouped__", label: "未分组" }] : []),
+          ].map((item) => {
+            const active = () => groupFilter() === item.id;
+            return (
+              <BaseButton
+                accessibilityLabel={`按分组筛选：${item.label}`}
+                class={`px-1.5 h-5 justify-center rounded text-ui-xs transition-colors duration-100 ${
+                  active()
+                    ? "bg-signal text-signal-foreground"
+                    : "bg-background/70 border border-border/70 hover:bg-accent"
+                }`}
+                onPress={() => groupFilter.set(item.id)}
+              >
+                <Text class={active() ? "text-ui-xs font-medium text-signal-foreground" : "text-ui-xs text-muted-foreground"}>{item.label}</Text>
+              </BaseButton>
+            );
+          })}
+        </View>
+      ) : null}
+      {visiblePinned().length > 0 ? (
+        <View class="mx-2 mb-1.5 rounded-(--radius) border border-border/80 bg-background/60 overflow-hidden">
+          <View class="flex-row items-center justify-between px-2 py-1 border-b border-border/60 bg-muted/40">
+            <Text class="text-ui-xs font-medium text-muted-foreground">{`常用收藏 (${visiblePinned().length})`}</Text>
+          </View>
+          <View class="py-0.5">
+            {visiblePinned().map((item) => (
+              <View class="flex-row items-center gap-1 px-1.5 h-6 hover:bg-sidebar-accent/60">
+                <BaseButton
+                  accessibilityLabel={`打开收藏 ${item.name}`}
+                  class="flex-1 min-w-0 flex-row items-center gap-1.5"
+                  onPress={() => void openPinned(item)}
+                >
+                  <Icon name={item.view ? "view" : "table"} size={12} tone="signal" />
+                  <Text class="flex-1 text-ui-xs font-medium text-sidebar-foreground line-clamp-1">{item.name}</Text>
+                  <Text class="text-ui-xs text-muted-foreground line-clamp-1">{item.connName}</Text>
+                </BaseButton>
+                <IconButton
+                  label={`取消收藏 ${item.name}`}
+                  icon="close"
+                  size="sm"
+                  tone="muted-foreground"
+                  onPress={() => void togglePinTable(item)}
+                />
+              </View>
+            ))}
+          </View>
         </View>
       ) : null}
       {connections().length === 0 ? (

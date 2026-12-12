@@ -10,7 +10,7 @@ import { parseConnectionUri } from "../sql/connectionUri";
 import { describeError, files, native, NativeError, vault } from "../state/native";
 import { endTransactionAsking } from "../state/commands";
 import { closeSession, errorText, requireDriver } from "../state/live";
-import { driverRevision, saveConnection, settingsOpen } from "../state/store";
+import { connectionGroups, driverRevision, saveConnection, settingsOpen } from "../state/store";
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
 type EnvChoice = "none" | ConnectionEnvironment;
@@ -73,6 +73,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   const filePath = signal(init?.kind === "sqlite" ? init.path : "");
   const readOnly = signal(Boolean(props.editing?.readOnly) || (init?.kind === "sqlite" && Boolean(init.readOnly)));
   const environment = signal<EnvChoice>(props.editing?.environment ?? "none");
+  const group = signal(props.editing?.group ?? "");
   const password = signal("");
   const remember = signal(true);
 
@@ -218,11 +219,13 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
           JSON.stringify(props.editing.tunnel ?? null) !== JSON.stringify(nextTunnel ?? null));
       if (reconnects && !(await endTransactionAsking([props.editing!.id], "修改连接"))) return;
       const env = environment() === "none" ? undefined : (environment() as ConnectionEnvironment);
+      const grp = group().trim() || undefined;
       const id = await saveConnection({
         id: props.editing?.id,
         name: name().trim() || suggestedName(),
         config: nextConfig,
         ...(env ? { environment: env } : {}),
+        ...(grp ? { group: grp } : {}),
         ...(readOnly() ? { readOnly: true } : {}),
         ...(nextTunnel ? { tunnel: nextTunnel } : {}),
       });
@@ -392,6 +395,18 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
           ) : null}
           <Row label="连接名称" hint="显示在左侧列表中，可留空">
             <TextField label="连接名称" value={name()} placeholder={suggestedName()} onChange={(v) => name.set(v)} />
+          </Row>
+          <Row label="所属分组" hint="可选：按项目或业务线归类（如「资产系统」「电商」），侧边栏支持一键按分组筛选">
+            <View class="gap-1.5">
+              <TextField label="连接分组" value={group()} placeholder="未分组（留空）" onChange={(v) => group.set(v)} />
+              {connectionGroups().length > 0 ? (
+                <View class="flex-row flex-wrap items-center gap-1">
+                  {connectionGroups().map((g) => (
+                    <Button label={g} size="sm" variant={group().trim() === g ? "primary" : "ghost"} onPress={() => group.set(g)} />
+                  ))}
+                </View>
+              ) : null}
+            </View>
           </Row>
           <Row label="环境标签" hint="标记为「生产」时界面会红色高亮，且每次写入都会弹窗确认">
             <Segmented

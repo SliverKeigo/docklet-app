@@ -49,6 +49,8 @@ pub struct SavedConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_only: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tunnel: Option<SshTunnelConfig>,
@@ -59,6 +61,8 @@ pub struct SavedConnection {
 struct ConnectionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     environment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     read_only: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -353,10 +357,15 @@ fn write_connections(db: &Connection, connections: &[SavedConnection]) -> Result
     for (position, connection) in connections.iter().enumerate() {
         let config = serde_json::to_string(&connection.config).expect("config serializes");
         let schemas = connection.schemas.as_ref().map(|s| serde_json::to_string(s).expect("schemas serialize"));
-        let meta = if connection.environment.is_some() || connection.read_only.is_some() || connection.tunnel.is_some() {
+        let meta = if connection.environment.is_some()
+            || connection.group.is_some()
+            || connection.read_only.is_some()
+            || connection.tunnel.is_some()
+        {
             Some(
                 serde_json::to_string(&ConnectionMeta {
                     environment: connection.environment.clone(),
+                    group: connection.group.clone(),
                     read_only: connection.read_only,
                     tunnel: connection.tunnel.clone(),
                 })
@@ -520,6 +529,7 @@ pub fn load_connections() -> Result<Vec<SavedConnection>, DatabaseError> {
                 config,
                 schemas,
                 environment: meta.environment,
+                group: meta.group,
                 read_only: meta.read_only,
                 tunnel: meta.tunnel,
             });
@@ -986,6 +996,7 @@ mod tests {
             .unwrap(),
             schemas: Some(vec!["HR".into()]),
             environment: Some("prod".into()),
+            group: Some("核心业务".into()),
             read_only: Some(true),
             tunnel: None,
         }

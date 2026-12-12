@@ -2,7 +2,7 @@
 // native vault (the local docklet.db).
 import { computed, signal } from "nsh";
 import type { SqlParamsPromptState } from "../components/SqlParamsDialog";
-import type { ConnectionEnvironment, ObjectNode, QueryRun, SavedConnection } from "../types/app";
+import type { ConnectionEnvironment, ObjectNode, PinnedTable, QueryRun, SavedConnection } from "../types/app";
 import { restoreWorkspace, scheduleWorkspaceSave } from "./session";
 import type { ColumnInfo, DatabaseKind } from "../types/database";
 import { modifiedParts, qualifyTable, storedName, type StructureChange } from "../sql/ddl";
@@ -62,6 +62,45 @@ export const selectedNodeId = signal<string | null>(null);
 export const filter = signal("");
 /** Filters the sidebar connection list by environment tag (`"all"` shows every connection). */
 export const envFilter = signal<"all" | ConnectionEnvironment>("all");
+/** Filters the sidebar connection list by custom group (`"all"` or `"__ungrouped__"` or group name). */
+export const groupFilter = signal<string>("all");
+/** User-pinned favorite tables/views persisted in local preferences. */
+export const pinnedTables = signal<PinnedTable[]>([]);
+
+export const connectionGroups = computed(() => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const c of connections()) {
+    const g = c.group?.trim();
+    if (g && !seen.has(g)) {
+      seen.add(g);
+      out.push(g);
+    }
+  }
+  return out;
+});
+
+export function isPinnedTable(connectionId: string | null, schema: string, name: string): boolean {
+  if (!connectionId) return false;
+  return pinnedTables().some((p) => p.connectionId === connectionId && p.schema === schema && p.name === name);
+}
+
+async function persistPinnedTables(next: PinnedTable[]) {
+  pinnedTables.set(next);
+  await vault.setPreference("pinnedTables", JSON.stringify(next)).catch(() => null);
+}
+
+export async function togglePinTable(item: PinnedTable) {
+  const cur = pinnedTables();
+  const exists = cur.some(
+    (p) => p.connectionId === item.connectionId && p.schema === item.schema && p.name === item.name,
+  );
+  const next = exists
+    ? cur.filter((p) => !(p.connectionId === item.connectionId && p.schema === item.schema && p.name === item.name))
+    : [item, ...cur];
+  await persistPinnedTables(next);
+  status.set(exists ? `已取消置顶「${item.name}」` : `已置顶收藏「${item.name}」`);
+}
 export const status = signal("");
 
 /** The settings dialog (⌘,) is open. */
@@ -286,7 +325,14 @@ function liveChildren(connection: SavedConnection, query: string): ObjectNode[] 
 export const sidebarTree = computed<ObjectNode[]>(() => {
   const query = filter().trim().toLowerCase();
   const env = envFilter();
-  const visible = env === "all" ? connections() : connections().filter((c) => c.environment === env);
+  const grp = groupFilter();
+  let visible = env === "all" ? connections() : connections().filter((c) => c.environment === env);
+  if (grp === "__ungrouped__") visible = visible.filter((c) => !c.group?.trim());
+  else if (grp !== "all") visible = visible.filter((c) => c.group?.trim() === grp);
+  // Keep grouped connections clustered cleanly when viewing all connections.
+  if (grp === "all" && visible.some((c) => c.group?.trim())) {
+    visible = [...visible].sort((a, b) => (a.group?.trim() || "\uffff").localeCompare(b.group?.trim() || "\uffff"));
+  }
   return visible.map((connection) => ({
     id: connectionNodeId(connection.id),
     label: connection.name,
@@ -368,6 +414,22 @@ export async function loadSavedConnections() {
       const first = tabs()[0];
       if (first && !first.connectionId && !first.sql && !first.run) updateTab(first.id, { connectionId: saved[0].id });
     }
+    const rawPinned = await vault.getPreference("pinnedTables").catch(() => null);
+    if (rawPinned) {
+      try {
+        const parsed = JSON.parse(rawPinned);
+        if (Array.isArray(parsed)) {
+          pinnedTables.set(
+            parsed.filter(
+              (p): p is PinnedTable =>
+                p && typeof p.connectionId === "string" && typeof p.schema === "string" && typeof p.name === "string",
+            ),
+          );
+        }
+      } catch {
+        // Ignore corrupt preference JSON cleanly.
+      }
+    }
     await restoreWorkspace();
   } catch (error) {
     status.set(`读取已保存的连接失败：${String(error)}`);
@@ -379,12 +441,14 @@ export async function saveConnection(connection: Omit<SavedConnection, "id"> & {
   const id = connection.id ?? `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const existing = connections().find((c) => c.id === id);
   const schemas = connection.schemas ?? existing?.schemas;
+  const trimmedGroup = connection.group?.trim();
   const entry: SavedConnection = {
     id,
     name: connection.name,
     config: connection.config,
     ...(schemas ? { schemas } : {}),
     ...(connection.environment ? { environment: connection.environment } : {}),
+    ...(trimmedGroup ? { group: trimmedGroup } : {}),
     ...(connection.readOnly ? { readOnly: true } : {}),
     ...(connection.tunnel?.enabled ? { tunnel: connection.tunnel } : {}),
   };
@@ -414,6 +478,7 @@ export async function duplicateConnection(id: string): Promise<string | null> {
     config: JSON.parse(JSON.stringify(orig.config)),
     ...(orig.schemas ? { schemas: [...orig.schemas] } : {}),
     ...(orig.environment ? { environment: orig.environment } : {}),
+    ...(orig.group ? { group: orig.group } : {}),
     ...(orig.readOnly ? { readOnly: true } : {}),
     ...(orig.tunnel?.enabled ? { tunnel: { ...orig.tunnel } } : {}),
   });
@@ -429,6 +494,8 @@ export async function deleteConnection(id: string) {
   await closeSession(id);
   await persistConnections();
   await vault.deletePassword(id);
+  const keptPinned = pinnedTables().filter((p) => p.connectionId !== id);
+  if (keptPinned.length !== pinnedTables().length) await persistPinnedTables(keptPinned);
   tabs.set(tabs().map((t) => (t.connectionId === id ? { ...t, connectionId: null } : t)));
   if (selectedConnectionId() === id) {
     selectedConnectionId.set(rest[0]?.id ?? null);

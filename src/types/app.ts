@@ -30,10 +30,20 @@ export interface SavedConnection {
   schemas?: string[];
   /** Visual environment label (e.g. prod shows red warning + forces mutation confirmation). */
   environment?: ConnectionEnvironment;
+  /** Optional business/project folder group for organizing connections in the sidebar. */
+  group?: string;
   /** Blocks all writes, deletes, imports, and DDL on this connection. */
   readOnly?: boolean;
   /** Optional SSH bastion tunnel forwarding local port to the database host/port. */
   tunnel?: SshTunnelConfig;
+}
+
+/** A user-pinned favorite table or view shown at the top of the sidebar & Quick Open. */
+export interface PinnedTable {
+  connectionId: string;
+  schema: string;
+  name: string;
+  view: boolean;
 }
 
 /** A reusable SQL snippet saved in local docklet.db. */
