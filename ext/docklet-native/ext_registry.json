@@ -149,6 +149,36 @@
           "size": 126700
         }
       }
+    },
+    {
+      "repository": "SliverKeigo/docklet-ext-codegen",
+      "id": "codegen",
+      "name": "实体类代码生成 (Codegen)",
+      "description": "根据表结构、列类型与中文注释一键生成 Java (MyBatis-Plus / JPA)、TypeScript (Interface / Zod)、Go、Rust、Python (Pydantic) 实体类代码",
+      "version": "0.1.0",
+      "apiVersion": "0.1.0",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.0/docklet-ext-codegen-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "8decb649804d782f81057015ca37249b7c6c3654d78743d1a4edfd69df093c2b",
+          "size": 186573
+        },
+        "darwin-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.0/docklet-ext-codegen-0.1.0-darwin-x64.tar.gz",
+          "sha256": "237fad8d5c8ba1af258a6b9f55861d837da812fb2ff5fda8a3e4ee62e27d35f8",
+          "size": 200536
+        },
+        "linux-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.0/docklet-ext-codegen-0.1.0-linux-x64.tar.gz",
+          "sha256": "ca309381d54157c2483fc07c95029beac03d1d9b511df53b457d423dc8ead231",
+          "size": 205235
+        },
+        "windows-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.0/docklet-ext-codegen-0.1.0-windows-x64.tar.gz",
+          "sha256": "67f1889d0654eeff59e1fda4d076ead3e45062a3a7645865e524b723786d13f1",
+          "size": 116956
+        }
+      }
     }
   ]
 }
