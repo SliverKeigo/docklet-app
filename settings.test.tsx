@@ -135,30 +135,37 @@ test("appearance settings customize theme, typography, null display and persist"
   expect(JSON.parse(prefs.appearance).themePreset).toBe("default");
 });
 
-test("in-app updater checks GitHub Releases, downloads with verification, and launches installer", async () => {
+test("in-app updater checks GitHub Releases, downloads with verification, and supports auto-replace relaunch or manual fallback", async () => {
   const installedPaths: string[] = [];
+  const checkStub = () =>
+    JSON.stringify({
+      currentVersion: "0.3.2",
+      latestVersion: "0.3.3",
+      hasUpdate: true,
+      releaseUrl: "https://github.com/SliverKeigo/docklet-app/releases/tag/v0.3.3",
+      notes: "新增左侧可编程对象查看与查询结果固定对比",
+      publishedAt: "2026-12-12T10:00:00Z",
+      assetName: "Docklet-0.3.3-macos-arm64.zip",
+      downloadUrl: "https://github.com/SliverKeigo/docklet-app/releases/download/v0.3.3/Docklet-0.3.3-macos-arm64.zip",
+      assetSize: 11 * 1024 * 1024,
+      sha256: "a".repeat(64),
+    });
+  const progressStub = JSON.stringify({ active: false, received: 0, total: 0 });
   const modules = withDrivers(
     {
       ...vault,
-      "Updater.check": () =>
-        JSON.stringify({
-          currentVersion: "0.1.0",
-          latestVersion: "0.2.0",
-          hasUpdate: true,
-          releaseUrl: "https://github.com/SliverKeigo/docklet-app/releases/tag/v0.2.0",
-          notes: "新增自动排版 ER 图与表结构对比",
-          publishedAt: "2026-12-10T10:00:00Z",
-          assetName: "Docklet-0.2.0-macos-arm64.dmg",
-          downloadUrl: "https://github.com/SliverKeigo/docklet-app/releases/download/v0.2.0/Docklet-0.2.0-macos-arm64.dmg",
-          assetSize: 15 * 1024 * 1024,
-          sha256: "a".repeat(64),
-        }),
-      "Updater.progress": JSON.stringify({ active: false, received: 0, total: 0 }),
+      "Updater.check": checkStub,
+      "Updater.progress": progressStub,
       "Updater.download": () =>
-        JSON.stringify({ path: "/tmp/Docklet-0.2.0-macos-arm64.dmg", fileName: "Docklet-0.2.0-macos-arm64.dmg", verified: true }),
+        JSON.stringify({
+          path: "/tmp/Docklet-0.3.3-macos-arm64.zip",
+          fileName: "Docklet-0.3.3-macos-arm64.zip",
+          verified: true,
+          installMode: "replace_and_relaunch",
+        }),
       "Updater.install": (path: string) => {
         installedPaths.push(path);
-        return "null";
+        return JSON.stringify({ mode: "restarting", message: "正在退出当前版本并自动替换为新版本…" });
       },
     },
     [oracleDriver()],
@@ -167,12 +174,44 @@ test("in-app updater checks GitHub Releases, downloads with verification, and la
   await app.press("设置");
   await app.press("更新");
   await app.press("检查更新");
-  expect(app.texts()).toContain("发现新版本 v0.2.0");
-  expect(app.texts()).toContain("新增自动排版 ER 图与表结构对比");
+  expect(app.texts()).toContain("发现新版本 v0.3.3");
+  expect(app.texts()).toContain("新增左侧可编程对象查看与查询结果固定对比");
   await app.press("下载新版本");
-  expect(app.texts()).toContain("打开安装包升级");
-  await app.press("打开安装包升级");
-  expect(installedPaths).toEqual(["/tmp/Docklet-0.2.0-macos-arm64.dmg"]);
+  expect(app.texts()).toContain("安装并重启");
+  await app.press("安装并重启");
+  expect(installedPaths).toEqual(["/tmp/Docklet-0.3.3-macos-arm64.zip"]);
+  expect(app.quit()).toBe(true);
+
+  // Manual fallback (e.g. dev mode or read-only volume) opens installer without quitting.
+  const manualPaths: string[] = [];
+  const manualModules = withDrivers(
+    {
+      ...vault,
+      "Updater.check": checkStub,
+      "Updater.progress": progressStub,
+      "Updater.download": () =>
+        JSON.stringify({
+          path: "/tmp/Docklet-0.3.3-macos-arm64.dmg",
+          fileName: "Docklet-0.3.3-macos-arm64.dmg",
+          verified: true,
+          installMode: "open_manual",
+        }),
+      "Updater.install": (path: string) => {
+        manualPaths.push(path);
+        return JSON.stringify({ mode: "opened", message: "已打开安装包「Docklet-0.3.3-macos-arm64.dmg」" });
+      },
+    },
+    [oracleDriver()],
+  );
+  const manualApp = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": manualModules as never } });
+  await manualApp.press("设置");
+  await manualApp.press("更新");
+  await manualApp.press("检查更新");
+  await manualApp.press("下载新版本");
+  expect(manualApp.texts()).toContain("打开安装包升级");
+  await manualApp.press("打开安装包升级");
+  expect(manualPaths).toEqual(["/tmp/Docklet-0.3.3-macos-arm64.dmg"]);
+  expect(manualApp.quit()).toBe(false);
 });
 
 test("in-app updater formats Markdown release notes and turns Full Changelog into a clickable action", async () => {

@@ -640,7 +640,7 @@ impl Updater {
     }
 
     pub async fn install(path: String) -> Result<String, String> {
-        off_thread(move || reply(updater::open_installer(&path))).await
+        off_thread(move || reply(updater::install_update(&path))).await
     }
 }
 

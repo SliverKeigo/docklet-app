@@ -217,17 +217,25 @@ export interface AppUpdateProgress {
   total: number;
 }
 
+export type UpdateInstallMode = "replace_and_relaunch" | "quit_and_install" | "open_manual";
+
 export interface DownloadedAppUpdate {
   path: string;
   fileName: string;
   verified: boolean;
+  installMode?: UpdateInstallMode;
+}
+
+export interface AppUpdateInstallOutcome {
+  mode: "restarting" | "opened";
+  message: string;
 }
 
 export const updater = {
   check: (currentVersion: string) => call<AppUpdateCheck>(Updater.check(currentVersion)),
   download: (url: string, fileName: string, sha256 = "") => call<DownloadedAppUpdate>(Updater.download(url, fileName, sha256)),
   progress: (): AppUpdateProgress => (typeof Updater?.progress === "function" ? (JSON.parse(Updater.progress()) as AppUpdateProgress) : { active: false, received: 0, total: 0 }),
-  install: (path: string) => call<null>(Updater.install(path)),
+  install: (path: string) => call<AppUpdateInstallOutcome | null>(Updater.install(path)),
 };
 
 export interface ImportFile {

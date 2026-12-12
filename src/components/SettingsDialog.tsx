@@ -4,6 +4,7 @@
 import { appInfo, cleanup, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
+import { Application } from "nsh/desktop";
 import {
   ACCENT_OPTIONS,
   appearance,
@@ -24,10 +25,12 @@ import {
   type NullDisplay,
   type RadiusPreset,
 } from "../state/appearance";
-import { setResultPageSize } from "../state/commands";
+import { endTransactionAsking, setResultPageSize } from "../state/commands";
 import { sizeText } from "../sql/objects";
 import { errorText } from "../state/live";
 import { parseReleaseNotes } from "../state/releaseNotes";
+import { saveWorkspaceNow } from "../state/session";
+import { saveFilesAsking } from "../state/sqlFiles";
 import { drivers as nativeDrivers, extensions as nativeExtensions, updater, vault as nativeVault, type AppUpdateCheck, type AppUpdateProgress, type BackupPreview, type DownloadedAppUpdate } from "../state/native";
 import { installedExtensions, setInstalledExtensions } from "../state/extensions";
 import { connections, driverRevision, forgetSessionsOf, resultPageSize, settingsOpen, status } from "../state/store";
@@ -606,6 +609,7 @@ function UpdateSection() {
   const downloading = signal(false);
   const progress = signal<AppUpdateProgress>({ active: false, received: 0, total: 0 });
   const downloaded = signal<DownloadedAppUpdate | null>(null);
+  const installing = signal(false);
   const dlError = signal<string | null>(null);
 
   let poll: ReturnType<typeof setInterval> | null = null;
@@ -655,14 +659,51 @@ function UpdateSection() {
 
   async function installNow() {
     const item = downloaded();
-    if (!item) return;
+    if (!item || installing()) return;
+    installing.set(true);
+    dlError.set(null);
     try {
-      await updater.install(item.path);
-      status.set(`已打开安装包「${item.fileName}」`);
+      const willQuit = item.installMode === "replace_and_relaunch" || item.installMode === "quit_and_install";
+      if (willQuit) {
+        await saveWorkspaceNow();
+        if (!(await saveFilesAsking())) {
+          installing.set(false);
+          return;
+        }
+        if (!(await endTransactionAsking(connections().map((c) => c.id), "退出并升级"))) {
+          installing.set(false);
+          return;
+        }
+      }
+      const outcome = await updater.install(item.path);
+      if (outcome?.mode === "restarting") {
+        status.set(outcome.message || "正在退出并自动升级到新版本…");
+        Application.quit();
+        return;
+      }
+      status.set(outcome?.message || `已打开安装包「${item.fileName}」`);
+      installing.set(false);
     } catch (error) {
       dlError.set(errorText(error));
+      installing.set(false);
     }
   }
+
+  const installButtonLabel = () => {
+    const mode = downloaded()?.installMode;
+    if (mode === "replace_and_relaunch") return installing() ? "正在准备重启升级…" : "安装并重启";
+    if (mode === "quit_and_install") return installing() ? "正在退出并启动…" : "退出并启动安装程序";
+    return installing() ? "正在打开…" : "打开安装包升级";
+  };
+
+  const installSummary = () => {
+    const item = downloaded();
+    if (!item) return "";
+    const base = `已下载 ${item.fileName}${item.verified ? " · 校验通过" : ""}`;
+    if (item.installMode === "replace_and_relaunch") return `${base} · 将自动替换并重启`;
+    if (item.installMode === "quit_and_install") return `${base} · 将先退出再启动安装向导`;
+    return base;
+  };
 
   const pct = () => {
     const p = progress();
@@ -798,10 +839,16 @@ function UpdateSection() {
           <View class="flex-row items-center gap-2 px-4 py-2.5 border-t border-border bg-muted/40">
             {downloaded() ? (
               <>
-                <Button label="打开安装包升级" icon="check" variant="primary" size="sm" onPress={() => void installNow()} />
-                <Text class="flex-1 text-ui-xs text-success line-clamp-1">
-                  {`已下载 ${downloaded()!.fileName}${downloaded()!.verified ? " · 校验通过" : ""}`}
-                </Text>
+                <Button
+                  label={installButtonLabel()}
+                  icon="check"
+                  variant="primary"
+                  size="sm"
+                  loading={installing()}
+                  disabled={installing()}
+                  onPress={() => void installNow()}
+                />
+                <Text class="flex-1 text-ui-xs text-success line-clamp-1">{installSummary()}</Text>
               </>
             ) : result()!.downloadUrl ? (
               <Button
