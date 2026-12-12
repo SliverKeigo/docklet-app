@@ -23,7 +23,7 @@ export function PasswordDialog(props: { connection: SavedConnection; message: st
       ? `${config.user}@${config.host}:${config.port}/${config.serviceName}`
       : config.kind === "postgres"
         ? `${config.user}@${config.host}:${config.port}/${config.database}`
-        : config.kind === "mysql"
+        : config.kind === "mysql" || config.kind === "mssql"
           ? `${config.user}@${config.host}:${config.port}${config.database ? `/${config.database}` : ""}`
           : connection.name;
 

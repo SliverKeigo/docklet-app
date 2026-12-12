@@ -89,6 +89,34 @@ test("parseConnectionUri parses PostgreSQL, MySQL, Oracle, JDBC, and SQLite URIs
 
   const ipv6 = parseConnectionUri("postgres://admin@[::1]:5432/app");
   expect(ipv6.ok && ipv6.value.host).toBe("::1");
+
+  const mssqlUri = parseConnectionUri("sqlserver://sa:P%40ss@sql.internal:1433/erp?encrypt=true");
+  expect(mssqlUri).toEqual({
+    ok: true,
+    value: {
+      kind: "mssql",
+      host: "sql.internal",
+      port: 1433,
+      user: "sa",
+      password: "P@ss",
+      database: "erp",
+      sslMode: "require",
+    },
+  });
+
+  const jdbcMssql = parseConnectionUri("jdbc:sqlserver://10.0.0.5:1433;databaseName=sales;user=sa;password=secret;encrypt=false");
+  expect(jdbcMssql).toEqual({
+    ok: true,
+    value: {
+      kind: "mssql",
+      host: "10.0.0.5",
+      port: 1433,
+      user: "sa",
+      password: "secret",
+      database: "sales",
+      sslMode: "disable",
+    },
+  });
 });
 
 test("parseConnectionUri rejects unsupported schemes and invalid ports with clear errors", () => {

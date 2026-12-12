@@ -106,4 +106,5 @@ export const KIND_LABELS: Record<DatabaseKind, string> = {
   postgres: "PostgreSQL",
   mysql: "MySQL",
   oracle: "Oracle",
+  mssql: "SQL Server",
 };

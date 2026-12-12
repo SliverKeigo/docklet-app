@@ -73,6 +73,8 @@ export function defaultSchemaOf(connection: SavedConnection): string {
       return "public";
     case "mysql":
       return connection.config.database?.trim() || "";
+    case "mssql":
+      return "dbo";
     case "sqlite":
       return "main";
   }

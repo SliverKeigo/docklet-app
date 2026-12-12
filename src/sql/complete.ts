@@ -46,22 +46,22 @@ const KEYWORDS = [
   "LIMIT", "OFFSET", "INSERT INTO", "VALUES", "UPDATE", "SET", "DELETE FROM", "MERGE INTO", "WITH",
   "RECURSIVE", "OVER", "PARTITION BY", "CONNECT BY", "START WITH", "PRIOR", "FOR UPDATE", "ROWNUM",
   "LEVEL", "SYSDATE", "SYSTIMESTAMP", "USER", "COMMIT", "ROLLBACK", "CREATE TABLE", "ALTER TABLE",
-  "DROP TABLE", "TRUNCATE TABLE", "BEGIN", "DECLARE", "EXCEPTION", "RETURNING",
+  "DROP TABLE", "TRUNCATE TABLE", "BEGIN", "DECLARE", "EXCEPTION", "RETURNING", "TOP", "OUTPUT", "EXEC",
 ];
 
 const FUNCTIONS = [
-  "COUNT", "SUM", "AVG", "MIN", "MAX", "NVL", "NVL2", "NULLIF", "COALESCE", "DECODE", "CAST", "TO_CHAR",
+  "COUNT", "SUM", "AVG", "MIN", "MAX", "NVL", "NVL2", "ISNULL", "NULLIF", "COALESCE", "DECODE", "CAST", "CONVERT", "TO_CHAR",
   "TO_DATE", "TO_TIMESTAMP", "TO_NUMBER", "TRUNC", "ROUND", "ABS", "MOD", "CEIL", "FLOOR", "GREATEST",
-  "LEAST", "UPPER", "LOWER", "INITCAP", "SUBSTR", "INSTR", "LENGTH", "TRIM", "LTRIM", "RTRIM", "LPAD",
+  "LEAST", "UPPER", "LOWER", "INITCAP", "SUBSTR", "INSTR", "CHARINDEX", "LENGTH", "LEN", "TRIM", "LTRIM", "RTRIM", "LPAD",
   "RPAD", "REPLACE", "CONCAT", "REGEXP_LIKE", "REGEXP_SUBSTR", "REGEXP_REPLACE", "ADD_MONTHS",
-  "MONTHS_BETWEEN", "LAST_DAY", "EXTRACT", "LISTAGG", "STRING_AGG", "GROUP_CONCAT", "ROW_NUMBER",
-  "RANK", "DENSE_RANK", "LAG", "LEAD", "SYS_GUID", "NOW", "CURRENT_TIMESTAMP",
+  "MONTHS_BETWEEN", "LAST_DAY", "DATEADD", "DATEDIFF", "EXTRACT", "LISTAGG", "STRING_AGG", "GROUP_CONCAT", "ROW_NUMBER",
+  "RANK", "DENSE_RANK", "LAG", "LEAD", "SYS_GUID", "NEWID", "GETDATE", "IIF", "NOW", "CURRENT_TIMESTAMP",
 ];
 
 const KEYWORD_ITEMS: Completion[] = KEYWORDS.map((k) => ({ label: k, kind: "keyword" as const, sortText: `3${k}` }));
 const FUNCTION_ITEMS: Completion[] = FUNCTIONS.map((f) => ({ label: f, kind: "function" as const, insertText: `${f}(`, sortText: `4${f}` }));
 
-const IDENT = `(?:[\`"][^\`"]+[\`"]|[\\w$#]+)`;
+const IDENT = `(?:[\`"][^\`"]+[\`"]|\\[(?:[^\\]]|\\]\\])+\\]|[\\w$#]+)`;
 const QUALIFIED_IDENT = `(?:${IDENT}\\.)?${IDENT}`;
 
 /** The words that are followed by a table or CTE name. */
@@ -74,6 +74,9 @@ function blank(sql: string): string {
 
 function unquote(ident: string): string {
   const s = ident.trim();
+  if (s.startsWith("[") && s.endsWith("]")) {
+    return s.slice(1, -1).replace(/\]\]/g, "]");
+  }
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("`") && s.endsWith("`"))) {
     return s.slice(1, -1).replace(/""/g, '"').replace(/``/g, "`");
   }

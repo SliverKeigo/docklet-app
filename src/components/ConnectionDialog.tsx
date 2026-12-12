@@ -14,7 +14,7 @@ import { connectionGroups, driverRevision, saveConnection, settingsOpen } from "
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
 type EnvChoice = "none" | ConnectionEnvironment;
-const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306" };
+const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306", mssql: "1433" };
 const validPort = (raw: string) => {
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 && n < 65536;
@@ -67,7 +67,15 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   const port = signal(init && init.kind !== "sqlite" ? String(init.port) : DEFAULT_PORTS.oracle);
   const connectBy = signal<OracleConnectBy>(init?.kind === "oracle" ? (init.connectBy ?? "serviceName") : "serviceName");
   const serviceName = signal(init?.kind === "oracle" ? init.serviceName : "");
-  const database = signal(init?.kind === "postgres" ? init.database : init?.kind === "mysql" ? (init.database ?? "") : "postgres");
+  const database = signal(
+    init?.kind === "postgres"
+      ? init.database
+      : init?.kind === "mysql"
+        ? (init.database ?? "")
+        : init?.kind === "mssql"
+          ? init.database
+          : "postgres",
+  );
   const sslMode = signal<SslMode>(init && init.kind !== "sqlite" ? (init.sslMode ?? "disable") : "disable");
   const user = signal(init && init.kind !== "sqlite" ? init.user : "");
   const filePath = signal(init?.kind === "sqlite" ? init.path : "");
@@ -142,8 +150,9 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     if (next !== "sqlite") {
       const prevDefault = prev !== "sqlite" ? DEFAULT_PORTS[prev] : "";
       if (!port().trim() || port().trim() === prevDefault) port.set(DEFAULT_PORTS[next]);
-      if (next === "postgres" && !database().trim()) database.set("postgres");
-      if (next === "mysql" && database().trim() === "postgres") database.set("");
+      if (next === "postgres" && (!database().trim() || database().trim() === "master")) database.set("postgres");
+      if (next === "mssql" && (!database().trim() || database().trim() === "postgres")) database.set("master");
+      if (next === "mysql" && (database().trim() === "postgres" || database().trim() === "master")) database.set("");
     }
   }
 
@@ -177,6 +186,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     const base = { host: host().trim(), port: Number(port()), user: user().trim(), ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }) };
     if (k === "postgres") return { kind: "postgres", ...base, database: database().trim() };
     if (k === "mysql") return { kind: "mysql", ...base, database: database().trim() || null };
+    if (k === "mssql") return { kind: "mssql", ...base, database: database().trim() };
     return { kind: "oracle", ...base, serviceName: serviceName().trim(), connectBy: connectBy() };
   };
 
@@ -287,7 +297,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
             <Row
               label="快捷 URI"
               error={uriFeedback() && !uriFeedback()!.ok ? uriFeedback()!.text : null}
-              hint={uriFeedback()?.ok ? uriFeedback()!.text : "可选：粘贴 postgres://、mysql://、oracle://、sqlite:// 或 jdbc:... 一键拆填下方字段"}
+              hint={uriFeedback()?.ok ? uriFeedback()!.text : "可选：粘贴 postgres://、mysql://、oracle://、mssql://、sqlite:// 或 jdbc:... 一键拆填下方字段"}
             >
               <View class="flex-row items-center gap-2">
                 <View class="flex-1">
@@ -314,11 +324,11 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
               <Button label="打开设置" variant="secondary" size="sm" onPress={() => settingsOpen.set(true)} />
             </View>
           ) : null}
-          <Row label="类型" hint={drivers().length < 4 ? "未安装驱动的数据库不能选；驱动可在 设置 → 驱动 中管理" : null}>
+          <Row label="类型" hint={drivers().length < 5 ? "未安装驱动的数据库不能选；驱动可在 设置 → 驱动 中管理" : null}>
             <Segmented
               label="数据库类型"
               value={kind()}
-              options={(["oracle", "postgres", "mysql", "sqlite"] as DatabaseKind[]).map((k) => ({
+              options={(["oracle", "postgres", "mysql", "mssql", "sqlite"] as DatabaseKind[]).map((k) => ({
                 value: k,
                 label: KIND_LABELS[k],
                 disabled: (!!props.editing && k !== kind()) || (!drivers().includes(k) && k !== kind()),
@@ -371,6 +381,11 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
               {kind() === "mysql" ? (
                 <Row label="默认库" hint="可选；留空则连接后列出所有有权限的库">
                   <TextField label="默认库" value={database()} placeholder="可留空" onChange={(v) => database.set(v)} />
+                </Row>
+              ) : null}
+              {kind() === "mssql" ? (
+                <Row label="数据库" hint="如 master 或业务库名；留空则使用登录默认库（支持主机填写 host\\INSTANCE）">
+                  <TextField label="数据库" value={database()} placeholder="master" onChange={(v) => database.set(v)} />
                 </Row>
               ) : null}
               <Row label="SSL / TLS" hint="连接云数据库或公网实例时建议开启强制加密">

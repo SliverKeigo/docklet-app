@@ -94,6 +94,42 @@
       }
     },
     {
+      "repository": "SliverKeigo/docklet-ext-mssql",
+      "id": "mssql",
+      "kind": "mssql",
+      "name": "SQL Server",
+      "description": "Microsoft SQL Server 2012 至 2022 与 Azure SQL（纯 Go 实现，无需 ODBC / FreeTDS）",
+      "version": "0.1.0",
+      "apiVersion": "0.1.5",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.0/docklet-driver-mssql-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "e131b0549fecbc34d75c9d4b798b403cf8150b6ba6b9eb856b2c51be4144b482",
+          "size": 2537179
+        },
+        "darwin-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.0/docklet-driver-mssql-0.1.0-darwin-x64.tar.gz",
+          "sha256": "67879cdb5b79aea9282091964c73713de481478e9f043bf375e9314c8044c114",
+          "size": 2727204
+        },
+        "linux-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.0/docklet-driver-mssql-0.1.0-linux-x64.tar.gz",
+          "sha256": "c582abcfc94399c2c8431fe8b2b90eeb270226ce314625f688fd2316ba7ea3b0",
+          "size": 2695219
+        },
+        "windows-arm64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.0/docklet-driver-mssql-0.1.0-windows-arm64.tar.gz",
+          "sha256": "c8d8048ffd8ef4ec4dc9c40ba31627c2c71cb2b75aacb83229c7525c2c174971",
+          "size": 2485510
+        },
+        "windows-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.0/docklet-driver-mssql-0.1.0-windows-x64.tar.gz",
+          "sha256": "f66ca25ed725137d15a813612c887619daac6dd76a6465459a5c30577f91380c",
+          "size": 2759174
+        }
+      }
+    },
+    {
       "repository": "SliverKeigo/docklet-ext-sqlite",
       "id": "sqlite",
       "kind": "sqlite",

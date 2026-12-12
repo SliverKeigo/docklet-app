@@ -149,7 +149,7 @@ export function IndexesPane() {
     const dialect = connectionKindOf(tab().connectionId);
     const current = () => (selected() != null ? d.indexes[selected()!] ?? null : null);
     const drop = (index: IndexInfo) => void run([dropIndexSql(object().schema, index.name, dialect, object().name)], `已删除索引 ${index.name}`);
-    const rebuild = (index: IndexInfo) => void run([rebuildIndexSql(object().schema, index.name, dialect)], `已重建索引 ${index.name}`);
+    const rebuild = (index: IndexInfo) => void run([rebuildIndexSql(object().schema, index.name, dialect, object().name)], `已重建索引 ${index.name}`);
     const byConstraint = (index: IndexInfo) => (index.constraint ? `由约束 ${index.constraint} 维护：删除约束时一并删除` : "");
     return (
       <View class="flex-1">
@@ -201,7 +201,7 @@ function constraintMenu(c: ConstraintInfo): MenuItem[] {
   const { schema, name: table } = object();
   const dialect = connectionKindOf(tab().connectionId);
   return [
-    ...(dialect === "oracle"
+    ...(dialect === "oracle" || dialect === "mssql"
       ? [{ label: c.enabled ? "停用约束" : "启用约束", onSelect: () => void run([constraintEnabledSql(schema, table, c.name, !c.enabled, dialect)], `约束 ${c.name} 已${c.enabled ? "停用" : "启用"}`) }]
       : []),
     ...(dialect !== "sqlite"
@@ -359,7 +359,7 @@ export function TriggersPane() {
   // In JSX: the details arrive after the pane is built.
   return <View class="flex-1">{withDetails((d) => {
     const dialect = connectionKindOf(tab().connectionId);
-    const canToggle = dialect === "oracle" || dialect === "postgres";
+    const canToggle = dialect === "oracle" || dialect === "postgres" || dialect === "mssql";
     const current = () => d.triggers[selected() ?? -1] ?? null;
     const toggle = (name: string, enabled: boolean) =>
       void run([triggerEnabledSql(object().schema, name, enabled, dialect, object().name)], `触发器 ${name} 已${enabled ? "启用" : "停用"}`);
@@ -496,7 +496,13 @@ export function InfoPane() {
                   <Button
                     label="收集统计信息"
                     variant="secondary"
-                    hint={dialect === "oracle" ? "DBMS_STATS.GATHER_TABLE_STATS，更新行数等统计" : "ANALYZE，更新查询优化器的表统计信息"}
+                    hint={
+                      dialect === "oracle"
+                        ? "DBMS_STATS.GATHER_TABLE_STATS，更新行数等统计"
+                        : dialect === "mssql"
+                          ? "UPDATE STATISTICS，更新查询优化器的表统计信息"
+                          : "ANALYZE，更新查询优化器的表统计信息"
+                    }
                     onPress={() => void run([gatherStatsSql(schema, name, dialect)], "统计信息已更新")}
                   />
                   <Button

@@ -151,6 +151,42 @@ export function buildStructureSearchSql(
       ].join("\n");
     }
 
+    case "mssql": {
+      const schemaCond = schemas.length
+        ? `s.name IN (${inList(schemas, "mssql")})`
+        : `s.name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest')`;
+      const like = `LIKE LOWER(${pat}) ESCAPE '!'`;
+      return [
+        `SELECT TOP (${cap}) * FROM (`,
+        `  SELECT CASE WHEN o.type = 'V' THEN 'view' ELSE 'table' END AS kind, s.name AS schema_name, o.name AS table_name, '' AS item_name, ISNULL(CAST(ep.value AS NVARCHAR(4000)), '') AS detail, '' AS extra`,
+        `  FROM sys.objects o`,
+        `  JOIN sys.schemas s ON s.schema_id = o.schema_id`,
+        `  LEFT JOIN sys.extended_properties ep ON ep.class = 1 AND ep.major_id = o.object_id AND ep.minor_id = 0 AND ep.name = 'MS_Description'`,
+        `  WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0 AND ${schemaCond} AND (LOWER(o.name) ${like} OR LOWER(ISNULL(CAST(ep.value AS NVARCHAR(4000)), '')) ${like})`,
+        "  UNION ALL",
+        `  SELECT 'column', s.name, o.name, c.name, ISNULL(CAST(ep.value AS NVARCHAR(4000)), ''), UPPER(t.name)`,
+        `  FROM sys.columns c`,
+        `  JOIN sys.objects o ON o.object_id = c.object_id`,
+        `  JOIN sys.schemas s ON s.schema_id = o.schema_id`,
+        `  JOIN sys.types t ON t.user_type_id = c.user_type_id`,
+        `  LEFT JOIN sys.extended_properties ep ON ep.class = 1 AND ep.major_id = c.object_id AND ep.minor_id = c.column_id AND ep.name = 'MS_Description'`,
+        `  WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0 AND ${schemaCond} AND (LOWER(c.name) ${like} OR LOWER(ISNULL(CAST(ep.value AS NVARCHAR(4000)), '')) ${like})`,
+        "  UNION ALL",
+        `  SELECT 'index', s.name, o.name, i.name, ISNULL(i.type_desc, ''), CASE WHEN i.is_unique = 1 THEN 'UNIQUE' ELSE 'NONUNIQUE' END`,
+        `  FROM sys.indexes i`,
+        `  JOIN sys.objects o ON o.object_id = i.object_id`,
+        `  JOIN sys.schemas s ON s.schema_id = o.schema_id`,
+        `  WHERE o.type = 'U' AND i.index_id > 0 AND i.name IS NOT NULL AND ${schemaCond} AND LOWER(i.name) ${like}`,
+        "  UNION ALL",
+        `  SELECT 'constraint', s.name, p.name, c.name, RTRIM(c.type), ''`,
+        `  FROM sys.objects c`,
+        `  JOIN sys.objects p ON p.object_id = c.parent_object_id`,
+        `  JOIN sys.schemas s ON s.schema_id = p.schema_id`,
+        `  WHERE c.type IN ('PK', 'UQ', 'F', 'C') AND ${schemaCond} AND LOWER(c.name) ${like}`,
+        `) AS hits`,
+      ].join("\n");
+    }
+
     case "sqlite": {
       const schema = schemas[0] || "main";
       const schemaLit = quoteSqlString(schema, "sqlite");
@@ -240,6 +276,7 @@ function predicateForColumn(
     const pat = likeLiteral(keyword, dialect);
     if (dialect === "oracle") return `TO_CHAR(${qCol}) LIKE ${pat} ESCAPE '!'`;
     if (dialect === "mysql") return `CAST(${qCol} AS CHAR) LIKE ${pat} ESCAPE '!'`;
+    if (dialect === "mssql") return `CAST(${qCol} AS NVARCHAR(MAX)) LIKE ${pat} ESCAPE '!'`;
     return `CAST(${qCol} AS TEXT) LIKE ${pat} ESCAPE '!'`;
   }
 
@@ -255,6 +292,7 @@ function predicateForColumn(
     const pat = likeLiteral(keyword, dialect);
     if (dialect === "oracle") return `TO_CHAR(${qCol}, 'YYYY-MM-DD HH24:MI:SS') LIKE ${pat} ESCAPE '!'`;
     if (dialect === "mysql") return `CAST(${qCol} AS CHAR) LIKE ${pat} ESCAPE '!'`;
+    if (dialect === "mssql") return `CONVERT(NVARCHAR(30), ${qCol}, 120) LIKE ${pat} ESCAPE '!'`;
     return `CAST(${qCol} AS TEXT) LIKE ${pat} ESCAPE '!'`;
   }
 
@@ -265,6 +303,9 @@ function predicateForColumn(
     }
     if (dialect === "postgres") {
       return `CAST(${qCol} AS TEXT) = ${quoteSqlString(keyword, "postgres")}`;
+    }
+    if (dialect === "mssql") {
+      return `CAST(${qCol} AS NVARCHAR(MAX)) = ${quoteSqlString(keyword, "mssql")}`;
     }
     return `${qCol} = ${quoteSqlString(keyword, dialect)}`;
   }
@@ -278,6 +319,9 @@ function predicateForColumn(
   }
   if (dialect === "mysql") {
     return `LOWER(CAST(${qCol} AS CHAR)) LIKE LOWER(${pat}) ESCAPE '!'`;
+  }
+  if (dialect === "mssql") {
+    return `LOWER(CAST(${qCol} AS NVARCHAR(MAX))) LIKE LOWER(${pat}) ESCAPE '!'`;
   }
   return `LOWER(CAST(${qCol} AS TEXT)) LIKE LOWER(${pat}) ESCAPE '!'`;
 }
@@ -318,7 +362,12 @@ export function buildTableDataSearchSql(
   const colList = searchedColumns.map((c) => quoteIdentifier(c.name, dialect)).join(", ");
   const target = qualifyTable(schema, table, dialect);
   const inner = `SELECT ${colList} FROM ${target} WHERE ${whereClause}`;
-  const sql = dialect === "oracle" ? `SELECT * FROM (${inner}) WHERE ROWNUM <= ${cap}` : `${inner} LIMIT ${cap}`;
+  const sql =
+    dialect === "oracle"
+      ? `SELECT * FROM (${inner}) WHERE ROWNUM <= ${cap}`
+      : dialect === "mssql"
+        ? `SELECT TOP (${cap}) ${colList} FROM ${target} WHERE ${whereClause}`
+        : `${inner} LIMIT ${cap}`;
   return { sql, searchedColumns, whereClause };
 }
 

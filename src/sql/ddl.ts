@@ -85,12 +85,35 @@ export const SQLITE_TYPES: OracleTypeSpec[] = [
   { name: "BLOB", group: "二进制" },
 ];
 
+export const MSSQL_TYPES: OracleTypeSpec[] = [
+  { name: "NVARCHAR", group: "字符", size: "length", maxLength: 4000, defaultLength: "100" },
+  { name: "VARCHAR", group: "字符", size: "length", maxLength: 8000, defaultLength: "100" },
+  { name: "NCHAR", group: "字符", size: "length", maxLength: 4000, defaultLength: "1" },
+  { name: "CHAR", group: "字符", size: "length", maxLength: 8000, defaultLength: "1" },
+  { name: "NVARCHAR(MAX)", group: "字符" },
+  { name: "INT", group: "数值" },
+  { name: "BIGINT", group: "数值" },
+  { name: "SMALLINT", group: "数值" },
+  { name: "TINYINT", group: "数值" },
+  { name: "DECIMAL", group: "数值", size: "precision" },
+  { name: "FLOAT", group: "数值" },
+  { name: "MONEY", group: "数值" },
+  { name: "BIT", group: "布尔" },
+  { name: "DATE", group: "日期时间" },
+  { name: "DATETIME2", group: "日期时间", size: "fraction" },
+  { name: "DATETIMEOFFSET", group: "日期时间", size: "fraction" },
+  { name: "UNIQUEIDENTIFIER", group: "其他" },
+  { name: "VARBINARY", group: "二进制", size: "length", maxLength: 8000, defaultLength: "255" },
+];
+
 export function typesFor(dialect: DatabaseKind = "oracle"): OracleTypeSpec[] {
   switch (dialect) {
     case "postgres":
       return POSTGRES_TYPES;
     case "mysql":
       return MYSQL_TYPES;
+    case "mssql":
+      return MSSQL_TYPES;
     case "sqlite":
       return SQLITE_TYPES;
     default:
@@ -148,6 +171,7 @@ export function quoteIdentifier(name: string, kind: DatabaseKind = "oracle"): st
   if (kind === "oracle") return identifier(name);
   const trimmed = name.trim();
   if (kind === "mysql") return `\`${trimmed.replace(/`/g, "``")}\``;
+  if (kind === "mssql") return `[${trimmed.replace(/]/g, "]]")}]`;
   return `"${trimmed.replace(/"/g, '""')}"`;
 }
 
@@ -189,6 +213,9 @@ export function columnDefinition(draft: ColumnDraft, dialect: DatabaseKind = "or
 export function addColumnSql(schema: string, table: string, drafts: ColumnDraft[], dialect: DatabaseKind = "oracle"): string {
   if (!drafts.length) return "";
   const target = qualifyTable(schema, table, dialect);
+  if (dialect === "mssql") {
+    return drafts.map((d) => `ALTER TABLE ${target} ADD ${columnDefinition(d, dialect)};`).join("\n");
+  }
   if (dialect !== "oracle") {
     return drafts.map((d) => `ALTER TABLE ${target} ADD COLUMN ${columnDefinition(d, dialect)};`).join("\n");
   }
@@ -236,6 +263,21 @@ export function createTableStatements(
         statements.push(`COMMENT ON COLUMN ${target}.${quoteIdentifier(c.name, dialect)} IS ${quoteSqlString(colComment, dialect)};`);
       }
     }
+  } else if (dialect === "mssql") {
+    const schemaName = schema.trim() || "dbo";
+    if (comment) {
+      statements.push(
+        `EXEC sp_addextendedproperty N'MS_Description', N'${comment.replace(/'/g, "''")}', N'SCHEMA', N'${schemaName.replace(/'/g, "''")}', N'TABLE', N'${table.trim().replace(/'/g, "''")}';`,
+      );
+    }
+    for (const c of columns) {
+      const colComment = c.comment?.trim();
+      if (colComment) {
+        statements.push(
+          `EXEC sp_addextendedproperty N'MS_Description', N'${colComment.replace(/'/g, "''")}', N'SCHEMA', N'${schemaName.replace(/'/g, "''")}', N'TABLE', N'${table.trim().replace(/'/g, "''")}', N'COLUMN', N'${c.name.trim().replace(/'/g, "''")}';`,
+        );
+      }
+    }
   }
   return statements;
 }
@@ -281,15 +323,15 @@ export function validateDraft(draft: ColumnDraft, existingNames: string[], diale
       errors.precision = `精度应为 1–${maxPrecision}`;
     }
     if (scale) {
-      const minScale = dialect === "mysql" ? 0 : -84;
-      const maxScale = dialect === "mysql" ? Math.min(30, Number(precision) || 30) : 127;
+      const minScale = dialect === "mysql" || dialect === "mssql" ? 0 : -84;
+      const maxScale = dialect === "mysql" ? Math.min(30, Number(precision) || 30) : dialect === "mssql" ? Math.min(38, Number(precision) || 38) : 127;
       if (!precision) errors.scale = "填写小数位前请先填写精度";
       else if (!isInt(scale) || Number(scale) < minScale || Number(scale) > maxScale) errors.scale = `小数位应为 ${minScale}–${maxScale}`;
     }
   }
   if (spec.size === "fraction") {
     const precision = draft.precision.trim();
-    const maxFraction = dialect === "oracle" ? 9 : 6;
+    const maxFraction = dialect === "oracle" ? 9 : dialect === "mssql" ? 7 : 6;
     if (precision && (!isInt(precision) || Number(precision) < 0 || Number(precision) > maxFraction)) {
       errors.precision = `秒精度应为 0–${maxFraction}`;
     }
@@ -350,6 +392,9 @@ export function changeSql(schema: string, table: string, change: StructureChange
       const add = `ALTER TABLE ${target} ADD (${columnDefinition(change.column, dialect)});`;
       return change.column.comment?.trim() ? [add, comment(change.column)] : [add];
     }
+    if (dialect === "mssql") {
+      return [`ALTER TABLE ${target} ADD ${columnDefinition(change.column, dialect)};`];
+    }
     const add = `ALTER TABLE ${target} ADD COLUMN ${columnDefinition(change.column, dialect)};`;
     return dialect === "postgres" && change.column.comment?.trim() ? [add, comment(change.column)] : [add];
   }
@@ -394,6 +439,17 @@ export function changeSql(schema: string, table: string, change: StructureChange
       statements.push(`ALTER TABLE ${target} CHANGE COLUMN ${oldCol} ${columnDefinition(change.column, dialect)};`);
     } else if (parts.type || parts.defaultValue || parts.nullable || parts.comment) {
       statements.push(`ALTER TABLE ${target} MODIFY COLUMN ${columnDefinition(change.column, dialect)};`);
+    }
+    return statements;
+  }
+
+  if (dialect === "mssql") {
+    if (parts.rename) {
+      const fullCol = `${schema.trim() ? `${schema.trim()}.` : ""}${table.trim()}.${change.original.name}`;
+      statements.push(`EXEC sp_rename ${quoteSqlString(fullCol, "mssql")}, ${quoteSqlString(change.column.name.trim(), "mssql")}, 'COLUMN';`);
+    }
+    if (parts.type || parts.nullable) {
+      statements.push(`ALTER TABLE ${target} ALTER COLUMN ${newCol} ${columnType(change.column, dialect)} ${change.column.nullable ? "NULL" : "NOT NULL"};`);
     }
     return statements;
   }

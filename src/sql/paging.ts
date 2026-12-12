@@ -34,7 +34,7 @@ export function pageable(sql: string): boolean {
     }
     if (depth > 0 || (tokens[k].kind !== "keyword" && tokens[k].kind !== "identifier")) continue;
     const next = tokens[k + 1] ? text.slice(tokens[k + 1].start, tokens[k + 1].end).toUpperCase() : "";
-    if (word === "LIMIT") return false;
+    if (word === "LIMIT" || word === "TOP") return false;
     if (word === "FETCH" && (next === "FIRST" || next === "NEXT")) return false;
     if (word === "OFFSET" && tokens[k + 2] && /^ROWS?$/i.test(text.slice(tokens[k + 2].start, tokens[k + 2].end))) return false;
     if (word === "FOR" && (next === "UPDATE" || next === "SHARE" || next === "NO" || next === "KEY")) return false;
@@ -42,16 +42,45 @@ export function pageable(sql: string): boolean {
   return true;
 }
 
+/** Finds the byte offset of a top-level `ORDER BY` clause (outside parens/strings/comments), or -1. */
+function topLevelOrderByIndex(text: string): number {
+  const tokens = tokenize(text).filter((t) => t.kind !== "comment");
+  let depth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const w = text.slice(tokens[i].start, tokens[i].end).toUpperCase();
+    if (w === "(") depth++;
+    else if (w === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && w === "ORDER") {
+      const next = tokens[i + 1] ? text.slice(tokens[i + 1].start, tokens[i + 1].end).toUpperCase() : "";
+      if (next === "BY") return tokens[i].start;
+    }
+  }
+  return -1;
+}
+
 export function pageSql(sql: string, index: number, size: number, dialect: DatabaseKind = "oracle"): string {
   const safeIndex = Math.max(0, Math.trunc(index));
   const safeSize = Math.max(1, Math.trunc(size));
+  const text = body(sql);
   if (dialect === "oracle") {
-    return `${body(sql)}\nOFFSET ${safeIndex * safeSize} ROWS FETCH NEXT ${safeSize + 1} ROWS ONLY`;
+    return `${text}\nOFFSET ${safeIndex * safeSize} ROWS FETCH NEXT ${safeSize + 1} ROWS ONLY`;
   }
-  return `${body(sql)}\nLIMIT ${safeSize + 1} OFFSET ${safeIndex * safeSize}`;
+  if (dialect === "mssql") {
+    // T-SQL OFFSET/FETCH requires an ORDER BY clause.
+    const orderClause = topLevelOrderByIndex(text) >= 0 ? "" : "\nORDER BY (SELECT NULL)";
+    return `${text}${orderClause}\nOFFSET ${safeIndex * safeSize} ROWS FETCH NEXT ${safeSize + 1} ROWS ONLY`;
+  }
+  return `${text}\nLIMIT ${safeSize + 1} OFFSET ${safeIndex * safeSize}`;
 }
 
 export function countSql(sql: string, dialect: DatabaseKind = "oracle"): string {
-  if (dialect === "oracle") return `SELECT COUNT(*) FROM (\n${body(sql)}\n)`;
-  return `SELECT COUNT(*) FROM (\n${body(sql)}\n) AS _docklet_count`;
+  const text = body(sql);
+  if (dialect === "oracle") return `SELECT COUNT(*) FROM (\n${text}\n)`;
+  if (dialect === "mssql") {
+    // SQL Server forbids ORDER BY inside a derived table without TOP/OFFSET.
+    const orderIdx = topLevelOrderByIndex(text);
+    const inner = orderIdx >= 0 ? text.slice(0, orderIdx).trimEnd() : text;
+    return `SELECT COUNT(*) FROM (\n${inner}\n) AS _docklet_count`;
+  }
+  return `SELECT COUNT(*) FROM (\n${text}\n) AS _docklet_count`;
 }

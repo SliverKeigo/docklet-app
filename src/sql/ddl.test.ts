@@ -109,4 +109,16 @@ test("createTableStatements builds dialect-accurate CREATE TABLE and comments", 
   expect(createTableStatements("app", "articles", myCols, "文章表", "mysql")).toEqual([
     "CREATE TABLE `app`.`articles` (\n  `id` BIGINT NOT NULL COMMENT '主键',\n  PRIMARY KEY (`id`)\n) COMMENT = '文章表';",
   ]);
+  const msCols = [
+    { ...emptyDraft("mssql"), name: "id", type: "BIGINT", nullable: false, primaryKey: true, comment: "主键" },
+    { ...emptyDraft("mssql"), name: "title", type: "NVARCHAR", length: "120", nullable: false, primaryKey: false, comment: "" },
+  ];
+  expect(createTableStatements("dbo", "articles", msCols, "文章表", "mssql")).toEqual([
+    "CREATE TABLE [dbo].[articles] (\n  [id] BIGINT NOT NULL,\n  [title] NVARCHAR(120) NOT NULL,\n  PRIMARY KEY ([id])\n);",
+    "EXEC sp_addextendedproperty N'MS_Description', N'文章表', N'SCHEMA', N'dbo', N'TABLE', N'articles';",
+    "EXEC sp_addextendedproperty N'MS_Description', N'主键', N'SCHEMA', N'dbo', N'TABLE', N'articles', N'COLUMN', N'id';",
+  ]);
+  expect(
+    changeSql("dbo", "articles", { kind: "add", column: { ...emptyDraft("mssql"), name: "note", type: "NVARCHAR", length: "200" } }, "mssql"),
+  ).toEqual(["ALTER TABLE [dbo].[articles] ADD [note] NVARCHAR(200);"]);
 });

@@ -24,6 +24,7 @@ function literalOf(value: Value, kind: ReturnType<typeof columnKind>, dialect: D
       const hex = bytesToHex(value.value);
       if (dialect === "oracle") return `HEXTORAW('${hex}')`;
       if (dialect === "postgres") return `decode('${hex}', 'hex')`;
+      if (dialect === "mssql") return `0x${hex}`;
       return `X'${hex}'`;
     }
     case "text": {
@@ -113,6 +114,7 @@ export function orderByReferences(tables: string[], references: Record<string, s
 export function batchSql(schema: string, table: string, offset: number, size: number, dialect: DatabaseKind = "oracle"): string {
   const target = qualifyTable(schema, table, dialect);
   if (dialect === "oracle") return `SELECT * FROM ${target} ORDER BY ROWID OFFSET ${offset} ROWS FETCH NEXT ${size} ROWS ONLY`;
+  if (dialect === "mssql") return `SELECT * FROM ${target} ORDER BY (SELECT NULL) OFFSET ${offset} ROWS FETCH NEXT ${size} ROWS ONLY`;
   return `SELECT * FROM ${target} LIMIT ${size} OFFSET ${offset}`;
 }
 

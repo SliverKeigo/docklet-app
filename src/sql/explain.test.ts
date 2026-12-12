@@ -14,6 +14,12 @@ test("explainSteps generates dialect-accurate execution plan queries", () => {
   expect(explainSteps("SELECT * FROM users;", "mysql", true)).toEqual([
     { sql: "EXPLAIN ANALYZE\nSELECT * FROM users", allowMutation: true },
   ]);
+  expect(explainSteps("SELECT * FROM dbo.users;", "mssql", false)).toEqual([
+    { sql: "EXPLAIN\nSELECT * FROM dbo.users", allowMutation: false },
+  ]);
+  expect(explainSteps("SELECT * FROM dbo.users;", "mssql", true)).toEqual([
+    { sql: "EXPLAIN ANALYZE\nSELECT * FROM dbo.users", allowMutation: true },
+  ]);
   expect(explainSteps("SELECT * FROM users;", "sqlite", false)).toEqual([
     { sql: "EXPLAIN QUERY PLAN\nSELECT * FROM users", allowMutation: false },
   ]);
@@ -23,6 +29,7 @@ test("explainSteps generates dialect-accurate execution plan queries", () => {
   ]);
   expect(supportsExplainAnalyze("postgres")).toBe(true);
   expect(supportsExplainAnalyze("mysql")).toBe(true);
+  expect(supportsExplainAnalyze("mssql")).toBe(true);
   expect(supportsExplainAnalyze("sqlite")).toBe(false);
   expect(supportsExplainAnalyze("oracle")).toBe(false);
 });

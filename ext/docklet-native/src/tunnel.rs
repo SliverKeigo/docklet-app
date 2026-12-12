@@ -80,6 +80,17 @@ pub fn rewrite_config(config: &ConnectionConfig, local_port: u16) -> Option<(Str
                 ssl_mode: *ssl_mode,
             },
         )),
+        ConnectionConfig::Mssql { host, port, database, user, ssl_mode } => Some((
+            host.clone(),
+            *port,
+            ConnectionConfig::Mssql {
+                host: "127.0.0.1".into(),
+                port: local_port,
+                database: database.clone(),
+                user: user.clone(),
+                ssl_mode: *ssl_mode,
+            },
+        )),
         ConnectionConfig::Sqlite { .. } => None,
     }
 }

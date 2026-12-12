@@ -34,7 +34,7 @@ function makeRng(seed: number) {
   return { next, int, pick, bool };
 }
 
-const DIALECTS: readonly DatabaseKind[] = ["oracle", "postgres", "mysql", "sqlite"];
+const DIALECTS: readonly DatabaseKind[] = ["oracle", "postgres", "mysql", "mssql", "sqlite"];
 
 const ADVERSARIAL_FRAGMENTS = [
   "'", "''", "\\", "\\'", "\\\\", "\"", "\"\"", "`", "``", ";", "--", "/*", "*/",

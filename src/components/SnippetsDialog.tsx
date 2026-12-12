@@ -18,6 +18,7 @@ const DIALECT_OPTIONS = [
   { value: "oracle", title: KIND_LABELS.oracle },
   { value: "postgres", title: KIND_LABELS.postgres },
   { value: "mysql", title: KIND_LABELS.mysql },
+  { value: "mssql", title: KIND_LABELS.mssql },
   { value: "sqlite", title: KIND_LABELS.sqlite },
 ];
 

@@ -24,7 +24,7 @@ function initialIdColumn(dialect: DatabaseKind): CreateColumnDraft {
   if (dialect === "oracle") {
     return { name: "ID", type: "NUMBER", length: "", precision: "20", scale: "", nullable: false, defaultValue: "", comment: "", primaryKey: true };
   }
-  if (dialect === "postgres" || dialect === "mysql") {
+  if (dialect === "postgres" || dialect === "mysql" || dialect === "mssql") {
     return { name: "id", type: "BIGINT", length: "", precision: "", scale: "", nullable: false, defaultValue: "", comment: "", primaryKey: true };
   }
   return { name: "id", type: "INTEGER", length: "", precision: "", scale: "", nullable: false, defaultValue: "", comment: "", primaryKey: true };

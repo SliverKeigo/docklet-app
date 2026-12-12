@@ -23,6 +23,7 @@ const DEFAULT_PORT: Record<Exclude<DatabaseKind, "sqlite">, number> = {
   oracle: 1521,
   postgres: 5432,
   mysql: 3306,
+  mssql: 1433,
 };
 
 function decode(raw: string): string {
@@ -53,9 +54,9 @@ function parseSslMode(params: Record<string, string>, fallback?: SslMode): SslMo
   if (mode === "require" || mode === "required" || mode === "verify-ca" || mode === "verify-full" || mode === "verify_ca" || mode === "verify_identity" || mode === "true" || mode === "skip-verify") {
     return "require";
   }
-  const flag = (params["ssl"] ?? params["usessl"] ?? "").toLowerCase();
-  if (flag === "true" || flag === "1" || flag === "yes") return "require";
-  if (flag === "false" || flag === "0" || flag === "no") return "disable";
+  const flag = (params["ssl"] ?? params["usessl"] ?? params["encrypt"] ?? "").toLowerCase();
+  if (flag === "true" || flag === "1" || flag === "yes" || flag === "strict" || flag === "mandatory") return "require";
+  if (flag === "false" || flag === "0" || flag === "no" || flag === "disable" || flag === "optional") return "disable";
   return fallback;
 }
 
@@ -179,12 +180,46 @@ function parseJdbcOracle(raw: string): ParseUriResult {
   return { ok: false, error: "暂不支持此 Oracle JDBC 格式，请使用 @//host:1521/service 或 @host:1521:sid" };
 }
 
-/** Parses a database connection URI (`postgres://`, `mysql://`, `oracle://`, `sqlite://`, or `jdbc:...`). */
+function parseJdbcSqlServer(raw: string): ParseUriResult {
+  // Forms: jdbc:sqlserver://host:1433;databaseName=app;user=sa;password=secret;encrypt=true
+  const body = raw.replace(/^jdbc:sqlserver:\/\//i, "");
+  const parts = body.split(";");
+  const hostSpec = (parts[0] ?? "").trim();
+  const params: Record<string, string> = {};
+  for (const part of parts.slice(1)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) continue;
+    const k = decode(trimmed.slice(0, eq)).trim().toLowerCase();
+    const v = decode(trimmed.slice(eq + 1)).trim();
+    if (k) params[k] = v;
+  }
+  const auth = parseAuthority(hostSpec);
+  if ("error" in auth) return { ok: false, error: auth.error };
+  const instance = params["instancename"];
+  const host = instance && !auth.host.includes("\\") ? `${auth.host}\\${instance}` : auth.host;
+  return {
+    ok: true,
+    value: {
+      kind: "mssql",
+      host,
+      port: auth.port ?? DEFAULT_PORT.mssql,
+      user: auth.user || params["user"] || params["username"] || undefined,
+      password: auth.password !== undefined ? auth.password : params["password"],
+      database: params["databasename"] || params["database"] || "master",
+      sslMode: parseSslMode(params),
+    },
+  };
+}
+
+/** Parses a database connection URI (`postgres://`, `mysql://`, `oracle://`, `mssql://`, `sqlserver://`, `sqlite://`, or `jdbc:...`). */
 export function parseConnectionUri(input: string): ParseUriResult {
   const raw = input.trim();
   if (!raw) return { ok: false, error: "请粘贴连接 URI" };
 
   if (/^jdbc:oracle:/i.test(raw)) return parseJdbcOracle(raw);
+  if (/^jdbc:sqlserver:\/\//i.test(raw)) return parseJdbcSqlServer(raw);
 
   // Normalize JDBC prefix for sqlite / postgres / mysql.
   if (/^jdbc:sqlite:/i.test(raw)) {
@@ -200,7 +235,7 @@ export function parseConnectionUri(input: string): ParseUriResult {
   const normalized = raw.replace(/^jdbc:/i, "");
   const schemeMatch = normalized.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
   if (!schemeMatch) {
-    return { ok: false, error: "缺少协议前缀，支持 postgres://、mysql://、oracle://、sqlite:// 或 jdbc:..." };
+    return { ok: false, error: "缺少协议前缀，支持 postgres://、mysql://、oracle://、mssql://、sqlserver://、sqlite:// 或 jdbc:..." };
   }
 
   const scheme = schemeMatch[1].toLowerCase();
@@ -224,7 +259,8 @@ export function parseConnectionUri(input: string): ParseUriResult {
   if (scheme === "postgres" || scheme === "postgresql" || scheme === "pg") kind = "postgres";
   else if (scheme === "mysql" || scheme === "mysql2" || scheme === "mariadb") kind = "mysql";
   else if (scheme === "oracle" || scheme === "oracle+thin" || scheme === "oracledb") kind = "oracle";
-  else return { ok: false, error: `不支持的数据库协议「${scheme}://」，支持 postgres、mysql、oracle、sqlite` };
+  else if (scheme === "mssql" || scheme === "sqlserver") kind = "mssql";
+  else return { ok: false, error: `不支持的数据库协议「${scheme}://」，支持 postgres、mysql、oracle、mssql、sqlite` };
 
   const slashIdx = authorityAndPath.indexOf("/");
   const authority = slashIdx === -1 ? authorityAndPath : authorityAndPath.slice(0, slashIdx);
@@ -256,7 +292,7 @@ export function parseConnectionUri(input: string): ParseUriResult {
     };
   }
 
-  const database = pathRaw || params["database"] || (kind === "postgres" ? "postgres" : "");
+  const database = pathRaw || params["database"] || params["databasename"] || (kind === "postgres" ? "postgres" : kind === "mssql" ? "master" : "");
   return {
     ok: true,
     value: {

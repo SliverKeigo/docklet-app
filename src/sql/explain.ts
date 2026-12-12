@@ -17,7 +17,7 @@ function stripTrailingSemicolon(sql: string): string {
 }
 
 export function supportsExplainAnalyze(dialect: DatabaseKind): boolean {
-  return dialect === "postgres" || dialect === "mysql";
+  return dialect === "postgres" || dialect === "mysql" || dialect === "mssql";
 }
 
 /** Builds the statement(s) that return the execution plan for `sql`. */
@@ -33,6 +33,7 @@ export function explainSteps(sql: string, dialect: DatabaseKind = "oracle", anal
         },
       ];
     case "mysql":
+    case "mssql":
       return [
         {
           sql: analyze ? `EXPLAIN ANALYZE\n${body}` : `EXPLAIN\n${body}`,

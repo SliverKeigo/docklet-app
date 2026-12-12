@@ -18,4 +18,16 @@ test("a page asks for one row more than it shows", () => {
   expect(pageSql("select * from t;", 1, 50, "mysql")).toBe("select * from t\nLIMIT 51 OFFSET 50");
   expect(pageSql("select * from t;", 0, 20, "sqlite")).toBe("select * from t\nLIMIT 21 OFFSET 0");
   expect(countSql("select * from t;", "postgres")).toBe("SELECT COUNT(*) FROM (\nselect * from t\n) AS _docklet_count");
+
+  // SQL Server requires ORDER BY before OFFSET/FETCH and forbids ORDER BY inside COUNT subquery.
+  expect(pageable("SELECT TOP 10 * FROM dbo.users")).toBe(false);
+  expect(pageSql("SELECT * FROM dbo.users;", 1, 50, "mssql")).toBe(
+    "SELECT * FROM dbo.users\nORDER BY (SELECT NULL)\nOFFSET 50 ROWS FETCH NEXT 51 ROWS ONLY",
+  );
+  expect(pageSql("SELECT * FROM dbo.users ORDER BY id DESC;", 1, 50, "mssql")).toBe(
+    "SELECT * FROM dbo.users ORDER BY id DESC\nOFFSET 50 ROWS FETCH NEXT 51 ROWS ONLY",
+  );
+  expect(countSql("SELECT * FROM dbo.users ORDER BY id DESC;", "mssql")).toBe(
+    "SELECT COUNT(*) FROM (\nSELECT * FROM dbo.users\n) AS _docklet_count",
+  );
 });

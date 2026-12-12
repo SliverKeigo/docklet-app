@@ -30,7 +30,7 @@ export function createIndexSql(schema: string, table: string, draft: IndexDraft,
   const keys = draft.columns
     .map((c) => `${c.expression ? c.name : quoteIdentifier(c.name, dialect)}${c.descending ? " DESC" : ""}`)
     .join(", ");
-  if (dialect === "postgres" || dialect === "mysql") {
+  if (dialect === "postgres" || dialect === "mysql" || dialect === "mssql") {
     return `CREATE ${kind}INDEX ${quoteIdentifier(draft.name, dialect)} ON ${qualified(schema, table, dialect)} (${keys});`;
   }
   if (dialect === "sqlite") {
@@ -40,15 +40,18 @@ export function createIndexSql(schema: string, table: string, draft: IndexDraft,
 }
 
 export const dropIndexSql = (schema: string, name: string, dialect: DatabaseKind = "oracle", table?: string) =>
-  dialect === "mysql" && table
+  (dialect === "mysql" || dialect === "mssql") && table
     ? `DROP INDEX ${quoteIdentifier(name, dialect)} ON ${qualified(schema, table, dialect)};`
     : `DROP INDEX ${qualified(schema, name, dialect)};`;
 
-export const rebuildIndexSql = (schema: string, name: string, dialect: DatabaseKind = "oracle") => {
+export const rebuildIndexSql = (schema: string, name: string, dialect: DatabaseKind = "oracle", table?: string) => {
   if (dialect === "postgres" || dialect === "sqlite") {
     return dialect === "postgres"
       ? `REINDEX INDEX ${qualified(schema, name, dialect)};`
       : `REINDEX ${qualified(schema, name, dialect)};`;
+  }
+  if (dialect === "mssql" && table) {
+    return `ALTER INDEX ${quoteIdentifier(name, dialect)} ON ${qualified(schema, table, dialect)} REBUILD;`;
   }
   return `ALTER INDEX ${qualified(schema, name, dialect)} REBUILD;`;
 };
@@ -119,22 +122,38 @@ export const dropConstraintSql = (schema: string, table: string, name: string, d
 };
 
 export const constraintEnabledSql = (schema: string, table: string, name: string, enabled: boolean, dialect: DatabaseKind = "oracle") =>
-  `ALTER TABLE ${qualified(schema, table, dialect)} ${enabled ? "ENABLE" : "DISABLE"} CONSTRAINT ${quoteIdentifier(name, dialect)};`;
+  dialect === "mssql"
+    ? `ALTER TABLE ${qualified(schema, table, dialect)} ${enabled ? "WITH CHECK CHECK" : "NOCHECK"} CONSTRAINT ${quoteIdentifier(name, dialect)};`
+    : `ALTER TABLE ${qualified(schema, table, dialect)} ${enabled ? "ENABLE" : "DISABLE"} CONSTRAINT ${quoteIdentifier(name, dialect)};`;
 
 export const triggerEnabledSql = (schema: string, name: string, enabled: boolean, dialect: DatabaseKind = "oracle", table?: string) =>
   dialect === "postgres" && table
     ? `ALTER TABLE ${qualified(schema, table, dialect)} ${enabled ? "ENABLE" : "DISABLE"} TRIGGER ${quoteIdentifier(name, dialect)};`
-    : `ALTER TRIGGER ${qualified(schema, name, dialect)} ${enabled ? "ENABLE" : "DISABLE"};`;
+    : dialect === "mssql" && table
+      ? `${enabled ? "ENABLE" : "DISABLE"} TRIGGER ${qualified(schema, name, dialect)} ON ${qualified(schema, table, dialect)};`
+      : `ALTER TRIGGER ${qualified(schema, name, dialect)} ${enabled ? "ENABLE" : "DISABLE"};`;
 
 export const dropTriggerSql = (schema: string, name: string, dialect: DatabaseKind = "oracle", table?: string) =>
   dialect === "postgres" && table
     ? `DROP TRIGGER ${quoteIdentifier(name, dialect)} ON ${qualified(schema, table, dialect)};`
     : `DROP TRIGGER ${qualified(schema, name, dialect)};`;
 
-export const tableCommentSql = (schema: string, table: string, comment: string, dialect: DatabaseKind = "oracle") =>
-  dialect === "mysql"
-    ? `ALTER TABLE ${qualified(schema, table, dialect)} COMMENT = ${literal(comment.trim(), dialect)};`
-    : `COMMENT ON TABLE ${qualified(schema, table, dialect)} IS ${literal(comment.trim(), dialect)};`;
+export const tableCommentSql = (schema: string, table: string, comment: string, dialect: DatabaseKind = "oracle") => {
+  if (dialect === "mysql") {
+    return `ALTER TABLE ${qualified(schema, table, dialect)} COMMENT = ${literal(comment.trim(), dialect)};`;
+  }
+  if (dialect === "mssql") {
+    const s = (schema.trim() || "dbo").replace(/'/g, "''");
+    const t = table.trim().replace(/'/g, "''");
+    const c = comment.trim().replace(/'/g, "''");
+    return (
+      `IF EXISTS (SELECT 1 FROM fn_listextendedproperty(N'MS_Description', N'SCHEMA', N'${s}', N'TABLE', N'${t}', NULL, NULL)) ` +
+      `EXEC sp_updateextendedproperty N'MS_Description', N'${c}', N'SCHEMA', N'${s}', N'TABLE', N'${t}' ` +
+      `ELSE EXEC sp_addextendedproperty N'MS_Description', N'${c}', N'SCHEMA', N'${s}', N'TABLE', N'${t}';`
+    );
+  }
+  return `COMMENT ON TABLE ${qualified(schema, table, dialect)} IS ${literal(comment.trim(), dialect)};`;
+};
 
 export const columnCommentSql = (schema: string, table: string, column: string, comment: string, dialect: DatabaseKind = "oracle") =>
   `COMMENT ON COLUMN ${qualified(schema, table, dialect)}.${quoteIdentifier(column, dialect)} IS ${literal(comment.trim(), dialect)};`;
@@ -142,7 +161,9 @@ export const columnCommentSql = (schema: string, table: string, column: string, 
 export const renameTableSql = (schema: string, table: string, to: string, dialect: DatabaseKind = "oracle") =>
   dialect === "mysql"
     ? `RENAME TABLE ${qualified(schema, table, dialect)} TO ${qualified(schema, to, dialect)};`
-    : `ALTER TABLE ${qualified(schema, table, dialect)} RENAME TO ${quoteIdentifier(to, dialect)};`;
+    : dialect === "mssql"
+      ? `EXEC sp_rename ${literal(`${schema.trim() ? `${schema.trim()}.` : ""}${table.trim()}`, "mssql")}, ${literal(to.trim(), "mssql")};`
+      : `ALTER TABLE ${qualified(schema, table, dialect)} RENAME TO ${quoteIdentifier(to, dialect)};`;
 
 export const truncateTableSql = (schema: string, table: string, dialect: DatabaseKind = "oracle") =>
   dialect === "sqlite"
@@ -155,6 +176,7 @@ export const dropTableSql = (schema: string, table: string, view: boolean, diale
 export const gatherStatsSql = (schema: string, table: string, dialect: DatabaseKind = "oracle") => {
   if (dialect === "postgres" || dialect === "sqlite") return `ANALYZE ${qualified(schema, table, dialect)};`;
   if (dialect === "mysql") return `ANALYZE TABLE ${qualified(schema, table, dialect)};`;
+  if (dialect === "mssql") return `UPDATE STATISTICS ${qualified(schema, table, dialect)};`;
   return `BEGIN DBMS_STATS.GATHER_TABLE_STATS(ownname => ${literal(storedName(schema))}, tabname => ${literal(storedName(table))}); END;`;
 };
 

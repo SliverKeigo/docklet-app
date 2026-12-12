@@ -46,8 +46,8 @@ export function needsValue(op: FilterOp): boolean {
 export type ColumnKind = "number" | "date" | "text";
 
 export function columnKind(dataType: string): ColumnKind {
-  if (/^(NUMBER|INT|INTEGER|BIGINT|SMALLINT|TINYINT|MEDIUMINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC|BINARY_|SERIAL|BIGSERIAL)/i.test(dataType)) return "number";
-  if (/^(DATE|DATETIME|TIMESTAMP)/i.test(dataType)) return "date";
+  if (/^(NUMBER|INT|INTEGER|BIGINT|SMALLINT|TINYINT|MEDIUMINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC|MONEY|SMALLMONEY|BINARY_|SERIAL|BIGSERIAL)/i.test(dataType)) return "number";
+  if (/^(DATE|DATETIME|SMALLDATETIME|DATETIMEOFFSET|TIMESTAMP|TIME)/i.test(dataType)) return "date";
   return "text";
 }
 
@@ -118,7 +118,14 @@ export function buildSelectSql(
   if (paged) {
     const offset = Math.max(0, Math.trunc(query.page)) * Math.max(1, Math.trunc(query.pageSize));
     const limit = Math.max(1, Math.trunc(query.pageSize)) + Math.max(0, Math.trunc(extra));
-    lines.push(dialect === "oracle" ? `OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY` : `LIMIT ${limit} OFFSET ${offset}`);
+    if (dialect === "mssql") {
+      if (!query.sort) lines.push("ORDER BY (SELECT NULL)");
+      lines.push(`OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`);
+    } else if (dialect === "oracle") {
+      lines.push(`OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`);
+    } else {
+      lines.push(`LIMIT ${limit} OFFSET ${offset}`);
+    }
   }
   return lines.join("\n");
 }

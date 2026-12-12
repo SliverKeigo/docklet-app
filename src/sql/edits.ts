@@ -49,6 +49,11 @@ export function typedLiteral(text: Typed, dataType: string, dialect: DatabaseKin
     if (lower === "1" || lower === "true" || lower === "t") return "TRUE";
     if (lower === "0" || lower === "false" || lower === "f") return "FALSE";
   }
+  if (dialect === "mssql" && /^bit\b/i.test(dataType)) {
+    const lower = value.toLowerCase();
+    if (lower === "1" || lower === "true" || lower === "t") return "1";
+    if (lower === "0" || lower === "false" || lower === "f") return "0";
+  }
   if (kind === "number" && NUMBER_LITERAL.test(value)) return value;
   if (kind === "date" && DATE_LITERAL.test(value)) {
     if (dialect === "oracle") return value.length === 10 ? `DATE '${value}'` : `TIMESTAMP '${value}'`;
@@ -63,6 +68,7 @@ function keyValueLiteral(value: Value, dataType: string, dialect: DatabaseKind):
     const hex = bytesToHex(value.value);
     if (dialect === "oracle") return hex ? `HEXTORAW('${hex}')` : "NULL";
     if (dialect === "postgres") return `E'\\\\x${hex}'`;
+    if (dialect === "mssql") return `0x${hex}`;
     return `X'${hex}'`;
   }
   return typedLiteral(valueText(value), dataType, dialect);
