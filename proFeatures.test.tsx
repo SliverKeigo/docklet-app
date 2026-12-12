@@ -192,7 +192,7 @@ test("Settings → Extensions shows optional catalog cleanly when no extensions 
   const app = await open(stubs);
   await app.press("设置");
   await app.press("扩展");
-  expect(app.texts()).toContain("已安装扩展 (0)");
+  expect(app.texts()).toContain("已安装 (0)");
   expect(app.texts()).toContain("ER 关系图");
   expect(app.texts()).toContain("表结构对比");
 });
@@ -344,11 +344,13 @@ test("Installed tool extensions dynamically mount on Sidebar and render dialog +
   await app.press("HR");
   await app.press("EMPLOYEES");
 
-  // Settings → Extensions lists both installed extensions and their mount-point badges.
+  // Settings → Extensions lists both installed extensions and reveals mount-point badges in details.
   await app.press("设置");
   await app.press("扩展");
-  expect(app.texts()).toContain("已安装扩展 (2)");
+  expect(app.texts()).toContain("已安装 (2)");
+  await app.press("ER 关系图 扩展详情");
   expect(app.texts()).toContain("模式右键 · 查看 ER 关系图");
+  await app.press("表结构对比 扩展详情");
   expect(app.texts()).toContain("表右键 · 表结构对比…");
   await app.keyboard.press("Escape");
 

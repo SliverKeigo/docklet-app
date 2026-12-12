@@ -205,3 +205,137 @@ test("in-app updater formats Markdown release notes and turns Full Changelog int
   await app.press("查看完整变更对比");
   expect(app.openedUrls()).toEqual(["https://github.com/SliverKeigo/docklet-app/compare/v0.1.2...v0.2.0"]);
 });
+
+test("extensions manager deduplicates catalog + installed, supports search, tabs, category filters, updates and details", async () => {
+  let installedExts = [
+    {
+      id: "er-diagram",
+      name: "ER 关系图",
+      description: "自动排版 ER 关系图",
+      version: "0.1.0",
+      apiVersion: "0.1.0",
+      executable: "docklet-ext-er",
+      commands: [
+        { id: "er", label: "查看 ER 关系图", description: "", slot: "schema", display: "tab", inputs: ["schemaMetadata"], options: [] },
+      ],
+      settings: [],
+      dir: "/tmp/ext/er-diagram",
+      enabled: true,
+      status: "ready",
+      values: {},
+    },
+  ];
+  const catalog = [
+    { id: "er-diagram", name: "ER 关系图", description: "自动排版 ER 关系图", version: "0.2.0", apiVersion: "0.1.0", repository: "SliverKeigo/docklet-ext-er", available: true },
+    { id: "explain-visualizer", name: "执行计划诊断", description: "分析 EXPLAIN 慢查询", version: "0.1.0", apiVersion: "0.1.0", repository: "SliverKeigo/docklet-ext-explain", available: true },
+    { id: "codegen", name: "实体类代码生成", description: "生成 Java / TS / Go 实体类", version: "0.1.0", apiVersion: "0.1.0", repository: "SliverKeigo/docklet-ext-codegen", available: true },
+  ];
+  const modules = withDrivers(
+    {
+      ...vault,
+      "Extensions.list": () => JSON.stringify(installedExts),
+      "Extensions.catalog": () => JSON.stringify(catalog),
+      "Extensions.directory": () => "/tmp/ext",
+      "Extensions.installFromCatalog": (id: string) => {
+        const c = catalog.find((x) => x.id === id)!;
+        installedExts = [
+          ...installedExts.filter((x) => x.id !== id),
+          {
+            id: c.id,
+            name: c.name,
+            description: c.description,
+            version: c.version,
+            apiVersion: c.apiVersion,
+            executable: `docklet-ext-${c.id}`,
+            commands: [],
+            settings: [],
+            dir: `/tmp/ext/${c.id}`,
+            enabled: true,
+            status: "ready",
+            values: {},
+          },
+        ];
+        return JSON.stringify(installedExts);
+      },
+      "Extensions.setEnabled": (id: string, enabled: boolean) => {
+        installedExts = installedExts.map((x) => (x.id === id ? { ...x, enabled, status: enabled ? "ready" : "disabled" } : x));
+        return JSON.stringify(installedExts);
+      },
+      "Extensions.uninstall": (id: string) => {
+        installedExts = installedExts.filter((x) => x.id !== id);
+        return JSON.stringify(installedExts);
+      },
+    },
+    [oracleDriver()],
+  );
+  const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
+  await app.press("设置");
+  await app.press("扩展");
+
+  // Single deduplicated list with live counts and update detection.
+  expect(app.texts().filter((t) => t === "ER 关系图").length).toBe(1);
+  expect(app.texts()).toContain("全部 (3)");
+  expect(app.texts()).toContain("已安装 (1)");
+  expect(app.texts()).toContain("未安装 (2)");
+  expect(app.texts()).toContain("可更新 (1)");
+
+  // Category filter narrows cleanly.
+  await app.press("分类筛选 查询与诊断");
+  expect(app.texts()).toContain("执行计划诊断");
+  expect(app.texts()).not.toContain("实体类代码生成");
+  await app.press("分类筛选 全部分类");
+
+  // Search filters across name & description without losing focus.
+  await app.type("搜索扩展", "Java");
+  expect(app.texts()).toContain("实体类代码生成");
+  expect(app.texts()).not.toContain("执行计划诊断");
+  await app.press("重置筛选");
+
+  // Expand details drawer and open repository link.
+  await app.press("ER 关系图 扩展详情");
+  expect(app.texts()).toContain("模式右键 · 查看 ER 关系图");
+  await app.press("查看 GitHub 仓库");
+  expect(app.openedUrls()).toContain("https://github.com/SliverKeigo/docklet-ext-er");
+
+  // Update clears the 可更新 badge.
+  await app.press("更新 ER 关系图 扩展");
+  expect(app.texts()).not.toContain("可更新 (1)");
+  expect(app.texts()).toContain("已将扩展「ER 关系图」更新到 0.2.0");
+
+  // Install another extension from catalog directly in the unified list.
+  await app.press("安装 实体类代码生成 扩展");
+  expect(app.texts()).toContain("已安装 (2)");
+});
+
+test("drivers section offers a manual Update All button when 2+ drivers have newer versions", async () => {
+  let installedDrivers: DriverInfo[] = [
+    oracleDriver({ version: "0.1.7" }),
+    {
+      ...oracleDriver({ id: "mysql", kind: "mysql", name: "MySQL", version: "0.1.1" }),
+      description: "MySQL 驱动",
+    },
+  ];
+  const catalog = [
+    { id: "oracle", kind: "oracle", name: "Oracle", description: "Oracle 驱动", version: "0.1.8", apiVersion: "0.1.5", repository: "SliverKeigo/docklet-ext-oracle", available: true },
+    { id: "mysql", kind: "mysql", name: "MySQL", description: "MySQL 驱动", version: "0.1.2", apiVersion: "0.1.5", repository: "SliverKeigo/docklet-ext-mysql", available: true },
+  ];
+  const modules = {
+    ...withDrivers(vault, installedDrivers),
+    "Drivers.list": () => JSON.stringify(installedDrivers),
+    "Drivers.catalog": () => JSON.stringify(catalog),
+    "Drivers.installFromCatalog": (id: string) => {
+      const c = catalog.find((e) => e.id === id)!;
+      installedDrivers = installedDrivers.map((d) => (d.id === id ? { ...d, version: c.version } : d));
+      return JSON.stringify(installedDrivers);
+    },
+  };
+  const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
+  await app.press("设置");
+  expect(app.texts()).toContain("全部更新 (2)");
+
+  await app.press("全部更新可升级的驱动");
+  expect(app.texts()).toContain("已全部更新 2 个驱动");
+  expect(app.texts()).not.toContain("全部更新 (2)");
+  expect(app.texts()).toContain("0.1.8");
+  expect(app.texts()).toContain("0.1.2");
+});

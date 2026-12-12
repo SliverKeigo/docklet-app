@@ -34,7 +34,7 @@ import { connections, driverRevision, forgetSessionsOf, resultPageSize, settings
 import type { CatalogEntry, DriverCheck, DriverInfo, DriverStatus, ExtCatalogEntry, ExtensionInfo } from "../types/database";
 import { Button, IconButton } from "../ui/Button";
 import { Icon, type IconName } from "../ui/Icon";
-import { CheckField, Segmented, SelectField, SwitchField, TextField } from "../ui/form";
+import { CheckField, SearchField, Segmented, SelectField, SwitchField, TextField } from "../ui/form";
 import { Badge, Notice, Panel } from "../ui/surface";
 
 type Section = "drivers" | "extensions" | "appearance" | "general" | "update";
@@ -55,6 +55,8 @@ const catalog = signal<CatalogEntry[] | null>(null);
 const catalogError = signal<string | null>(null);
 /** The id being downloaded. */
 const downloading = signal<string | null>(null);
+/** Progress text while batch-updating multiple drivers, or null when idle. */
+const updatingAllDrivers = signal<string | null>(null);
 /** The driver whose details are open: one at a time. */
 const expanded = signal<string | null>(null);
 
@@ -286,7 +288,7 @@ function DriverDetails(props: { driver: DriverInfo }) {
 
 function SectionTitle(props: { title: string; children?: JSX.Element }) {
   return (
-    <View class="flex-row items-center h-7">
+    <View class="flex-row items-center gap-1.5 h-7">
       <Text class="flex-1 text-title font-semibold text-foreground">{props.title}</Text>
       {props.children ?? null}
     </View>
@@ -309,6 +311,36 @@ function DriversSection() {
     for (const e of catalog() ?? []) if (!out.includes(e.id)) out.push(e.id);
     return out;
   };
+  const updatable = (): CatalogEntry[] => {
+    const inst = installed() ?? [];
+    const cat = catalog() ?? [];
+    return cat.filter((e) => {
+      if (!e.available) return false;
+      const have = inst.find((d) => d.id === e.id);
+      return !!have && newer(e.version, have.version);
+    });
+  };
+
+  async function updateAll() {
+    const list = updatable();
+    if (!list.length || downloading() !== null || updatingAllDrivers()) return;
+    let ok = 0;
+    let failed = 0;
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        updatingAllDrivers.set(`更新中 (${i + 1}/${list.length})…`);
+        downloading.set(entry.id);
+        const applied = await apply(nativeDrivers.installFromCatalog(entry.id));
+        if (applied) ok++;
+        else failed++;
+      }
+      status.set(failed === 0 ? `已全部更新 ${ok} 个驱动` : `已更新 ${ok} 个驱动，${failed} 个失败`);
+    } finally {
+      downloading.set(null);
+      updatingAllDrivers.set(null);
+    }
+  }
 
   async function install() {
     if (await apply(nativeDrivers.install(source()), "驱动已安装")) {
@@ -320,7 +352,19 @@ function DriversSection() {
   return (
     <View class="gap-3">
       <SectionTitle title="驱动">
-        <Button label={catalog() === null && !catalogError() ? "检查中…" : "检查更新"} variant="ghost" size="sm" disabled={catalog() === null && !catalogError()} onPress={() => void loadCatalog(true)} />
+        {updatable().length >= 2 || updatingAllDrivers() ? (
+          <Button
+            label={updatingAllDrivers() ?? `全部更新 (${updatable().length})`}
+            accessibilityLabel="全部更新可升级的驱动"
+            icon="download"
+            variant="primary"
+            size="sm"
+            loading={!!updatingAllDrivers()}
+            disabled={downloading() !== null || !!updatingAllDrivers()}
+            onPress={() => void updateAll()}
+          />
+        ) : null}
+        <Button label={catalog() === null && !catalogError() ? "检查中…" : "检查更新"} variant="ghost" size="sm" disabled={(catalog() === null && !catalogError()) || !!updatingAllDrivers()} onPress={() => void loadCatalog(true)} />
       </SectionTitle>
 
       {loadError() ? <Notice tone="danger" text={loadError()!} /> : null}
@@ -341,13 +385,15 @@ function DriversSection() {
         </Group>
       )}
 
-      <View class="flex-row items-center gap-1">
-        <Text class="flex-1 text-ui-xs text-muted-foreground">
+      <View class="flex-row flex-wrap items-center gap-1">
+        <Text class="flex-1 min-w-[200px] text-ui-xs text-muted-foreground">
           {catalogError() ? "连不上 GitHub，只显示已安装的驱动。" : "驱动不会自动更新，可随时在此手动安装或升级。"}
         </Text>
-        <Button label="打开驱动目录" variant="ghost" size="sm" disabled={!directory} onPress={() => void openUrl(`file://${encodeURI(directory)}`)} />
-        <Button label="从目录安装…" variant="ghost" size="sm" selected={manual()} onPress={() => manual.set(!manual())} />
-        <IconButton label="重新读取驱动" icon="refresh" size="sm" onPress={() => void reload()} />
+        <View class="flex-row items-center gap-1">
+          <Button label="打开驱动目录" variant="ghost" size="sm" disabled={!directory} onPress={() => void openUrl(`file://${encodeURI(directory)}`)} />
+          <Button label="从目录安装…" variant="ghost" size="sm" selected={manual()} onPress={() => manual.set(!manual())} />
+          <IconButton label="重新读取驱动" icon="refresh" size="sm" onPress={() => void reload()} />
+        </View>
       </View>
 
       {manual() ? (
@@ -790,11 +836,61 @@ function UpdateSection() {
   );
 }
 
+type ExtCategory = "schema" | "query" | "data" | "other";
+type ExtFilterStatus = "all" | "installed" | "available" | "updates";
+
+interface MergedExtension {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  installed: ExtensionInfo | null;
+  catalog: ExtCatalogEntry | null;
+  hasUpdate: boolean;
+  category: ExtCategory;
+}
+
+const EXT_CATEGORY_META: Record<ExtCategory, { label: string; icon: IconName }> = {
+  schema: { label: "结构与文档", icon: "schema" },
+  query: { label: "查询与诊断", icon: "query" },
+  data: { label: "数据与代码", icon: "file-code" },
+  other: { label: "其他扩展", icon: "folder" },
+};
+
+const EXT_SLOT_LABEL: Record<string, string> = {
+  connection: "连接右键",
+  schema: "模式右键",
+  table: "表右键",
+  query: "查询栏",
+  global: "命令面板",
+};
+
+function classifyExtension(id: string, installed: ExtensionInfo | null): ExtCategory {
+  if (id === "er-diagram" || id === "schema-diff" || id === "schema-doc") return "schema";
+  if (id === "explain-visualizer") return "query";
+  if (id === "mock-data" || id === "codegen") return "data";
+  const slot = installed?.commands[0]?.slot;
+  if (slot === "schema" || slot === "connection") return "schema";
+  if (slot === "query") return "query";
+  if (slot === "table") return "data";
+  const lower = id.toLowerCase();
+  if (/(schema|er|doc|diff|migrat)/.test(lower)) return "schema";
+  if (/(explain|query|sql|lint|plan|perf)/.test(lower)) return "query";
+  if (/(mock|code|gen|data|seed|export|import)/.test(lower)) return "data";
+  return "other";
+}
+
 function ExtensionsSection() {
   const catalogList = signal<ExtCatalogEntry[] | null>(null);
   const busy = signal<string | null>(null);
+  const updatingAll = signal<string | null>(null);
   const localPath = signal("");
   const err = signal<string | null>(null);
+  const query = signal("");
+  const statusFilter = signal<ExtFilterStatus>("all");
+  const categoryFilter = signal<"all" | ExtCategory>("all");
+  const expandedExt = signal<string | null>(null);
+  const devOpen = signal(false);
 
   async function refreshList() {
     try {
@@ -843,12 +939,15 @@ function ExtensionsSection() {
     }
   }
 
-  async function installCatalog(entry: ExtCatalogEntry) {
+  async function installCatalog(entry: ExtCatalogEntry, isUpdate = false) {
     busy.set(entry.id);
     err.set(null);
     try {
       setInstalledExtensions(await nativeExtensions.installFromCatalog(entry.id));
-      status.set(`已安装扩展「${entry.name}」${entry.version}`);
+      if (isUpdate && statusFilter() === "updates" && counts().updates === 0) {
+        statusFilter.set("all");
+      }
+      status.set(isUpdate ? `已将扩展「${entry.name}」更新到 ${entry.version}` : `已安装扩展「${entry.name}」${entry.version}`);
     } catch (e) {
       err.set(errorText(e));
     } finally {
@@ -869,59 +968,352 @@ function ExtensionsSection() {
     if (action !== "remove") return;
     try {
       setInstalledExtensions(await nativeExtensions.uninstall(ext.id));
+      if (expandedExt() === ext.id) expandedExt.set(null);
       status.set(`已卸载扩展「${ext.name}」`);
     } catch (e) {
       err.set(errorText(e));
     }
   }
 
-  const slotLabel: Record<string, string> = {
-    connection: "连接右键",
-    schema: "模式右键",
-    table: "表右键",
-    query: "查询栏",
-    global: "命令面板",
+  // Merge installed and catalog entries into one deduplicated, scalable list.
+  const merged = (): MergedExtension[] => {
+    const byId = new Map<string, MergedExtension>();
+    const inst = installedExtensions();
+    const cat = catalogList() ?? [];
+    const catMap = new Map(cat.map((c) => [c.id, c]));
+
+    for (const ext of inst) {
+      const c = catMap.get(ext.id) ?? null;
+      byId.set(ext.id, {
+        id: ext.id,
+        name: ext.name,
+        description: ext.description || c?.description || "",
+        version: ext.version,
+        installed: ext,
+        catalog: c,
+        hasUpdate: !!c?.available && newer(c.version, ext.version),
+        category: classifyExtension(ext.id, ext),
+      });
+    }
+    for (const c of cat) {
+      if (byId.has(c.id)) continue;
+      byId.set(c.id, {
+        id: c.id,
+        name: c.name,
+        description: c.description,
+        version: c.version,
+        installed: null,
+        catalog: c,
+        hasUpdate: false,
+        category: classifyExtension(c.id, null),
+      });
+    }
+
+    const list = [...byId.values()];
+    list.sort((a, b) => {
+      if (a.hasUpdate !== b.hasUpdate) return a.hasUpdate ? -1 : 1;
+      if (!!a.installed !== !!b.installed) return a.installed ? -1 : 1;
+      if (a.installed && b.installed && a.installed.enabled !== b.installed.enabled) {
+        return a.installed.enabled ? -1 : 1;
+      }
+      return 0;
+    });
+    return list;
   };
 
-  const installedIds = () => new Set(installedExtensions().map((e) => e.id));
+  const counts = () => {
+    const all = merged();
+    let installed = 0;
+    let available = 0;
+    let updates = 0;
+    const byCat: Record<ExtCategory, number> = { schema: 0, query: 0, data: 0, other: 0 };
+    for (const item of all) {
+      if (item.installed) installed++;
+      else available++;
+      if (item.hasUpdate) updates++;
+      byCat[item.category]++;
+    }
+    return { total: all.length, installed, available, updates, byCat };
+  };
+
+  const filtered = (): MergedExtension[] => {
+    const q = query().trim().toLowerCase();
+    const sf = statusFilter();
+    const cf = categoryFilter();
+    return merged().filter((item) => {
+      if (sf === "installed" && !item.installed) return false;
+      if (sf === "available" && item.installed) return false;
+      if (sf === "updates" && !item.hasUpdate) return false;
+      if (cf !== "all" && item.category !== cf) return false;
+      if (!q) return true;
+      const haystack = [
+        item.name,
+        item.id,
+        item.description,
+        item.catalog?.repository ?? "",
+        EXT_CATEGORY_META[item.category].label,
+        ...(item.installed?.commands.map((c) => `${EXT_SLOT_LABEL[c.slot] ?? c.slot} ${c.label}`) ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  };
+
+  const statusOptions = () => {
+    const c = counts();
+    const opts: { value: ExtFilterStatus; label: string }[] = [
+      { value: "all", label: `全部 (${c.total})` },
+      { value: "installed", label: `已安装 (${c.installed})` },
+      { value: "available", label: `未安装 (${c.available})` },
+    ];
+    if (c.updates > 0) opts.push({ value: "updates", label: `可更新 (${c.updates})` });
+    return opts;
+  };
+
+  const activeCategoryTabs = (): { id: "all" | ExtCategory; label: string; count: number }[] => {
+    const c = counts();
+    const tabs: { id: "all" | ExtCategory; label: string; count: number }[] = [
+      { id: "all", label: "全部分类", count: c.total },
+      { id: "schema", label: EXT_CATEGORY_META.schema.label, count: c.byCat.schema },
+      { id: "query", label: EXT_CATEGORY_META.query.label, count: c.byCat.query },
+      { id: "data", label: EXT_CATEGORY_META.data.label, count: c.byCat.data },
+    ];
+    if (c.byCat.other > 0) tabs.push({ id: "other", label: EXT_CATEGORY_META.other.label, count: c.byCat.other });
+    return tabs;
+  };
+
+  const hasActiveFilter = () => query().trim() !== "" || statusFilter() !== "all" || categoryFilter() !== "all";
+  const resetFilters = () => {
+    query.set("");
+    statusFilter.set("all");
+    categoryFilter.set("all");
+  };
+
+  async function updateAllExtensions() {
+    const list = merged().filter((m) => m.hasUpdate && m.catalog);
+    if (!list.length || busy() !== null || updatingAll()) return;
+    err.set(null);
+    let ok = 0;
+    let failed = 0;
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i].catalog!;
+        updatingAll.set(`更新中 (${i + 1}/${list.length})…`);
+        busy.set(entry.id);
+        try {
+          setInstalledExtensions(await nativeExtensions.installFromCatalog(entry.id));
+          ok++;
+        } catch (e) {
+          failed++;
+          err.set(errorText(e));
+        }
+      }
+      if (statusFilter() === "updates" && counts().updates === 0) statusFilter.set("all");
+      status.set(failed === 0 ? `已全部更新 ${ok} 个扩展` : `已更新 ${ok} 个扩展，${failed} 个失败`);
+    } finally {
+      busy.set(null);
+      updatingAll.set(null);
+    }
+  }
 
   return (
     <View class="gap-3">
       <SectionTitle title="扩展">
-        <Button label="刷新目录" icon="refresh" variant="ghost" size="sm" onPress={() => { void refreshList(); void refreshCatalog(true); }} />
-        <Button label="从本地目录安装…" icon="plus" variant="secondary" size="sm" loading={busy() === "local"} onPress={() => void installLocal("")} />
+        {counts().updates >= 2 || updatingAll() ? (
+          <Button
+            label={updatingAll() ?? `全部更新 (${counts().updates})`}
+            accessibilityLabel="全部更新可升级的扩展"
+            icon="download"
+            variant="primary"
+            size="sm"
+            loading={!!updatingAll()}
+            disabled={busy() !== null || !!updatingAll()}
+            onPress={() => void updateAllExtensions()}
+          />
+        ) : null}
+        <Button label="刷新目录" icon="refresh" variant="ghost" size="sm" disabled={!!updatingAll()} onPress={() => { void refreshList(); void refreshCatalog(true); }} />
+        <Button label="从本地目录安装…" icon="plus" variant="secondary" size="sm" loading={busy() === "local"} disabled={!!updatingAll()} onPress={() => void installLocal("")} />
       </SectionTitle>
       <Text class="text-ui-xs text-muted-foreground">
-        低频或进阶能力以独立外部扩展形式按需接入，默认不安装、不占用主程序体积；扩展目录：{nativeExtensions.directory() || "extensions"}
+        低频与进阶工具均以独立外部扩展形式按需手动安装，默认不占用主程序体积；已安装 {counts().installed} / 共 {counts().total} 个扩展。
       </Text>
       {err() ? <Notice tone="danger" text={err()!} /> : null}
 
-      <GroupLabel title={`已安装扩展 (${installedExtensions().length})`} />
+      {/* Search + status tabs stay mounted continuously so typing never loses focus. */}
+      <View class="gap-2">
+        <View class="flex-row items-center gap-2">
+          <View class="flex-1">
+            <SearchField
+              label="搜索扩展"
+              size="sm"
+              placeholder="搜索扩展名称、功能或入口…"
+              clearLabel="清除搜索"
+              value={query()}
+              onChange={(v) => query.set(v)}
+            />
+          </View>
+          <Segmented<ExtFilterStatus>
+            label="筛选扩展状态"
+            bareLabels
+            value={statusFilter()}
+            options={statusOptions()}
+            onChange={(v) => statusFilter.set(v)}
+          />
+        </View>
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          {activeCategoryTabs().map((tab) => {
+            const active = categoryFilter() === tab.id;
+            return (
+              <BaseButton
+                accessibilityLabel={`分类筛选 ${tab.label}`}
+                selected={active}
+                class={`flex-row items-center gap-1 px-2.5 h-6 rounded-full border ${
+                  active
+                    ? "bg-signal/12 border-signal/35"
+                    : "bg-card border-border hover:bg-accent"
+                }`}
+                onPress={() => categoryFilter.set(tab.id)}
+              >
+                <Text class={`text-ui-xs ${active ? "font-medium text-signal" : "text-muted-foreground"}`}>{tab.label}</Text>
+                {tab.id !== "all" ? (
+                  <Text class={`text-ui-xs font-mono ${active ? "text-signal" : "text-muted-foreground/70"}`}>{String(tab.count)}</Text>
+                ) : null}
+              </BaseButton>
+            );
+          })}
+          {hasActiveFilter() ? (
+            <Button label="重置筛选" variant="ghost" size="sm" onPress={resetFilters} />
+          ) : null}
+        </View>
+      </View>
+
       <Group>
-        {installedExtensions().length === 0 ? (
+        {catalogList() === null && installedExtensions().length === 0 ? (
           <View class="px-4 py-4">
-            <Text class="text-ui-sm text-muted-foreground">尚未安装任何扩展。可在下方选择官方扩展，或点击「从本地目录安装…」加载扩展目录。</Text>
+            <Text class="text-ui-sm text-muted-foreground">正在读取扩展目录…</Text>
+          </View>
+        ) : filtered().length === 0 ? (
+          <View class="px-4 py-5 items-center gap-2">
+            <Text class="text-ui-sm text-muted-foreground">
+              {statusFilter() === "installed" && !query().trim() && categoryFilter() === "all"
+                ? "尚未安装任何扩展。切换到「全部」或「未安装」即可按需安装官方扩展。"
+                : "没有符合当前筛选条件的扩展。"}
+            </Text>
+            {hasActiveFilter() ? <Button label="显示全部扩展" variant="secondary" size="sm" onPress={resetFilters} /> : null}
           </View>
         ) : (
-          installedExtensions().map((ext, i) => {
-            const [stLabel, stDot] = STATUS[ext.status];
+          filtered().map((item, i) => {
+            const open = expandedExt() === item.id;
+            const catMeta = EXT_CATEGORY_META[item.category];
+            const [stLabel, stDot] = item.installed
+              ? STATUS[item.installed.status]
+              : ([item.catalog?.available === false ? "本机暂无预编译包" : "未安装", "bg-transparent border border-muted-foreground/40"] as [string, string]);
             return (
-              <View class={`px-4 py-3 gap-2 ${i > 0 ? "border-t border-border" : ""}`}>
-                <View class="flex-row items-center gap-2">
-                  <View class={`w-2 h-2 rounded-full ${stDot}`} />
-                  <Text class="text-ui font-medium text-foreground">{ext.name}</Text>
-                  <Badge tone="neutral" label={`v${ext.version}`} mono />
-                  <Text class="text-ui-xs text-muted-foreground">{stLabel}</Text>
-                  <View class="flex-1" />
-                  <SwitchField label={`启用 ${ext.name}`} checked={ext.enabled} onChange={(on) => void toggleEnabled(ext, on)} />
-                  <Button label="卸载" variant="ghost" size="sm" onPress={() => void removeExtension(ext)} />
+              <View class={i > 0 ? "border-t border-border" : ""}>
+                <View class="flex-row items-center gap-3 px-4 min-h-14 py-2">
+                  <View class={`w-8 h-8 items-center justify-center rounded-(--radius) ${item.installed?.enabled ? "bg-signal/12" : "bg-muted"}`}>
+                    <Icon name={catMeta.icon} size={15} tone={item.installed?.enabled ? "signal" : "muted-foreground"} />
+                  </View>
+                  <View class="flex-1 gap-0.5">
+                    <View class="flex-row items-center gap-1.5 flex-wrap">
+                      <Text class="text-ui font-medium text-foreground">{item.name}</Text>
+                      <Text class="text-ui-xs font-mono text-muted-foreground">{`v${item.version}`}</Text>
+                      <Badge tone="neutral" label={catMeta.label} />
+                      <View class="flex-row items-center gap-1">
+                        <View class={`w-1.5 h-1.5 rounded-full ${stDot}`} />
+                        <Text class="text-ui-xs text-muted-foreground">{stLabel}</Text>
+                      </View>
+                      {item.hasUpdate && item.catalog ? (
+                        <Badge tone="signal" label={`可更新至 v${item.catalog.version}`} />
+                      ) : null}
+                    </View>
+                    {item.description ? (
+                      <Text class="text-ui-xs text-muted-foreground line-clamp-1">{item.description}</Text>
+                    ) : null}
+                  </View>
+                  {item.hasUpdate && item.catalog ? (
+                    <Button
+                      label={busy() === item.id ? "更新中…" : `更新到 ${item.catalog.version}`}
+                      accessibilityLabel={`更新 ${item.name} 扩展`}
+                      variant="secondary"
+                      size="sm"
+                      loading={busy() === item.id}
+                      disabled={busy() !== null}
+                      onPress={() => void installCatalog(item.catalog!, true)}
+                    />
+                  ) : !item.installed && item.catalog?.available ? (
+                    <Button
+                      label={busy() === item.id ? "安装中…" : "安装"}
+                      accessibilityLabel={`安装 ${item.name} 扩展`}
+                      icon="download"
+                      variant="primary"
+                      size="sm"
+                      loading={busy() === item.id}
+                      disabled={busy() !== null}
+                      onPress={() => void installCatalog(item.catalog!, false)}
+                    />
+                  ) : null}
+                  {item.installed ? (
+                    <SwitchField
+                      label={`启用 ${item.name}`}
+                      checked={item.installed.enabled}
+                      onChange={(on) => void toggleEnabled(item.installed!, on)}
+                    />
+                  ) : null}
+                  <IconButton
+                    label={`${item.name} 扩展详情`}
+                    icon={open ? "chevron-down" : "chevron-right"}
+                    size="sm"
+                    quiet
+                    onPress={() => expandedExt.set(open ? null : item.id)}
+                  />
                 </View>
-                {ext.description ? <Text class="text-ui-xs text-muted-foreground">{ext.description}</Text> : null}
-                {ext.commands.length ? (
-                  <View class="flex-row flex-wrap items-center gap-1">
-                    {ext.commands.map((c) => (
-                      <Badge tone="signal" label={`${slotLabel[c.slot] ?? c.slot} · ${c.label}`} />
-                    ))}
+
+                {open ? (
+                  <View class="gap-2.5 pl-[60px] pr-4 pb-3">
+                    {item.description ? (
+                      <Text class="text-ui-xs text-foreground/85">{item.description}</Text>
+                    ) : null}
+                    {item.installed?.commands.length ? (
+                      <View class="gap-1">
+                        <Text class="text-ui-xs text-muted-foreground">已挂载入口</Text>
+                        <View class="flex-row flex-wrap items-center gap-1">
+                          {item.installed.commands.map((c) => (
+                            <Badge tone="signal" label={`${EXT_SLOT_LABEL[c.slot] ?? c.slot} · ${c.label}`} />
+                          ))}
+                        </View>
+                      </View>
+                    ) : null}
+                    <View class="gap-0.5">
+                      <Text class="text-ui-xs font-mono text-muted-foreground">{`ID：${item.id}`}</Text>
+                      {item.installed?.dir ? (
+                        <Text class="text-ui-xs font-mono text-muted-foreground">{`目录：${item.installed.dir}`}</Text>
+                      ) : null}
+                      {!item.installed && item.catalog && !item.catalog.available ? (
+                        <Text class="text-ui-xs text-muted-foreground">当前系统暂无预编译安装包，可通过本地目录安装或等待发布。</Text>
+                      ) : null}
+                    </View>
+                    <View class="flex-row items-center gap-2 pt-0.5">
+                      {item.catalog?.repository ? (
+                        <Button
+                          label="查看 GitHub 仓库"
+                          variant="ghost"
+                          size="sm"
+                          onPress={() => void openUrl(`https://github.com/${item.catalog!.repository}`)}
+                        />
+                      ) : null}
+                      <View class="flex-1" />
+                      {item.installed ? (
+                        <Button
+                          label="卸载扩展"
+                          accessibilityLabel={`卸载 ${item.name} 扩展`}
+                          variant="ghost"
+                          size="sm"
+                          onPress={() => void removeExtension(item.installed!)}
+                        />
+                      ) : null}
+                    </View>
                   </View>
                 ) : null}
               </View>
@@ -930,61 +1322,40 @@ function ExtensionsSection() {
         )}
       </Group>
 
-      <GroupLabel title="可选扩展目录（手动按需安装）" />
-      <Group>
-        {catalogList() === null ? (
-          <View class="px-4 py-3"><Text class="text-ui-sm text-muted-foreground">正在读取扩展目录…</Text></View>
-        ) : (
-          catalogList()!.map((entry, i) => {
-            const already = installedIds().has(entry.id);
-            return (
-              <View class={`px-4 py-3 gap-1.5 ${i > 0 ? "border-t border-border" : ""}`}>
-                <View class="flex-row items-center gap-2">
-                  <Text class="text-ui font-medium text-foreground">{entry.name}</Text>
-                  <Badge tone="neutral" label={`v${entry.version}`} mono />
-                  <View class="flex-1" />
-                  {already ? (
-                    <Badge tone="success" label="已安装" />
-                  ) : entry.available ? (
-                    <Button
-                      label={busy() === entry.id ? "安装中…" : "安装"}
-                      icon="download"
-                      variant="primary"
-                      size="sm"
-                      loading={busy() === entry.id}
-                      onPress={() => void installCatalog(entry)}
-                    />
-                  ) : (
-                    <Text class="text-ui-xs text-muted-foreground">未发布预编译包（可用本地目录安装）</Text>
-                  )}
-                </View>
-                <Text class="text-ui-xs text-muted-foreground">{entry.description}</Text>
-                {entry.repository ? (
-                  <Text class="text-ui-xs font-mono text-muted-foreground">{`github.com/${entry.repository}`}</Text>
-                ) : null}
-              </View>
-            );
-          })
-        )}
-      </Group>
-
-      <GroupLabel title="通过路径手动安装（开发调试）" />
-      <Group>
-        <View class="px-4 py-2.5 flex-row items-center gap-2">
-          <View class="flex-1">
-            <TextField
-              label="本地扩展目录路径"
-              mono
+      {/* Collapsible developer local-path loader so daily users aren't cluttered. */}
+      <View class="rounded-(--radius-panel) border border-border bg-card overflow-hidden">
+        <BaseButton
+          accessibilityLabel="展开开发调试本地扩展安装"
+          class="flex-row items-center gap-2 px-4 h-10 hover:bg-accent"
+          onPress={() => devOpen.set(!devOpen())}
+        >
+          <Icon name={devOpen() ? "chevron-down" : "chevron-right"} size={12} tone="muted-foreground" />
+          <Text class="text-ui-sm text-muted-foreground flex-1">开发调试：按本地路径加载扩展</Text>
+          <Text class="text-ui-xs font-mono text-muted-foreground/70">{nativeExtensions.directory() || "extensions"}</Text>
+        </BaseButton>
+        {devOpen() ? (
+          <View class="px-4 py-2.5 border-t border-border flex-row items-center gap-2">
+            <View class="flex-1">
+              <TextField
+                label="本地扩展目录路径"
+                mono
+                size="sm"
+                placeholder="包含 manifest.json 的扩展目录路径"
+                value={localPath()}
+                onChange={(v) => localPath.set(v)}
+                onSubmit={() => localPath().trim() && void installLocal(localPath().trim())}
+              />
+            </View>
+            <Button
+              label="安装目录"
+              variant="secondary"
               size="sm"
-              placeholder="包含 manifest.json 的扩展目录路径"
-              value={localPath()}
-              onChange={(v) => localPath.set(v)}
-              onSubmit={() => localPath().trim() && void installLocal(localPath().trim())}
+              disabled={!localPath().trim() || busy() === "local"}
+              onPress={() => void installLocal(localPath().trim())}
             />
           </View>
-          <Button label="安装目录" variant="secondary" size="sm" disabled={!localPath().trim() || busy() === "local"} onPress={() => void installLocal(localPath().trim())} />
-        </View>
-      </Group>
+        ) : null}
+      </View>
     </View>
   );
 }
