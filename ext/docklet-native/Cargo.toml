@@ -1,6 +1,6 @@
 [package]
 name = "docklet-native"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 publish = false
 
@@ -15,8 +15,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The saved connections and passwords: one SQLite file, SQLite compiled in.
 rusqlite = { version = "0.37", features = ["bundled"] }
-# Downloading drivers from their GitHub releases (`catalog.rs`).
-ureq = "3"
+# Downloading drivers, extensions and app updates from GitHub releases (`http.rs`).
+ureq = { version = "3", features = ["socks-proxy"] }
 sha2 = "0.11"
 flate2 = "1"
 tar = "0.4"

@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::Duration;
 
 use docklet_driver_api::{api_compatible, DatabaseError, DatabaseKind, API_VERSION};
 use serde::{Deserialize, Serialize};
@@ -71,11 +70,7 @@ pub fn builtin() -> Vec<Entry> {
 }
 
 fn agent(timeout_secs: u64) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(6)))
-        .timeout_global(Some(Duration::from_secs(timeout_secs)))
-        .build()
-        .into()
+    crate::http::agent(12, timeout_secs, None)
 }
 
 fn download(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, String> {

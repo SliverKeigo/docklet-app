@@ -388,11 +388,7 @@ pub fn catalog_entries() -> Vec<ExtCatalogEntry> {
         return cached;
     }
     let base = builtin_catalog();
-    let shared: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .into();
+    let shared = crate::http::agent(10, 15, None);
     let fresh: Vec<ExtCatalogEntry> = std::thread::scope(|s| {
         let handles: Vec<_> = base
             .into_iter()
@@ -419,11 +415,7 @@ pub fn install_from_catalog(id: &str, dir: &Path) -> Result<ExtensionManifest, D
     if !package.url.starts_with("https://") {
         return Err(internal(format!("拒绝非 HTTPS 下载地址：{}", package.url)));
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(8)))
-        .timeout_global(Some(Duration::from_secs(120)))
-        .build()
-        .into();
+    let agent = crate::http::agent(15, 180, None);
     let limit = MAX_EXT_PACKAGE.min(package.size.saturating_add(1));
     let mut resp = agent.get(&package.url).call().map_err(|e| internal(format!("下载扩展失败：{e}")))?;
     let bytes = resp

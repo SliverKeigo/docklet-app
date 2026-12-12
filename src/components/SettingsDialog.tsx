@@ -553,7 +553,7 @@ function AppearanceSection() {
 const formatBytes = sizeText;
 
 function UpdateSection() {
-  const currentVersion = appInfo().version ?? "0.3.0";
+  const currentVersion = appInfo().version ?? "0.3.1";
   const checking = signal(false);
   const result = signal<AppUpdateCheck | null>(null);
   const checkError = signal<string | null>(null);
@@ -666,8 +666,18 @@ function UpdateSection() {
         </SettingRow>
       </Group>
 
-      {checkError() ? <Notice tone="danger" text={checkError()!} /> : null}
-      {dlError() ? <Notice tone="danger" text={dlError()!} /> : null}
+      {checkError() ? (
+        <Notice
+          tone="danger"
+          text={`${checkError()!}${/timeout|connect|dns|proxy/i.test(checkError()!) ? "（默认自动读取系统代理；如需指定代理地址，请前往 设置 → 通用 → 网络代理）" : ""}`}
+        />
+      ) : null}
+      {dlError() ? (
+        <Notice
+          tone="danger"
+          text={`${dlError()!}${/timeout|connect|dns|proxy/i.test(dlError()!) ? "（默认自动读取系统代理；如需指定代理地址，请前往 设置 → 通用 → 网络代理）" : ""}`}
+        />
+      ) : null}
 
       {result() && !result()!.hasUpdate ? (
         <Notice tone="success" text={`当前版本 v${result()!.currentVersion} 已是最新（最新发布：v${result()!.latestVersion}）。`} />
@@ -980,6 +990,29 @@ function ExtensionsSection() {
 }
 
 function GeneralSection() {
+  const httpProxy = signal("");
+  const proxySaved = signal("");
+  const proxyNotice = signal<string | null>(null);
+  void nativeVault.getPreference("httpProxy").then(
+    (v) => {
+      const val = v ?? "";
+      httpProxy.set(val);
+      proxySaved.set(val);
+    },
+    () => null,
+  );
+  async function saveProxy(next: string) {
+    const trimmed = next.trim();
+    if (trimmed && trimmed !== "direct" && trimmed !== "system" && !/^(?:https?|socks5?|socks4a?):\/\/\S+$/i.test(trimmed)) {
+      proxyNotice.set("代理格式无效，请填写如 http://127.0.0.1:7890、socks5://127.0.0.1:7891 或 direct。");
+      return;
+    }
+    await nativeVault.setPreference("httpProxy", trimmed);
+    httpProxy.set(trimmed);
+    proxySaved.set(trimmed);
+    proxyNotice.set(trimmed ? `已保存代理设置（${trimmed === "direct" ? "直连，不使用代理" : trimmed}），下载更新/驱动/扩展立即生效` : "已恢复自动读取系统代理");
+  }
+
   const includePasswords = signal(false);
   const exportPassphrase = signal("");
   const exporting = signal(false);
@@ -1074,6 +1107,42 @@ function GeneralSection() {
             onChange={(value) => void setResultPageSize(Number(value))}
           />
         </SettingRow>
+      </Group>
+
+      <GroupLabel title="网络代理（应用更新、驱动与扩展下载）" />
+      <Group>
+        <View class="px-4 py-3 gap-2">
+          <Text class="text-ui-xs text-muted-foreground">
+            留空时默认自动读取 macOS / Windows 系统代理与环境变量；也可手动指定 HTTP / SOCKS5 代理，或填 direct 强制直连。
+          </Text>
+          <View class="flex-row items-center gap-2">
+            <View class="flex-1">
+              <TextField
+                label="网络代理地址"
+                mono
+                size="sm"
+                placeholder="自动读取系统代理（如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7891）"
+                value={httpProxy()}
+                onChange={(v) => {
+                  httpProxy.set(v);
+                  proxyNotice.set(null);
+                }}
+                onSubmit={() => void saveProxy(httpProxy())}
+              />
+            </View>
+            <Button
+              label="保存代理"
+              variant="secondary"
+              size="sm"
+              disabled={httpProxy().trim() === proxySaved().trim()}
+              onPress={() => void saveProxy(httpProxy())}
+            />
+            {proxySaved() ? (
+              <Button label="恢复自动" variant="ghost" size="sm" onPress={() => void saveProxy("")} />
+            ) : null}
+          </View>
+          {proxyNotice() ? <Text class="text-ui-xs text-signal">{proxyNotice()!}</Text> : null}
+        </View>
       </Group>
 
       <GroupLabel title="连接备份与跨设备迁移" />

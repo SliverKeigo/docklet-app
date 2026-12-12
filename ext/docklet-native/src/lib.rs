@@ -6,6 +6,7 @@ mod drivers;
 mod extensions;
 mod files;
 mod history;
+mod http;
 mod imports;
 #[cfg(test)]
 mod integration_tests;

@@ -113,12 +113,7 @@ pub(crate) fn parse_sha256_sums(text: &str, filename: &str) -> Option<String> {
 }
 
 fn http_agent(timeout_secs: u64) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_connect(Some(std::time::Duration::from_secs(10)))
-        .timeout_global(Some(std::time::Duration::from_secs(timeout_secs)))
-        .user_agent(USER_AGENT)
-        .build()
-        .into()
+    crate::http::agent(15, timeout_secs, Some(USER_AGENT))
 }
 
 pub fn check(current_version: &str) -> Result<UpdateCheckResult, DatabaseError> {
