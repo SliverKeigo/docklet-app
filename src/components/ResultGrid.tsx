@@ -11,20 +11,21 @@ import { activeQuerySql, activeTab, connectionKindOf, openExtension, pinQueryRes
 import { extensionCommandsFor } from "../state/extensions";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
 import { filterResultIndices, sortResultIndices } from "../state/resultFilter";
-import type { ScriptStep } from "../types/app";
+import { diffQueryResults, formatDiffMarkdown, guessDiffKeyColumn, type DiffRowKind } from "../state/resultDiff";
+import type { PinnedQueryResult, ScriptStep } from "../types/app";
 import { errorText } from "../state/live";
 import { native } from "../state/native";
 import type { DatabaseKind, QueryResult, Value } from "../types/database";
 import { gridSelection } from "./gridSelection";
 import { FindBar, gridFind } from "./FindBar";
-import { Dot, Empty, GRID_CLASSES, Notice, NUMERIC_CELL, ToolbarSeparator } from "../ui/surface";
+import { Badge, Dot, Empty, GRID_CLASSES, Notice, NUMERIC_CELL, ToolbarSeparator } from "../ui/surface";
 import { SearchField, SelectField } from "../ui/form";
 import { TabBar } from "../ui/TabBar";
 import { SHORTCUTS } from "./MainToolbar";
 import { Button, IconButton } from "../ui/Button";
 import { ValueViewer, type ViewedCell } from "./ValueViewer";
 import { RowInspector, SelectionStatsBar } from "./RowInspector";
-import { revealSqlLine } from "./SqlEditor";
+import { revealSqlLine, sqlEditorFocused } from "./SqlEditor";
 
 export function formatValue(value: Value, nullLabel = nullDisplayText()): string {
   switch (value.type) {
@@ -133,6 +134,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     }
   }
   const isActiveResult = () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() !== "message";
+  const isResultFindEnabled = () => isActiveResult() && !sqlEditorFocused();
 
   // Wide-result column pin & hide (keyed by original column index so duplicate column names stay distinct).
   const pinnedCols = signal<number[]>([]);
@@ -253,7 +255,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
       grid?.scrollToRow(row);
       grid?.scrollToColumn(String(origColIndex(column)));
     },
-    isActiveResult,
+    isResultFindEnabled,
   );
 
   // Right-side Row Inspector (⌘I) for wide query results.
@@ -690,6 +692,152 @@ function RunningClock() {
   );
 }
 
+/** Pinned result ID currently shown in side-by-side diff mode against the live query result. */
+const diffPinId = signal<string | null>(null);
+
+const DIFF_ROW_LABEL: Record<DiffRowKind, string> = {
+  added: "新增",
+  removed: "删除",
+  changed: "修改",
+  same: "未变",
+};
+
+function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResult }) {
+  const initialKey = guessDiffKeyColumn(props.baseline.result, props.current);
+  const keyChoice = signal<string>(initialKey ?? "__row__");
+  const onlyDiffs = signal(true);
+
+  const diff = computed(() =>
+    diffQueryResults(
+      props.baseline.result,
+      props.current,
+      keyChoice() === "__row__" ? null : keyChoice(),
+      nullDisplayText(),
+    ),
+  );
+
+  const totalDiffs = computed(() => {
+    const c = diff().counts;
+    return c.added + c.removed + c.changed;
+  });
+
+  const shownRows = computed(() => {
+    const all = diff().rows;
+    return onlyDiffs() && totalDiffs() > 0 ? all.filter((r) => r.kind !== "same") : all;
+  });
+
+  const gridData = computed(() =>
+    shownRows().map((r) => [DIFF_ROW_LABEL[r.kind], ...r.cells.map((c) => c.text)]),
+  );
+
+  const gridColumns = computed(() => {
+    const data = gridData();
+    return [
+      { key: "__status__", title: "差异", width: 64, minWidth: 56, resizable: false, frozen: true },
+      ...diff().columns.map((name, i) => ({
+        key: String(i),
+        title: name,
+        width: columnWidth(name, 88, data, i + 1),
+        minWidth: 72,
+      })),
+    ];
+  });
+
+  const cellClasses = computed(() => {
+    const list: { row: number; column: number; class: string }[] = [];
+    const rows = shownRows();
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      if (row.kind === "added") {
+        list.push({ row: r, column: 0, class: "bg-success/18 text-success font-medium" });
+        for (let c = 0; c < row.cells.length; c++) list.push({ row: r, column: c + 1, class: "bg-success/10" });
+      } else if (row.kind === "removed") {
+        list.push({ row: r, column: 0, class: "bg-destructive/18 text-destructive font-medium" });
+        for (let c = 0; c < row.cells.length; c++) list.push({ row: r, column: c + 1, class: "bg-destructive/10" });
+      } else if (row.kind === "changed") {
+        list.push({ row: r, column: 0, class: "bg-warning/25 text-warning font-medium" });
+        for (let c = 0; c < row.cells.length; c++) {
+          const cell = row.cells[c];
+          if (cell.kind === "changed") list.push({ row: r, column: c + 1, class: "bg-warning/25 font-medium text-foreground" });
+          else if (cell.kind === "added") list.push({ row: r, column: c + 1, class: "bg-success/12" });
+          else if (cell.kind === "removed") list.push({ row: r, column: c + 1, class: "bg-destructive/12" });
+        }
+      } else {
+        list.push({ row: r, column: 0, class: "text-muted-foreground" });
+      }
+    }
+    return list;
+  });
+
+  const keyItems = computed(() => [
+    { value: "__row__", title: "按行序匹配" },
+    ...diff().sharedColumns.map((col) => ({ value: col, title: `按列「${col}」匹配` })),
+  ]);
+
+  return (
+    <View class="flex-1 bg-background">
+      <View class="flex-row items-center gap-2 px-3 h-9 border-b border-border bg-muted/45 min-w-0">
+        <Text class="text-ui-xs font-medium text-foreground">{`对比：${props.baseline.label} → 当前结果`}</Text>
+        <Badge tone={diff().counts.added > 0 ? "success" : "neutral"} label={`新增 +${diff().counts.added}`} />
+        <Badge tone={diff().counts.removed > 0 ? "danger" : "neutral"} label={`删除 -${diff().counts.removed}`} />
+        <Badge tone={diff().counts.changed > 0 ? "warning" : "neutral"} label={`修改 ~${diff().counts.changed}`} />
+        <Badge tone="neutral" label={`未变 ${diff().counts.same}`} />
+        <View class="flex-1" />
+        <View class="w-40">
+          <SelectField
+            label="行匹配方式"
+            compact
+            items={keyItems()}
+            value={keyChoice()}
+            onChange={(v) => keyChoice.set(v)}
+          />
+        </View>
+        {totalDiffs() > 0 ? (
+          <Button
+            label={onlyDiffs() ? "显示全部行" : "仅看差异行"}
+            variant="ghost"
+            size="sm"
+            onPress={() => onlyDiffs.set(!onlyDiffs())}
+          />
+        ) : null}
+        <Button
+          label="复制差异报告"
+          icon="copy"
+          variant="ghost"
+          size="sm"
+          onPress={() => void copyText(formatDiffMarkdown(diff(), props.baseline.label), "差异报告")}
+        />
+      </View>
+
+      {totalDiffs() === 0 && onlyDiffs() ? (
+        <Empty
+          icon="check"
+          tone="success"
+          title="两次查询结果完全一致"
+          detail={`共 ${diff().counts.same} 行、${diff().columns.length} 列无任何差异`}
+        >
+          <Button label="查看全部行" variant="secondary" size="sm" onPress={() => onlyDiffs.set(false)} />
+        </Empty>
+      ) : (
+        <DataTable
+          class="flex-1 bg-background"
+          accessibilityLabel="查询结果差异对比"
+          columns={gridColumns()}
+          data={gridData()}
+          rowHeight={gridRowHeight()}
+          headerHeight={28}
+          fontFamily={gridFontFamily()}
+          fontSize={gridFontSize()}
+          stripe={gridStripe()}
+          classes={GRID_CLASSES}
+          cellClasses={cellClasses()}
+          empty={<Empty title="没有差异行" />}
+        />
+      )}
+    </View>
+  );
+}
+
 /**
  * The result panel's tab bar: 结果 / 消息, what the run returned, and the
  * fold button. Folded (⌘J) it is all that shows; a tab opens it again.
@@ -722,14 +870,30 @@ export function ResultHeader() {
       />
       <View class="flex-1 min-w-0 flex-row items-center justify-end gap-2">
         {activePin() ? (
-          <Button
-            label="取消固定"
-            accessibilityLabel="关闭当前固定结果快照"
-            icon="close"
-            variant="ghost"
-            size="sm"
-            onPress={() => tab() && unpinQueryResult(tab()!.id, activePin()!.id)}
-          />
+          <>
+            {run()?.result && run()!.result!.columns.length > 0 ? (
+              <Button
+                label={diffPinId() === activePin()!.id ? "退出对比" : "与当前结果对比"}
+                accessibilityLabel={diffPinId() === activePin()!.id ? "退出差异对比" : "与当前查询结果对比差异"}
+                variant={diffPinId() === activePin()!.id ? "secondary" : "ghost"}
+                size="sm"
+                hint="逐行逐列对比此固定快照与当前最新查询结果的增删改差异"
+                onPress={() => diffPinId.set(diffPinId() === activePin()!.id ? null : activePin()!.id)}
+              />
+            ) : null}
+            <Button
+              label="取消固定"
+              accessibilityLabel="关闭当前固定结果快照"
+              icon="close"
+              variant="ghost"
+              size="sm"
+              onPress={() => {
+                const pin = activePin()!;
+                if (diffPinId() === pin.id) diffPinId.set(null);
+                if (tab()) unpinQueryResult(tab()!.id, pin.id);
+              }}
+            />
+          </>
         ) : queryTab()?.running ? (
           <RunningClock />
         ) : run()?.result ? (
@@ -873,13 +1037,19 @@ export function ResultGrid() {
       ) : null}
       <View class={queryTab()?.running ? "h-[2px] bg-signal transition-colors duration-150" : "h-[2px] bg-transparent transition-colors duration-150"} />
       {activePinned() ? (
-        [activePinned()!.id].map(() => (
-          <ResultTable
-            result={activePinned()!.result}
-            sql={activePinned()!.sql}
-            dialect={connectionKindOf(queryTab()?.connectionId)}
-          />
-        ))
+        diffPinId() === activePinned()!.id && result() && result()!.columns.length > 0 ? (
+          [activePinned()!.id].map(() => (
+            <ResultDiffView baseline={activePinned()!} current={result()!} />
+          ))
+        ) : (
+          [activePinned()!.id].map(() => (
+            <ResultTable
+              result={activePinned()!.result}
+              sql={activePinned()!.sql}
+              dialect={connectionKindOf(queryTab()?.connectionId)}
+            />
+          ))
+        )
       ) : resultPane() === "message" ? (
         <View class="flex-1 p-4 gap-3">
           {run()?.steps ? (

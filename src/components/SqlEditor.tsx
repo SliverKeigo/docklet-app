@@ -1,14 +1,55 @@
-import { computed, effect } from "nsh";
-import { Editor, type EditorDecoration, type EditorRef } from "nsh/base";
+import { computed, effect, keymap, signal, Text, View } from "nsh";
+import { Button as BaseButton, Editor, Input, type EditorDecoration, type EditorRef, type EditorSearch, type EditorSearchResult } from "nsh/base";
 import { completions, joinConditionAt, qualifierAt, referencedTables, statementAround } from "../sql/complete";
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { ensureColumns, ensureDetails, ensureRoutines, loadSchemaObjects } from "../state/live";
 import { parseSqlErrorLocation } from "../sql/errorLocation";
 import { highlight, type KnownNames } from "../sql/highlight";
 import { computeCommentEdits, formatSql, positionOf } from "../sql/statements";
-import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, catalogOf, cursor, editorSelection, queryStatements, queryTab, setActiveSql, status } from "../state/store";
+import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, activeTab, catalogOf, cursor, editorSelection, queryStatements, queryTab, resultCollapsed, resultPane, setActiveSql, status } from "../state/store";
+import { Button, IconButton } from "../ui/Button";
+import { Icon } from "../ui/Icon";
 
 let editor: EditorRef | undefined;
+
+/** Tracks whether the SQL editor (or its find bar) currently owns focus on a query tab. */
+export const sqlEditorFocused = signal(false);
+
+const findOpen = signal(false);
+const replaceOpen = signal(false);
+const findQuery = signal("");
+const replaceText = signal("");
+const caseSensitive = signal(false);
+const wholeWord = signal(false);
+const useRegex = signal(false);
+const inSelection = signal(false);
+const searchResult = signal<EditorSearchResult>({ count: 0, current: null, error: null });
+
+/** Opens the SQL editor's find (or find & replace) bar, seeding from any single-line selection. */
+export function openSqlFind(withReplace = false, presetQuery?: string) {
+  if (presetQuery !== undefined) {
+    findQuery.set(presetQuery);
+  } else {
+    const sel = editorSelection();
+    if (sel && sel.start.line === sel.end.line && sel.start.column !== sel.end.column) {
+      const lines = activeQuerySql().split("\n");
+      const line = lines[sel.start.line] ?? "";
+      const a = Math.min(sel.start.column, sel.end.column);
+      const b = Math.max(sel.start.column, sel.end.column);
+      const picked = line.slice(a, b);
+      if (picked && picked.length <= 200) findQuery.set(picked);
+    }
+  }
+  findOpen.set(true);
+  if (withReplace) replaceOpen.set(true);
+}
+
+/** Closes the SQL editor find & replace bar and returns focus to the editor. */
+export function closeSqlFind() {
+  findOpen.set(false);
+  inSelection.set(false);
+  editor?.focus();
+}
 
 /** Lays out the active query's SQL (⌘⇧F), as one edit undo takes back. */
 export function formatActiveSql() {
@@ -51,6 +92,122 @@ export function revealSqlLine(line1Based: number) {
   if (!editor) return;
   editor.goToLine(Math.max(0, Math.trunc(line1Based) - 1));
   editor.focus();
+}
+
+function ToggleChip(props: { label: string; accessibilityLabel: string; hint: string; active: boolean; onPress: () => void }) {
+  return (
+    <BaseButton
+      accessibilityLabel={props.accessibilityLabel}
+      tooltip={props.hint}
+      class={`px-1.5 h-6 justify-center rounded border transition-colors duration-100 ${
+        props.active
+          ? "bg-signal text-signal-foreground border-signal"
+          : "bg-card border-input hover:bg-accent"
+      }`}
+      onPress={props.onPress}
+    >
+      <Text class={props.active ? "text-ui-xs font-mono font-medium text-signal-foreground" : "text-ui-xs font-mono text-muted-foreground"}>
+        {props.label}
+      </Text>
+    </BaseButton>
+  );
+}
+
+function SqlFindBar() {
+  keymap.bind(
+    {
+      escape: closeSqlFind,
+      "shift+enter": () => editor?.run("findPrevious"),
+    },
+    { when: "always" },
+  );
+
+  const countText = () => {
+    const res = searchResult();
+    if (res.error) return "正则有误";
+    if (!findQuery()) return "";
+    if (res.count === 0) return "无匹配";
+    return `${(res.current ?? 0) + 1} / ${res.count}`;
+  };
+
+  async function replaceAllMatches() {
+    if (!editor || !findQuery() || searchResult().error) return;
+    const res = await editor.replaceAll(replaceText());
+    status.set(res.count > 0 ? `已在当前 SQL 中替换 ${res.count} 处` : "没有可替换的匹配项");
+  }
+
+  return (
+    <View class="border-b border-border bg-muted/60 px-3 py-1.5 gap-1.5">
+      <View class="flex-row items-center gap-1.5">
+        <IconButton
+          label={replaceOpen() ? "收起替换栏" : "展开替换栏"}
+          icon={replaceOpen() ? "chevron-down" : "chevron-right"}
+          size="sm"
+          onPress={() => replaceOpen.set(!replaceOpen())}
+        />
+        <Icon name="search" size={12} />
+        <Input
+          class="w-56 px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
+          accessibilityLabel="查找 SQL"
+          placeholder="在 SQL 中查找…"
+          autoFocus
+          autoCorrect={false}
+          value={findQuery()}
+          onFocus={() => sqlEditorFocused.set(true)}
+          onChange={({ value }) => findQuery.set(value)}
+          onSubmit={() => editor?.run("findNext")}
+        />
+        <ToggleChip label="Aa" accessibilityLabel="区分大小写" hint="区分大小写" active={caseSensitive()} onPress={() => caseSensitive.set(!caseSensitive())} />
+        <ToggleChip label="W" accessibilityLabel="全词匹配" hint="仅匹配完整单词" active={wholeWord()} onPress={() => wholeWord.set(!wholeWord())} />
+        <ToggleChip label=".*" accessibilityLabel="正则表达式" hint="使用正则表达式查找（替换支持 $1 分组）" active={useRegex()} onPress={() => useRegex.set(!useRegex())} />
+        <ToggleChip label="选区" accessibilityLabel="仅在选区内查找" hint="仅在当前选中的 SQL 范围内查找替换" active={inSelection()} onPress={() => inSelection.set(!inSelection())} />
+        <Text
+          class={
+            searchResult().error || (findQuery() && searchResult().count === 0)
+              ? "text-ui-xs text-destructive min-w-14"
+              : "text-ui-xs font-mono text-muted-foreground min-w-14"
+          }
+        >
+          {countText()}
+        </Text>
+        <IconButton label="上一个匹配" icon="chevron-up" size="sm" disabled={searchResult().count === 0} onPress={() => editor?.run("findPrevious")} />
+        <IconButton label="下一个匹配" icon="chevron-down" size="sm" disabled={searchResult().count === 0} onPress={() => editor?.run("findNext")} />
+        <View class="flex-1" />
+        <IconButton label="关闭 SQL 查找" icon="close" size="sm" onPress={closeSqlFind} />
+      </View>
+
+      {replaceOpen() ? (
+        <View class="flex-row items-center gap-1.5 pl-7">
+          <Input
+            class="w-56 px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
+            accessibilityLabel="替换为"
+            placeholder="替换为…"
+            autoCorrect={false}
+            value={replaceText()}
+            onFocus={() => sqlEditorFocused.set(true)}
+            onChange={({ value }) => replaceText.set(value)}
+            onSubmit={() => {
+              if (findQuery() && searchResult().count > 0) editor?.replace(replaceText());
+            }}
+          />
+          <Button
+            label="替换当前"
+            variant="secondary"
+            size="sm"
+            disabled={!findQuery() || searchResult().count === 0 || !!searchResult().error}
+            onPress={() => editor?.replace(replaceText())}
+          />
+          <Button
+            label="全部替换"
+            variant="secondary"
+            size="sm"
+            disabled={!findQuery() || searchResult().count === 0 || !!searchResult().error}
+            onPress={() => void replaceAllMatches()}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 export function SqlEditor() {
@@ -123,40 +280,91 @@ export function SqlEditor() {
     return extra.length ? [...extra, ...base] : base;
   });
 
+  const editorSearch = computed<EditorSearch | null>(() =>
+    findOpen() && findQuery()
+      ? {
+          query: findQuery(),
+          caseSensitive: caseSensitive(),
+          wholeWord: wholeWord(),
+          regex: useRegex(),
+          inSelection: inSelection(),
+        }
+      : null,
+  );
+
+  // Bind ⌘⌥F / Ctrl+H for SQL Find & Replace on any active query tab, and ⌘F / Ctrl+F
+  // whenever the SQL editor has focus or no result grid is visible.
+  const isActiveQuery = computed(() => activeTab()?.kind === "query");
+  const hasResultGrid = computed(() => {
+    const qt = queryTab();
+    if (!qt || resultCollapsed() || resultPane() === "message") return false;
+    return (qt.run?.result?.rows.length ?? 0) > 0 || (qt.pinnedResults.length > 0 && resultPane().startsWith("pin:"));
+  });
+  effect(() => {
+    if (!isActiveQuery()) return;
+    return keymap.bind(
+      {
+        "mod+alt+f": () => openSqlFind(true),
+        "ctrl+h": () => openSqlFind(true),
+      },
+      { when: "always" },
+    );
+  });
+  effect(() => {
+    if (!isActiveQuery()) return;
+    if (!sqlEditorFocused() && hasResultGrid()) return;
+    return keymap.bind(
+      {
+        "mod+f": () => openSqlFind(false),
+        "ctrl+f": () => openSqlFind(false),
+      },
+      { when: "always" },
+    );
+  });
+
   return (
-    <Editor
-      ref={(ref) => (editor = ref)}
-      class="flex-1 bg-background"
-      accessibilityLabel="SQL 编辑器"
-      language="sql"
-      highlighting={false}
-      decorations={decorations()}
-      placeholder="输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘/ 注释，⌘⇧F 格式化"
-      fontFamily={appearance().editorFont}
-      fontSize={appearance().editorFontSize}
-      lineHeight={editorLineHeightPx()}
-      lineNumbers={appearance().editorLineNumbers}
-      activeLine={appearance().editorActiveLine}
-      softWrap={appearance().editorSoftWrap}
-      autoClose
-      autoIndent
-      tabSize={appearance().editorTabSize}
-      scrollBeyondLastLine={4}
-      completion
-      completionTriggerCharacters={["."]}
-      classes={{
-        gutter: "pl-3 pr-3 bg-background",
-        lineNumber: "text-muted-foreground",
-        activeLineNumber: "text-foreground",
-        content: "pl-1 pt-1",
-        activeLine: "bg-muted/70",
-        selection: "bg-signal/25",
-        caret: "bg-signal",
-        matchingBracket: "border border-input rounded-sm",
-        placeholder: "text-muted-foreground",
-      }}
-      value={activeQuerySql()}
-      onChange={({ value }) => setActiveSql(value)}
+    <View class="flex-1 bg-background">
+      {findOpen() ? <SqlFindBar /> : null}
+      <Editor
+        ref={(ref) => (editor = ref)}
+        class="flex-1 bg-background"
+        accessibilityLabel="SQL 编辑器"
+        language="sql"
+        highlighting={false}
+        search={editorSearch()}
+        decorations={decorations()}
+        placeholder="输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘/ 注释，⌘F 查找，⌘⇧F 格式化"
+        fontFamily={appearance().editorFont}
+        fontSize={appearance().editorFontSize}
+        lineHeight={editorLineHeightPx()}
+        lineNumbers={appearance().editorLineNumbers}
+        activeLine={appearance().editorActiveLine}
+        softWrap={appearance().editorSoftWrap}
+        autoClose
+        autoIndent
+        tabSize={appearance().editorTabSize}
+        scrollBeyondLastLine={4}
+        completion
+        completionTriggerCharacters={["."]}
+        classes={{
+          gutter: "pl-3 pr-3 bg-background",
+          lineNumber: "text-muted-foreground",
+          activeLineNumber: "text-foreground",
+          content: "pl-1 pt-1",
+          activeLine: "bg-muted/70",
+          selection: "bg-signal/25",
+          searchMatch: "bg-warning/35 rounded-xs",
+          currentSearchMatch: "bg-signal/35 rounded-xs border border-signal",
+          caret: "bg-signal",
+          matchingBracket: "border border-input rounded-sm",
+          placeholder: "text-muted-foreground",
+        }}
+        value={activeQuerySql()}
+        onFocus={() => sqlEditorFocused.set(true)}
+        onBlur={() => sqlEditorFocused.set(false)}
+        onSearchChange={({ result }) => searchResult.set(result)}
+        onFindWithSelection={({ query }) => openSqlFind(false, query)}
+        onChange={({ value }) => setActiveSql(value)}
       onSelectionChange={({ selections }) => {
         const primary = selections[selections.length - 1];
         if (!primary) return;
@@ -187,6 +395,7 @@ export function SqlEditor() {
         }
         editor?.presentCompletions(request.id, completions(tab.sql, request.offset, catalogOf(tab.connectionId)));
       }}
-    />
+      />
+    </View>
   );
 }

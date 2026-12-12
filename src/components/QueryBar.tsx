@@ -5,9 +5,10 @@ import { connect } from "../state/commands";
 import { sessions } from "../state/live";
 import { activeCatalog, activeStatementIndex, connectionOf, connections, editorSelection, isReadOnlyConnection, queryStatements, queryTab, schemaPicker, setTabConnection } from "../state/store";
 import { ENVIRONMENT_META } from "../types/app";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
 import { SelectField } from "../ui/form";
 import { Badge, Dot } from "../ui/surface";
+import { openSqlFind } from "./SqlEditor";
 
 export function QueryBar() {
   const connectionId = () => queryTab()?.connectionId ?? null;
@@ -75,6 +76,14 @@ export function QueryBar() {
           <Text class="text-ui-xs text-muted-foreground line-clamp-1">{scopeText()}</Text>
         </View>
       ) : null}
+      <IconButton
+        label="在 SQL 中查找和替换"
+        icon="search"
+        size="sm"
+        tone="muted-foreground"
+        keys="mod+alt+f"
+        onPress={() => openSqlFind(true)}
+      />
     </View>
   );
 }
