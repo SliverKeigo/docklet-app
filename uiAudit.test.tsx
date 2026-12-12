@@ -356,3 +356,119 @@ test("A1+A2: sidebar programmable objects source viewer, pinned result compariso
   expect(app.texts().some((t) => t.includes("UPDATE HR.EMPLOYEES"))).toBe(true);
   expect(app.texts().some((t) => t.includes("WHERE EMPLOYEE_ID = 0;"))).toBe(true);
 });
+
+test("D1+D2+D4: SQL editor find & replace, pinned vs current Result Diff, and Chart extension view", async () => {
+  let runNum = 0;
+  const base = sampleDatabase() as Stubs;
+  const stubs: Stubs = {
+    ...base,
+    "Database.executeQuery": () => {
+      runNum++;
+      if (runNum === 1) {
+        return JSON.stringify({
+          queryId: "q-1",
+          columns: [
+            { name: "dept", dataType: "VARCHAR" },
+            { name: "total", dataType: "INTEGER" },
+          ],
+          rows: [
+            [{ type: "text", value: "研发" }, { type: "int", value: 100 }],
+            [{ type: "text", value: "销售" }, { type: "int", value: 80 }],
+          ],
+          rowsAffected: null,
+          elapsedMs: 3,
+          truncated: false,
+        });
+      }
+      return JSON.stringify({
+        queryId: "q-2",
+        columns: [
+          { name: "dept", dataType: "VARCHAR" },
+          { name: "total", dataType: "INTEGER" },
+        ],
+        rows: [
+          [{ type: "text", value: "研发" }, { type: "int", value: 125 }],
+          [{ type: "text", value: "运营" }, { type: "int", value: 60 }],
+        ],
+        rowsAffected: null,
+        elapsedMs: 4,
+        truncated: false,
+      });
+    },
+    "Extensions.list": () =>
+      JSON.stringify([
+        {
+          id: "query-chart",
+          name: "查询结果图表可视化 (Chart)",
+          description: "查询结果图表可视化",
+          version: "0.1.0",
+          apiVersion: "0.1.0",
+          executable: "docklet-ext-chart",
+          commands: [
+            { id: "visualize-result", label: "可视化图表", description: "将当前查询结果绘制为图表", slot: "query", display: "tab", inputs: ["queryContext"], options: [] },
+          ],
+          settings: [],
+          dir: "/tmp/ext/query-chart",
+          enabled: true,
+          status: "ready",
+          values: {},
+        },
+      ]),
+    "Extensions.invoke": () =>
+      JSON.stringify({
+        ok: true,
+        title: "total 按 dept 分布",
+        subtitle: "柱状图 · 共 2 行",
+        views: [
+          {
+            kind: "chart",
+            label: "图表 (柱状图)",
+            chart: {
+              chartType: "bar",
+              title: "total 按 dept 分布",
+              subtitle: "柱状图 · 共 2 行",
+              categories: ["研发", "运营"],
+              series: [{ name: "total", values: [125, 60], color: "#2563eb" }],
+            },
+          },
+        ],
+        exports: [],
+      }),
+  };
+
+  const app = await open(stubs);
+  await app.press("HR");
+
+  // 1. SQL Editor Find & Replace (⌘⌥F / QueryBar icon button)
+  await app.type("SQL 编辑器", "SELECT old_tbl.id, old_tbl.name FROM old_tbl");
+  await app.press("在 SQL 中查找和替换");
+  expect(app.accessibility("查找 SQL")).not.toBeNull();
+  await app.type("查找 SQL", "old_tbl");
+  expect(app.texts()).toContain("1 / 3");
+  await app.type("替换为", "new_tbl");
+  await app.press("全部替换");
+  expect(app.texts().some((t) => t.includes("new_tbl.id"))).toBe(true);
+  await app.press("关闭 SQL 查找");
+  expect(app.accessibility("查找 SQL")).toBeNull();
+
+  // 2. Pin run 1, run 2, and open Result Diff comparing pinned baseline vs current result.
+  await app.press("运行");
+  await app.press("固定当前查询结果用于对比");
+  await app.press("结果");
+  await app.press("运行");
+  const pinLabel = app.texts().find((t) => t.startsWith("📌 固定 1"))!;
+  await app.press(pinLabel);
+  await app.press("与当前查询结果对比差异");
+  expect(app.texts()).toContain("新增 +1");
+  expect(app.texts()).toContain("删除 -1");
+  expect(app.texts()).toContain("修改 ~1");
+  expect(app.texts()).toContain("100 → 125");
+  await app.press("退出差异对比");
+
+  // 3. Invoke Chart extension and confirm GPU ChartCanvas mounts cleanly.
+  await app.press("结果");
+  await app.press("可视化图表");
+  expect(app.accessibility("total 按 dept 分布")).not.toBeNull();
+  expect(app.texts()).toContain("柱状图 · 共 2 行");
+  expect(app.texts()).toContain("导出 PNG (2x)…");
+});

@@ -353,12 +353,29 @@ export interface ReportSection {
   items: ReportItem[];
 }
 
+export interface ChartSeries {
+  name: string;
+  values: (number | null)[];
+  color?: string;
+}
+
+export interface ChartPayload {
+  chartType: "bar" | "hbar" | "line" | "pie";
+  title: string;
+  subtitle?: string;
+  xLabel?: string;
+  yLabel?: string;
+  categories: string[];
+  series: ChartSeries[];
+}
+
 export type ExtensionView =
   | { kind: "report"; label: string; summary?: string; sections: ReportSection[] }
   | { kind: "sql"; label: string; sql: string; hint?: string }
   | { kind: "markdown"; label: string; text: string }
   | { kind: "code"; label: string; text: string }
-  | { kind: "graph"; label: string; graph: GraphPayload };
+  | { kind: "graph"; label: string; graph: GraphPayload }
+  | { kind: "chart"; label: string; chart: ChartPayload };
 
 export interface ExtensionExport {
   label: string;

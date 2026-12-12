@@ -209,6 +209,36 @@
           "size": 131588
         }
       }
+    },
+    {
+      "repository": "SliverKeigo/docklet-ext-chart",
+      "id": "query-chart",
+      "name": "查询结果图表可视化 (Chart)",
+      "description": "一键将 SQL 查询结果自动转换为柱状图、横向条形图、折线图或环形占比图，支持交互预览与高清 PNG / 矢量 SVG / 离线 HTML 报表导出",
+      "version": "0.1.0",
+      "apiVersion": "0.1.0",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.0/docklet-ext-chart-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "6095ad2c5d5670b4875b503451e6aaf4e3ec2328990ca53fc0219ec495d4abd5",
+          "size": 231242
+        },
+        "darwin-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.0/docklet-ext-chart-0.1.0-darwin-x64.tar.gz",
+          "sha256": "c473292edf52c63ed203bd596409728866715eb488c0cc624611d08b4e2afb5d",
+          "size": 242270
+        },
+        "linux-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.0/docklet-ext-chart-0.1.0-linux-x64.tar.gz",
+          "sha256": "b9650f968b4d48a999b536088601a3d65909ce42b68bc729b6541fc25c83a4b4",
+          "size": 247322
+        },
+        "windows-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.0/docklet-ext-chart-0.1.0-windows-x64.tar.gz",
+          "sha256": "571161aeccb61e3a131b477720707f317e2dda68e943a4e680ceb823d52f2287",
+          "size": 152226
+        }
+      }
     }
   ]
 }

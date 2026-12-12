@@ -14,6 +14,7 @@ import type { ExtensionCommandOption, ExtensionExport, ExtensionResponse, Extens
 import { Button } from "../ui/Button";
 import { CheckField, Segmented, SelectField, TextField } from "../ui/form";
 import { Badge, Empty, Notice, Panel, SqlCodeView } from "../ui/surface";
+import { ChartCanvas } from "./ChartCanvas";
 import { GraphCanvas } from "./GraphCanvas";
 
 function defaultOptions(specs: ExtensionCommandOption[]): Record<string, unknown> {
@@ -370,6 +371,11 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
           </View>
         ) : !currentView() ? (
           <Empty icon="settings" title="没有输出内容" detail="请调整上方参数后点击「重新运行」" />
+        ) : currentView()!.kind === "chart" ? (
+          <ChartCanvas
+            chart={() => (currentView() as Extract<ExtOutputView, { kind: "chart" }>).chart}
+            exportBaseName={`docklet-chart-${command.id}`}
+          />
         ) : currentView()!.kind === "graph" ? (
           <GraphCanvas
             graph={() => (currentView() as Extract<ExtOutputView, { kind: "graph" }>).graph}
