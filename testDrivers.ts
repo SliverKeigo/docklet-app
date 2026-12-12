@@ -75,6 +75,9 @@ export function withDrivers(modules: object, installed: DriverInfo[] = [oracleDr
       if (idx >= 0) snippets.splice(idx, 1);
       return "null";
     },
+    "Vault.exportBackup": () => "null",
+    "Vault.pickBackup": () => "null",
+    "Vault.importBackup": () => JSON.stringify({ imported: 0, updated: 0, total: 0, passwordsRestored: 0, connections: [] }),
     // Synchronous exports take a value, which their stand-in returns at once.
     "Database.health": JSON.stringify({
         status: "ok",

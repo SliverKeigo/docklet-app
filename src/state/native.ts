@@ -125,6 +125,28 @@ export const extensions = {
   invoke: (id: string, request: unknown) => call<ExtensionResponse>(Extensions.invoke(id, JSON.stringify(request))),
 };
 
+export interface BackupExportResult {
+  path: string;
+  name: string;
+  count: number;
+  encrypted: boolean;
+}
+
+export interface BackupPreview {
+  path: string;
+  name: string;
+  encrypted: boolean;
+  count: number | null;
+}
+
+export interface BackupImportResult {
+  imported: number;
+  updated: number;
+  total: number;
+  passwordsRestored: number;
+  connections: SavedConnection[];
+}
+
 export const vault = {
   listConnections: () => call<SavedConnection[]>(Vault.listConnections()),
   saveConnections: (connections: SavedConnection[]) => call<null>(Vault.saveConnections(JSON.stringify(connections))),
@@ -139,6 +161,11 @@ export const vault = {
   deleteSnippet: (id: number) => call<null>(Vault.deleteSnippet(id)),
   getPreference: (key: string) => (typeof Vault.getPreference === "function" ? call<string | null>(Vault.getPreference(key)) : Promise.resolve(null)),
   setPreference: (key: string, value: string) => (typeof Vault.setPreference === "function" ? call<null>(Vault.setPreference(key, value)) : Promise.resolve(null)),
+  exportBackup: (includePasswords: boolean, passphrase: string) =>
+    call<BackupExportResult | null>(Vault.exportBackup(includePasswords, passphrase)),
+  pickBackup: () => call<BackupPreview | null>(Vault.pickBackup()),
+  importBackup: (path: string, passphrase: string, mode: "merge" | "replace") =>
+    call<BackupImportResult>(Vault.importBackup(path, passphrase, mode)),
 };
 
 interface SavedFile {

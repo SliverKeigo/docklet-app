@@ -7,6 +7,8 @@ mod extensions;
 mod files;
 mod history;
 mod imports;
+#[cfg(test)]
+mod integration_tests;
 mod registry;
 mod results;
 mod snippets;
@@ -337,6 +339,54 @@ impl Vault {
 
     pub async fn set_preference(key: String, value: String) -> Result<String, String> {
         off_thread(move || reply(vault::set_preference(&key, &value))).await
+    }
+
+    pub async fn export_backup(include_passwords: bool, passphrase: String) -> Result<String, String> {
+        let Some(path) = save_path(
+            "docklet-connections.json".into(),
+            FileFilter::new("Docklet 连接备份", ["json"]),
+        )
+        .await?
+        else {
+            return Ok("null".into());
+        };
+        off_thread(move || {
+            let (json, count) = vault::export_backup_json(include_passwords, &passphrase).map_err(error_json)?;
+            let write_res: Result<(), DatabaseError> = (|| {
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create(true).truncate(true);
+                #[cfg(unix)]
+                if include_passwords {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                use std::io::Write as _;
+                let mut f = opts
+                    .open(&path)
+                    .map_err(|e| DatabaseError::Internal { message: format!("无法写入备份文件：{e}") })?;
+                f.write_all(json.as_bytes())
+                    .map_err(|e| DatabaseError::Internal { message: format!("无法写入备份文件：{e}") })
+            })();
+            write_res.map_err(error_json)?;
+            reply(Ok::<_, DatabaseError>(serde_json::json!({
+                "path": path.to_string_lossy(),
+                "name": file_name(&path),
+                "count": count,
+                "encrypted": include_passwords,
+            })))
+        })
+        .await
+    }
+
+    pub async fn pick_backup() -> Result<String, String> {
+        let Some(path) = pick_one(OpenDialog::files().filter(FileFilter::new("Docklet 连接备份", ["json"]))).await? else {
+            return Ok("null".into());
+        };
+        off_thread(move || reply(vault::inspect_backup(&path))).await
+    }
+
+    pub async fn import_backup(path: String, passphrase: String, mode: String) -> Result<String, String> {
+        off_thread(move || reply(vault::import_backup_file(Path::new(&path), &passphrase, &mode))).await
     }
 }
 
