@@ -72,6 +72,9 @@ export function parseResultFilter(columns: QueryColumn[], raw: string): ResultFi
 
 function cellMatches(v: Value | undefined, needle: string): boolean {
   if (!v || v.type === "null") return needle === "null";
+  if (v.type === "text") return v.value.toLowerCase().includes(needle);
+  if (v.type === "int" || v.type === "float") return String(v.value).includes(needle);
+  if (v.type === "bool") return (v.value ? "true" : "false").includes(needle);
   return cellText(v).toLowerCase().includes(needle);
 }
 
@@ -140,12 +143,80 @@ export function compareValues(a: Value | undefined, b: Value | undefined, descen
   } else if (a.type === "bytes" && b.type === "bytes") {
     cmp = a.value.length - b.value.length;
   } else {
-    cmp = cellText(a).localeCompare(cellText(b), undefined, { sensitivity: "base", numeric: true });
+    const sa = cellText(a).toLowerCase();
+    const sb = cellText(b).toLowerCase();
+    cmp = sa < sb ? -1 : sa > sb ? 1 : 0;
   }
   return descending ? -cmp : cmp;
 }
 
-/** Sorts a copy of `indices` by `rows[idx][columnIndex]` without mutating `rows`. */
+/**
+ * Sorts a copy of `indices` by `rows[idx][columnIndex]` without mutating `rows`.
+ * Uses Schwartzian-transform $O(N)$ key extraction so sorting 50,000 rows avoids
+ * $O(N \log N)$ regex parsing, string lowercasing, and collator allocations.
+ */
 export function sortResultIndices(indices: number[], rows: Value[][], columnIndex: number, descending: boolean): number[] {
-  return [...indices].sort((ia, ib) => compareValues(rows[ia]?.[columnIndex], rows[ib]?.[columnIndex], descending));
+  const len = indices.length;
+  if (len <= 1) return [...indices];
+
+  const nonNullOrder: number[] = [];
+  const posToRow: number[] = [];
+  const nullIndices: number[] = [];
+  const numKeys: (number | null)[] = [];
+  const strKeys: string[] = [];
+  let allNumeric = true;
+  let allTextOnly = true;
+
+  for (let i = 0; i < len; i++) {
+    const rowIdx = indices[i];
+    const v = rows[rowIdx]?.[columnIndex];
+    if (!v || v.type === "null") {
+      nullIndices.push(rowIdx);
+      continue;
+    }
+    const pos = nonNullOrder.length;
+    nonNullOrder.push(pos);
+    posToRow.push(rowIdx);
+    const n = numericOf(v);
+    if (n != null) {
+      numKeys.push(n);
+      strKeys.push("");
+      allTextOnly = false;
+    } else {
+      allNumeric = false;
+      numKeys.push(null);
+      if (v.type === "text") strKeys.push(v.value.toLowerCase());
+      else if (v.type === "bool") strKeys.push(v.value ? "1" : "0");
+      else if (v.type === "bytes") strKeys.push(String(v.value.length).padStart(12, "0"));
+      else strKeys.push(cellText(v).toLowerCase());
+    }
+  }
+
+  const sign = descending ? -1 : 1;
+  if (allNumeric) {
+    const f64 = new Float64Array(numKeys.length);
+    for (let i = 0; i < numKeys.length; i++) f64[i] = numKeys[i]!;
+    nonNullOrder.sort((a, b) => (f64[a] - f64[b]) * sign);
+  } else if (allTextOnly) {
+    nonNullOrder.sort((a, b) => {
+      const sa = strKeys[a];
+      const sb = strKeys[b];
+      return sa < sb ? -sign : sa > sb ? sign : 0;
+    });
+  } else {
+    nonNullOrder.sort((a, b) => {
+      const na = numKeys[a];
+      const nb = numKeys[b];
+      if (na != null && nb != null) return (na - nb) * sign;
+      const sa = na != null ? String(na) : strKeys[a];
+      const sb = nb != null ? String(nb) : strKeys[b];
+      return sa < sb ? -sign : sa > sb ? sign : 0;
+    });
+  }
+
+  const out = new Array<number>(len);
+  const nn = nonNullOrder.length;
+  for (let i = 0; i < nn; i++) out[i] = posToRow[nonNullOrder[i]];
+  for (let i = 0; i < nullIndices.length; i++) out[nn + i] = nullIndices[i];
+  return out;
 }

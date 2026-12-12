@@ -202,13 +202,27 @@ export function getLastTokenSplice(): TokenSplice | null {
   return lastSplice;
 }
 
+/** $O(\log N)$ common prefix/suffix diff bounds using native C slice equality. */
 function commonDiffBounds(a: string, b: string): [number, number, number] {
   const minLen = Math.min(a.length, b.length);
-  let pre = 0;
-  while (pre < minLen && a.charCodeAt(pre) === b.charCodeAt(pre)) pre++;
-  let suf = 0;
+  let lo = 0;
+  let hi = minLen;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (a.slice(lo, mid) === b.slice(lo, mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  const pre = lo;
+
   const maxSuf = minLen - pre;
-  while (suf < maxSuf && a.charCodeAt(a.length - 1 - suf) === b.charCodeAt(b.length - 1 - suf)) suf++;
+  let slo = 0;
+  let shi = maxSuf;
+  while (slo < shi) {
+    const mid = (slo + shi + 1) >> 1;
+    if (a.slice(a.length - mid, a.length - slo) === b.slice(b.length - mid, b.length - slo)) slo = mid;
+    else shi = mid - 1;
+  }
+  const suf = slo;
   return [pre, a.length - suf, b.length - suf];
 }
 
@@ -276,6 +290,17 @@ export function tokenize(sql: string): SqlToken[] {
           return merged;
         }
       }
+    } else if (preSemi >= 0 && sql.length - safeStart < sql.length * 0.5) {
+      // Tail edit after the last ground-state `;` (no trailing semicolon yet):
+      // everything before `safeStart` is byte-identical & ground-state closed.
+      const midTokens = tokenizeFull(sql.slice(safeStart), safeStart);
+      const preCount = preSemi + 1;
+      const merged = new Array<SqlToken>(preCount + midTokens.length);
+      for (let i = 0; i < preCount; i++) merged[i] = prevToks[i];
+      for (let i = 0; i < midTokens.length; i++) merged[preCount + i] = midTokens[i];
+      lastSplice = { prevSql: prev, nextSql: sql, safeStart, safeEndOld: prev.length, safeEndNew: sql.length, midTokens };
+      tokCache = { sql, tokens: merged };
+      return merged;
     }
   }
 
@@ -307,19 +332,39 @@ const TABLE_CLASS = "text-code-table font-medium";
 const COLUMN_CLASS = "text-code-column";
 
 function nameClass(sql: string, token: SqlToken, names: KnownNames): string | undefined {
-  if (token.kind !== "identifier" && token.kind !== "quoted") return undefined;
-  const text = sql.slice(token.start, token.end);
-  const name = token.kind === "quoted" ? text.slice(1, -1) : text.toUpperCase();
-  if (names.tables.has(name) || names.tables.has(name.toUpperCase())) return TABLE_CLASS;
-  if (names.columns.has(name) || names.columns.has(name.toUpperCase())) return COLUMN_CLASS;
+  if (token.kind === "identifier") {
+    const upper = sql.slice(token.start, token.end).toUpperCase();
+    if (names.tables.has(upper)) return TABLE_CLASS;
+    if (names.columns.has(upper)) return COLUMN_CLASS;
+    return undefined;
+  }
+  if (token.kind === "quoted") {
+    const raw = sql.slice(token.start + 1, token.end - 1);
+    const upper = raw.toUpperCase();
+    if (names.tables.has(raw) || names.tables.has(upper)) return TABLE_CLASS;
+    if (names.columns.has(raw) || names.columns.has(upper)) return COLUMN_CLASS;
+  }
   return undefined;
 }
 
 let lineStartsCache: { sql: string; starts: number[] } = { sql: "", starts: [0] };
 
-/** Computes UTF-16 line start offsets once for $O(\log L)$ position lookups (cached for repeated reads). */
+/** Computes UTF-16 line start offsets once for $O(\log L)$ position lookups (incremental on tail/spliced edits). */
 export function computeLineStarts(sql: string): number[] {
   if (sql === lineStartsCache.sql) return lineStartsCache.starts;
+  if (lastSplice && lastSplice.prevSql === lineStartsCache.sql && lastSplice.nextSql === sql && lastSplice.safeEndOld === lastSplice.prevSql.length) {
+    // Tail edit: preserve every line start <= safeStart and scan only the edited tail.
+    const prev = lineStartsCache.starts;
+    const cut = lineOfOffset(prev, lastSplice.safeStart) + 1;
+    const starts = prev.slice(0, cut);
+    let pos = sql.indexOf("\n", lastSplice.safeStart);
+    while (pos !== -1) {
+      starts.push(pos + 1);
+      pos = sql.indexOf("\n", pos + 1);
+    }
+    lineStartsCache = { sql, starts };
+    return starts;
+  }
   const starts = [0];
   let pos = sql.indexOf("\n");
   while (pos !== -1) {

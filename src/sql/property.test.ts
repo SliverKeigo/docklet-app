@@ -3,6 +3,7 @@
 import { expect, test } from "nsh/test";
 import type { ColumnInfo, DatabaseKind, Value } from "../types/database";
 import { completions, type Catalog } from "./complete";
+import { parseConnectionUri } from "./connectionUri";
 import { addColumnSql, draftOf, modifiedParts, quoteIdentifier, validateDraft } from "./ddl";
 import { orderByReferences } from "./dump";
 import { editStatements } from "./edits";
@@ -10,6 +11,7 @@ import { explainSteps } from "./explain";
 import { computeLineStarts, highlight, highlightFull, tokenize, tokenizeFull } from "./highlight";
 import { numericLiteral, quoteSqlString } from "./literals";
 import { pageable, pageSql } from "./paging";
+import { detectSqlParams, substituteSqlParams, type ParamInput } from "./params";
 import { buildSelectSql } from "./select";
 import { formatSql, isModifyingStatement, offsetOf, positionOf, splitStatements, splitStatementsFull } from "./statements";
 import { formatRows, sourceTable } from "../state/copyFormats";
@@ -442,4 +444,96 @@ test("property: copyFormats, gridText, and tableData LRU respect bounds and edge
     }
   }
   clearTablePageCache();
+});
+
+// ---------------------------------------------------------------------------
+// Property 12: Tail-Edit Incremental Highlight Equivalence (no trailing `;`)
+// ---------------------------------------------------------------------------
+test("fuzz: incremental tail-edit highlight & lineStarts match stateless oracle across 200 edits", () => {
+  const rng = makeRng(0xf0221001);
+  const baseStmts = Array.from(
+    { length: 20 },
+    (_, i) => `SELECT a.id, a.name FROM tb_${i % 4} a WHERE a.code = 'V_${i}';`,
+  ).join("\n");
+  let tailDoc = `${baseStmts}\nSELECT * FROM tb_0 WHERE note = 'start`;
+  const known = { tables: new Set(["TB_0", "TB_1"]), columns: new Set(["ID", "NAME", "CODE"]) };
+  const tailPieces = ["a", " ", "\n", "'", "''", ";", "-- c\n", "/* x */", ":bind", "123", " FROM tb_1"];
+  tokenize(tailDoc);
+  highlight(tailDoc, known, tokenize(tailDoc), computeLineStarts(tailDoc));
+  for (let i = 0; i < 200; i++) {
+    const tailOffset = baseStmts.length + 1;
+    const pos = rng.int(tailOffset, tailDoc.length);
+    const del = rng.bool(0.35) ? rng.int(0, Math.min(8, tailDoc.length - pos)) : 0;
+    const ins = rng.bool(0.8) ? rng.pick(tailPieces) : "";
+    tailDoc = tailDoc.slice(0, pos) + ins + tailDoc.slice(pos + del);
+    const toks = tokenize(tailDoc);
+    const ls = computeLineStarts(tailDoc);
+    expect(toks).toEqual(tokenizeFull(tailDoc));
+    expect(highlight(tailDoc, known, toks, ls)).toEqual(highlightFull(tailDoc, known));
+    if (i % 40 === 39) tailDoc = `${baseStmts}\nSELECT * FROM tb_0 WHERE id = 1`;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Property 13: 3,000+ Fuzz Trials on SQL Bind Parameter Injection Immunity
+// ---------------------------------------------------------------------------
+test("fuzz: 3,000 randomized bind-param substitutions across 4 dialects never break out into multiple statements", () => {
+  const rng = makeRng(0xf0222002);
+  const modes: readonly ParamInput["mode"][] = ["auto", "text", "null"];
+  for (let i = 0; i < 3_000; i++) {
+    const dialect = rng.pick(DIALECTS);
+    const style = i % 3;
+    const sql =
+      style === 0
+        ? "SELECT * FROM users WHERE name = :p1 AND note = :p2"
+        : style === 1
+          ? "SELECT * FROM users WHERE name = $1 AND note = $2"
+          : "SELECT * FROM users WHERE name = ? AND note = ?";
+    const det = detectSqlParams(sql, dialect);
+    expect(det.params.length).toBe(2);
+    const vals: Record<string, ParamInput> = {};
+    for (const p of det.params) {
+      vals[p.key] = { value: randomAdversarial(rng, 4), mode: rng.pick(modes) };
+    }
+    const [substituted] = substituteSqlParams([sql], det, vals, dialect);
+    const stmts = splitStatementsFull(substituted, tokenizeFull(substituted, 0, dialect === "mysql"));
+    expect(stmts.length).toBe(1);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Property 14: 7,000+ Fuzz Trials on Connection URIs & 4-Dialect String Literals
+// ---------------------------------------------------------------------------
+test("fuzz: 7,000 randomized connection URI parses and 4-dialect literal quote checks never throw or escape", () => {
+  const rng = makeRng(0xf0223003);
+  const schemes = ["postgres", "postgresql", "mysql", "mariadb", "oracle"];
+  const hosts = ["localhost", "192.168.1.50", "db.prod.internal", "[::1]"];
+  for (let i = 0; i < 3_000; i++) {
+    if (i % 2 === 0) {
+      const sc = rng.pick(schemes);
+      const h = rng.pick(hosts);
+      const port = rng.int(1, 65535);
+      const pw = `p@:${i}#/${rng.pick(["a", "中文", "%20", "x=y&z"])}`;
+      const uri = `${sc}://admin:${encodeURIComponent(pw)}@${h}:${port}/appdb?sslmode=require`;
+      const parsed = parseConnectionUri(uri);
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.value.password).toBe(pw);
+        expect(parsed.value.port).toBe(port);
+        expect(parsed.value.sslMode).toBe("require");
+      }
+    } else {
+      const garbage = `${rng.pick(["", "http://", "postgres://", "jdbc:oracle:thin:", "sqlite://", "??"])}${randomAdversarial(rng, 3)}`;
+      const res = parseConnectionUri(garbage);
+      expect(typeof res.ok).toBe("boolean");
+    }
+  }
+  for (let i = 0; i < 4_000; i++) {
+    const dialect = rng.pick(DIALECTS);
+    const raw = randomAdversarial(rng, 5);
+    const lit = quoteSqlString(raw, dialect);
+    const toks = tokenizeFull(lit, 0, dialect === "mysql");
+    expect(toks.length).toBe(1);
+    expect(toks[0].kind).toBe("string");
+  }
 });

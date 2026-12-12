@@ -1,0 +1,98 @@
+import { expect, test } from "nsh/test";
+import { parseConnectionUri } from "./connectionUri";
+
+test("parseConnectionUri parses PostgreSQL, MySQL, Oracle, JDBC, and SQLite URIs", () => {
+  const pg = parseConnectionUri("postgresql://alice:p%40ss%3A1@db.example.com:5433/analytics?sslmode=require");
+  expect(pg).toEqual({
+    ok: true,
+    value: {
+      kind: "postgres",
+      host: "db.example.com",
+      port: 5433,
+      user: "alice",
+      password: "p@ss:1",
+      database: "analytics",
+      sslMode: "require",
+    },
+  });
+
+  const mysql = parseConnectionUri("mysql://root:sec@ret@10.0.0.5/shop?ssl-mode=PREFERRED");
+  expect(mysql).toEqual({
+    ok: true,
+    value: {
+      kind: "mysql",
+      host: "10.0.0.5",
+      port: 3306,
+      user: "root",
+      password: "sec@ret",
+      database: "shop",
+      sslMode: "prefer",
+    },
+  });
+
+  const oracle = parseConnectionUri("oracle://ihm_sysdba:secret@192.168.31.223:1521/orcl?connect_by=sid");
+  expect(oracle).toEqual({
+    ok: true,
+    value: {
+      kind: "oracle",
+      host: "192.168.31.223",
+      port: 1521,
+      user: "ihm_sysdba",
+      password: "secret",
+      connectBy: "sid",
+      serviceName: "orcl",
+      sslMode: undefined,
+    },
+  });
+
+  const jdbcOracle = parseConnectionUri("jdbc:oracle:thin:hr/welcome@//10.1.2.3:1522/FREEPDB1");
+  expect(jdbcOracle).toEqual({
+    ok: true,
+    value: {
+      kind: "oracle",
+      host: "10.1.2.3",
+      port: 1522,
+      user: "hr",
+      password: "welcome",
+      connectBy: "serviceName",
+      serviceName: "FREEPDB1",
+      sslMode: undefined,
+    },
+  });
+
+  const jdbcSid = parseConnectionUri("jdbc:oracle:thin:@192.168.31.223:1521:orcl");
+  expect(jdbcSid).toEqual({
+    ok: true,
+    value: {
+      kind: "oracle",
+      host: "192.168.31.223",
+      port: 1521,
+      user: undefined,
+      password: undefined,
+      connectBy: "sid",
+      serviceName: "orcl",
+      sslMode: undefined,
+    },
+  });
+
+  const sqlite = parseConnectionUri("sqlite:///Users/keigo/demo.db?mode=ro");
+  expect(sqlite).toEqual({
+    ok: true,
+    value: { kind: "sqlite", filePath: "/Users/keigo/demo.db", readOnly: true },
+  });
+
+  const mem = parseConnectionUri("sqlite:///:memory:");
+  expect(mem).toEqual({
+    ok: true,
+    value: { kind: "sqlite", filePath: ":memory:" },
+  });
+
+  const ipv6 = parseConnectionUri("postgres://admin@[::1]:5432/app");
+  expect(ipv6.ok && ipv6.value.host).toBe("::1");
+});
+
+test("parseConnectionUri rejects unsupported schemes and invalid ports with clear errors", () => {
+  expect(parseConnectionUri("").ok).toBe(false);
+  expect(parseConnectionUri("mongodb://localhost:27017/app").ok).toBe(false);
+  expect(parseConnectionUri("postgres://user@localhost:99999/db").ok).toBe(false);
+});
