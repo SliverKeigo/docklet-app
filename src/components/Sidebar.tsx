@@ -1,15 +1,17 @@
 // One tree for everything a database tool browses: connections at the top,
 // then schema, the table and view folders, and the objects themselves.
 import { computed, effect, signal, Text, untracked, View } from "nsh";
-import { Button as BaseButton, ContextMenu, MenuItem, MenuSeparator, Tree } from "nsh/base";
+import { Button as BaseButton, ContextMenu, MenuItem, MenuSeparator, Submenu, Tree } from "nsh/base";
 import type { TreeEntry } from "nsh/base";
+import { buildTableSqlTemplate, SQL_TEMPLATE_LABELS, type SqlTemplateKind } from "../sql/templates";
 import { type ConnectionEnvironment, ENVIRONMENT_META, KIND_LABELS } from "../types/app";
 import { confirmDeleteConnection, connect, copyText, disconnect, openEditConnection, openNewConnection, refresh } from "../state/commands";
-import { defaultSchemaOf, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
+import { cachedColumns, defaultSchemaOf, ensureColumns, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
 import { extensionCommandsFor } from "../state/extensions";
 import {
   activeTab,
   connectionGroups,
+  connectionKindOf,
   connectionNodeId,
   connectionOfNode,
   connections,
@@ -76,6 +78,31 @@ function Separator() {
   return <MenuSeparator class="h-px my-1 mx-1 bg-border" />;
 }
 
+/** Opens a new query tab pre-filled with a column-aware dialect SQL template for `object`. */
+async function openSqlTemplate(connectionId: string | null, schema: string, table: string, kind: SqlTemplateKind) {
+  const dialect = connectionKindOf(connectionId);
+  const cached = cachedColumns(connectionId, schema, table);
+  let columns = cached?.state === "ready" ? cached.value : [];
+  if (connectionId && columns.length === 0 && kind !== "count") {
+    try {
+      await ensureColumns(connectionId, schema, table);
+      const after = cachedColumns(connectionId, schema, table);
+      columns = after?.state === "ready" ? after.value : [];
+    } catch {
+      columns = [];
+    }
+  }
+  const sql = buildTableSqlTemplate(kind, schema, table, columns, dialect);
+  const titleMap: Record<SqlTemplateKind, string> = {
+    select: `${table} SELECT`,
+    count: `${table} COUNT`,
+    insert: `${table} INSERT`,
+    update: `${table} UPDATE`,
+    delete: `${table} DELETE`,
+  };
+  newQueryTab(sql, titleMap[kind], connectionId);
+}
+
 /** Takes `schema` out of the schemas the tree shows. */
 function hideSchema(connectionId: string, schema: string) {
   const connection = connections().find((c) => c.id === connectionId);
@@ -130,6 +157,25 @@ function RowMenu(props: { entry: TreeEntry }) {
         <Item label={object.view ? "打开视图" : "打开表"} onSelect={() => openTable(entry.id, "data")} />
         <Item label="查看结构" onSelect={() => openTable(entry.id, "columns")} />
         <Item label="在查询中打开" onSelect={() => openObject(entry.id)} />
+        <Submenu
+          trigger={
+            <View class="flex-row items-center justify-between gap-2 px-2.5 h-7 rounded-(--radius) hover:bg-accent focus:bg-accent">
+              <Text class="text-ui text-foreground">生成 SQL 模板</Text>
+              <Icon name="chevron-right" size={11} tone="muted-foreground" />
+            </View>
+          }
+        >
+          <Item label={SQL_TEMPLATE_LABELS.select} onSelect={() => void openSqlTemplate(connectionId, object.schema, object.name, "select")} />
+          <Item label={SQL_TEMPLATE_LABELS.count} onSelect={() => void openSqlTemplate(connectionId, object.schema, object.name, "count")} />
+          {!object.view ? (
+            <>
+              <Separator />
+              <Item label={SQL_TEMPLATE_LABELS.insert} onSelect={() => void openSqlTemplate(connectionId, object.schema, object.name, "insert")} />
+              <Item label={SQL_TEMPLATE_LABELS.update} onSelect={() => void openSqlTemplate(connectionId, object.schema, object.name, "update")} />
+              <Item label={SQL_TEMPLATE_LABELS.delete} onSelect={() => void openSqlTemplate(connectionId, object.schema, object.name, "delete")} />
+            </>
+          ) : null}
+        </Submenu>
         {connectionId ? (
           <Item
             label={pinned ? "取消置顶收藏" : "置顶收藏"}

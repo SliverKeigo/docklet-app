@@ -347,4 +347,12 @@ test("A1+A2: sidebar programmable objects source viewer, pinned result compariso
   expect(app.texts()).toContain("Steven");
   await app.press("关闭当前固定结果快照");
   expect(app.texts().some((t) => t.startsWith("📌 固定 1"))).toBe(false);
+
+  // 3. C1: Table right-click submenu generates column-aware dialect SQL templates.
+  await app.rightClick("text:EMPLOYEES");
+  await app.press("生成 SQL 模板");
+  await app.press("UPDATE 更新模板（带 WHERE）");
+  expect(app.texts()).toContain("EMPLOYEES UPDATE");
+  expect(app.texts().some((t) => t.includes("UPDATE HR.EMPLOYEES"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("WHERE EMPLOYEE_ID = 0;"))).toBe(true);
 });
