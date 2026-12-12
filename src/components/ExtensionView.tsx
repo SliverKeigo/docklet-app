@@ -4,10 +4,11 @@
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Editor } from "nsh/base";
 import { Menu } from "nsh/desktop";
+import { qualifyTable } from "../sql/ddl";
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { copyText } from "../state/commands";
 import type { ExtensionInvocation } from "../state/extensions";
-import { cachedColumns, cachedDetails, ensureColumns, ensureDetails, errorText, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
+import { cachedColumns, cachedDetails, ensureColumns, ensureDetails, errorText, execute, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
 import { extensions as nativeExtensions, files } from "../state/native";
 import { activeQuerySql, connectionKindOf, connections, newQueryTab, openTableOf, queryTab, status } from "../state/store";
 import type { ExtensionCommandOption, ExtensionExport, ExtensionResponse, ExtensionView as ExtOutputView } from "../types/database";
@@ -34,6 +35,7 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
   const needsTargetTable = command.inputs.includes("targetTable");
   const needsSchemaMeta = command.inputs.includes("schemaMetadata");
   const needsTableMeta = command.inputs.includes("tableMetadata");
+  const needsTableRows = command.inputs.includes("tableRows");
   const needsQueryContext = command.inputs.includes("queryContext");
 
   const options = signal<Record<string, unknown>>(defaultOptions(command.options));
@@ -126,6 +128,33 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
           columns: cols?.state === "ready" ? cols.value : [],
           details: det?.state === "ready" ? det.value : null,
         };
+      }
+
+      if (needsTableRows) {
+        const maxRows = Math.min(5000, Math.max(10, Number(options().maxRows ?? 1000) || 1000));
+        const readRows = async (cid: string, sc: string, tbl: string) => {
+          const kind = connectionKindOf(cid);
+          const target = qualifyTable(sc, tbl, kind);
+          const sql =
+            kind === "mssql"
+              ? `SELECT TOP (${maxRows}) * FROM ${target}`
+              : kind === "oracle"
+                ? `SELECT * FROM ${target} FETCH FIRST ${maxRows} ROWS ONLY`
+                : `SELECT * FROM ${target} LIMIT ${maxRows}`;
+          const res = await execute(cid, sql, { maxRows, allowMutation: false });
+          return { columns: res.columns, rows: res.rows, truncated: res.truncated || res.rows.length >= maxRows };
+        };
+        progress.set(`正在读取最多 ${maxRows} 行表数据进行比对…`);
+        const jobs: Promise<void>[] = [];
+        if (connectionId && schema && table) {
+          jobs.push(readRows(connectionId, schema, table).then((r) => { data.sourceRows = r; }));
+        }
+        if (needsTargetTable) {
+          const tCid = targetConnId(), tSchema = targetSchema(), tTable = targetTable();
+          jobs.push(readRows(tCid, tSchema, tTable).then((r) => { data.targetRows = r; }));
+        }
+        await Promise.all(jobs);
+        if (disposed || ticket !== runTicket) return;
       }
 
       if (needsSchemaMeta && connectionId && schema) {

@@ -915,7 +915,7 @@ const EXT_SLOT_LABEL: Record<string, string> = {
 function classifyExtension(id: string, installed: ExtensionInfo | null): ExtCategory {
   if (id === "er-diagram" || id === "schema-diff" || id === "schema-doc") return "schema";
   if (id === "explain-visualizer") return "query";
-  if (id === "mock-data" || id === "codegen") return "data";
+  if (id === "mock-data" || id === "codegen" || id === "data-diff") return "data";
   const slot = installed?.commands[0]?.slot;
   if (slot === "schema" || slot === "connection") return "schema";
   if (slot === "query") return "query";

@@ -239,6 +239,36 @@
           "size": 152226
         }
       }
+    },
+    {
+      "repository": "SliverKeigo/docklet-ext-data-diff",
+      "id": "data-diff",
+      "name": "表数据对比与同步 (Data Diff)",
+      "description": "跨库或跨模式按主键逐行比对两张表的实际数据差异，并生成 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 同步 INSERT / UPDATE / DELETE SQL",
+      "version": "0.1.0",
+      "apiVersion": "0.1.0",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.0/docklet-ext-data-diff-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "a09d15e0dd2f832e4985cb0e1287321fd84754d05664998451748da3a5fb65fa",
+          "size": 241119
+        },
+        "darwin-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.0/docklet-ext-data-diff-0.1.0-darwin-x64.tar.gz",
+          "sha256": "203b9ba73184aa8beaccfbc64b69d107ae6218bd6a601c93fed5b5668e722831",
+          "size": 251603
+        },
+        "linux-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.0/docklet-ext-data-diff-0.1.0-linux-x64.tar.gz",
+          "sha256": "3efd8c17f16fae2139d28a93b05da55cbd8cb61b9f07753df9307a16d56c9e5f",
+          "size": 260455
+        },
+        "windows-x64": {
+          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.0/docklet-ext-data-diff-0.1.0-windows-x64.tar.gz",
+          "sha256": "03c0e8cab6b923755a45eede41f038bf69292da4f771dd010cf61b8a07641e54",
+          "size": 160864
+        }
+      }
     }
   ]
 }

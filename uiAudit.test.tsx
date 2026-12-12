@@ -472,3 +472,58 @@ test("D1+D2+D4: SQL editor find & replace, pinned vs current Result Diff, and Ch
   expect(app.texts()).toContain("柱状图 · 共 2 行");
   expect(app.texts()).toContain("导出 PNG (2x)…");
 });
+
+test("E2: ExtensionView tableRows hook reads source & target rows read-only for data-diff extension", async () => {
+  let received: any = null;
+  const base = sampleDatabase() as Stubs;
+  const stubs: Stubs = {
+    ...base,
+    "Extensions.list": () =>
+      JSON.stringify([
+        {
+          id: "data-diff",
+          name: "表数据对比与同步 (Data Diff)",
+          description: "跨表数据行比对",
+          version: "0.1.0",
+          apiVersion: "0.1.0",
+          executable: "docklet-ext-data-diff",
+          commands: [
+            {
+              id: "diff-data",
+              label: "表数据对比与同步…",
+              description: "比对数据差异",
+              slot: "table",
+              display: "dialog",
+              inputs: ["tableMetadata", "targetTable", "tableRows"],
+              options: [{ key: "maxRows", label: "行数", type: "select", default: "500", choices: [{ value: "500", label: "500" }] }],
+            },
+          ],
+          settings: [],
+          dir: "/tmp/ext/data-diff",
+          enabled: true,
+          status: "ready",
+          values: {},
+        },
+      ]),
+    "Extensions.invoke": (_id: string, payloadJson: string) => {
+      received = JSON.parse(payloadJson);
+      return JSON.stringify({
+        ok: true,
+        title: "数据对比",
+        subtitle: "+0 / ~1 / -0",
+        views: [{ kind: "report", label: "差异报告", summary: "按主键比对完成", sections: [] }],
+        exports: [],
+      });
+    },
+  };
+
+  const app = await open(stubs);
+  await app.press("HR");
+  await app.rightClick("text:EMPLOYEES");
+  await app.press("表数据对比与同步…");
+  await app.press("重新运行");
+  expect(received).not.toBeNull();
+  expect(received.data.sourceRows.rows.length).toBeGreaterThan(0);
+  expect(received.data.targetRows.rows.length).toBeGreaterThan(0);
+  expect(app.texts()).toContain("按主键比对完成");
+});
