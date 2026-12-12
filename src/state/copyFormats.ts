@@ -6,12 +6,13 @@ import { columnKind } from "../sql/select";
 import type { DatabaseKind, QueryColumn, Value } from "../types/database";
 import { cellText } from "./gridText";
 
-export type CopyFormat = "tsv" | "csv" | "json" | "insert" | "markdown";
+export type CopyFormat = "tsv" | "csv" | "json" | "insert" | "where-in" | "markdown";
 
 export const COPY_FORMATS: { format: CopyFormat; label: string }[] = [
   { format: "csv", label: "CSV" },
   { format: "json", label: "JSON" },
   { format: "insert", label: "INSERT 语句" },
+  { format: "where-in", label: "SQL IN (...) 条件" },
   { format: "markdown", label: "Markdown 表格" },
   { format: "tsv", label: "TSV（含列名）" },
 ];
@@ -41,6 +42,7 @@ export function sqlLiteral(value: Value | undefined, dataType: string, dialect: 
       const hex = bytesToHex(value.value);
       if (dialect === "postgres") return `E'\\\\x${hex}'`;
       if (dialect === "mysql" || dialect === "sqlite") return `X'${hex}'`;
+      if (dialect === "mssql") return `0x${hex}`;
       return hex ? `HEXTORAW('${hex}')` : "NULL";
     }
     case "text": {
@@ -114,6 +116,35 @@ export function formatRows(
       return rows
         .map((row) => `INSERT INTO ${table} (${list}) VALUES (${types.map((dt, i) => sqlLiteral(row[i], dt, dialect)).join(", ")});`)
         .join("\n");
+    }
+    case "where-in": {
+      if (columns.length === 1) {
+        const dt = columns[0].dataType;
+        const seen = new Set<string>();
+        const literals: string[] = [];
+        for (const row of rows) {
+          const val = row[0];
+          if (!val || val.type === "null") continue;
+          const lit = sqlLiteral(val, dt, dialect);
+          if (!seen.has(lit)) {
+            seen.add(lit);
+            literals.push(lit);
+          }
+        }
+        if (literals.length === 0 && rows.length > 0) return "IS NULL";
+        return `IN (${literals.join(", ")})`;
+      }
+      const types = columns.map((c) => c.dataType);
+      const seen = new Set<string>();
+      const tuples: string[] = [];
+      for (const row of rows) {
+        const tuple = `(${types.map((dt, i) => sqlLiteral(row[i], dt, dialect)).join(", ")})`;
+        if (!seen.has(tuple)) {
+          seen.add(tuple);
+          tuples.push(tuple);
+        }
+      }
+      return `IN (${tuples.join(", ")})`;
     }
   }
 }

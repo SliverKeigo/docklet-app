@@ -12,7 +12,7 @@ import { QueryTabs } from "../components/QueryTabs";
 import { ResultGrid, ResultHeader } from "../components/ResultGrid";
 import { Sidebar } from "../components/Sidebar";
 import { StatusBar } from "../components/StatusBar";
-import { formatActiveSql, SqlEditor } from "../components/SqlEditor";
+import { formatActiveSql, SqlEditor, toggleActiveSqlComment } from "../components/SqlEditor";
 import { QueryBar } from "../components/QueryBar";
 import { TableDesigner } from "../components/TableDesigner";
 import { closeActiveTab, endActiveTransaction, endTransactionAsking, cycleTab, stopActiveQuery, goToTab, newQuery, openNewConnection, openSelectedStructure, runActiveQuery, runActiveScript, toggleResults } from "../state/commands";
@@ -138,6 +138,7 @@ export function MainScreen() {
         [SHORTCUTS.closeTab]: closeActiveTab,
         [SHORTCUTS.newConnection]: openNewConnection,
         [SHORTCUTS.structure]: openSelectedStructure,
+        [SHORTCUTS.comment]: () => activeTab()?.kind === "query" && toggleActiveSqlComment(),
         [SHORTCUTS.format]: () => activeTab()?.kind === "query" && formatActiveSql(),
         [SHORTCUTS.quickOpen]: () => quickOpen.set(true),
         [SHORTCUTS.globalSearch]: () => globalSearchDialog.set({}),

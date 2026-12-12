@@ -26,6 +26,7 @@ export const SHORTCUTS = {
   closeTab: "mod+w",
   newConnection: "mod+n",
   structure: "mod+d",
+  comment: "mod+/",
   format: "mod+shift+f",
   quickOpen: "mod+p",
   globalSearch: "mod+k",

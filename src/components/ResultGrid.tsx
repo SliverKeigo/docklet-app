@@ -131,12 +131,96 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     }
   }
   const isActiveResult = () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() === "result";
+
+  // Wide-result column pin & hide (keyed by original column index so duplicate column names stay distinct).
+  const pinnedCols = signal<number[]>([]);
+  const hiddenCols = signal<number[]>([]);
+  const visibleColIndices = computed(() => {
+    const len = currentResult().columns.length;
+    const hidden = hiddenCols();
+    if (!hidden.length) return Array.from({ length: len }, (_, i) => i);
+    const set = new Set(hidden);
+    const kept: number[] = [];
+    for (let i = 0; i < len; i++) if (!set.has(i)) kept.push(i);
+    return kept.length ? kept : Array.from({ length: len }, (_, i) => i);
+  });
+  const visibleCols = computed(() => {
+    const cols = currentResult().columns;
+    const idx = visibleColIndices();
+    return idx.length === cols.length ? cols : idx.map((i) => cols[i]);
+  });
+  const visibleRows = computed(() => {
+    const all = rows();
+    const idx = visibleColIndices();
+    if (idx.length === currentResult().columns.length) return all;
+    const out: Value[][] = [];
+    all.forEach((row, r) => {
+      if (row) out[r] = idx.map((i) => row[i]);
+    });
+    return out;
+  });
+  const origColIndex = (visIdx: number) => visibleColIndices()[visIdx] ?? visIdx;
+
+  function togglePinColumn(origIndex: number) {
+    const name = currentResult().columns[origIndex]?.name ?? `#${origIndex + 1}`;
+    const cur = pinnedCols();
+    const next = cur.includes(origIndex) ? cur.filter((c) => c !== origIndex) : [...cur, origIndex];
+    pinnedCols.set(next);
+    status.set(cur.includes(origIndex) ? `已取消固定列「${name}」` : `已固定列「${name}」到左侧`);
+  }
+  function toggleHideColumn(origIndex: number) {
+    const name = currentResult().columns[origIndex]?.name ?? `#${origIndex + 1}`;
+    const cur = hiddenCols();
+    if (cur.includes(origIndex)) {
+      hiddenCols.set(cur.filter((c) => c !== origIndex));
+      return;
+    }
+    if (visibleColIndices().length <= 1) {
+      status.set("至少保留 1 列可见");
+      return;
+    }
+    cells.selection.set(null);
+    hiddenCols.set([...cur, origIndex]);
+    pinnedCols.set(pinnedCols().filter((c) => c !== origIndex));
+    status.set(`已隐藏列「${name}」（可在右上角「列」按钮中恢复）`);
+  }
+  function resetColumnLayout() {
+    hiddenCols.set([]);
+    pinnedCols.set([]);
+    status.set("已恢复全部列显示并取消固定");
+  }
+  function columnLayoutMenu(): MenuItem[] {
+    const cols = currentResult().columns;
+    const hidden = new Set(hiddenCols());
+    const pinned = new Set(pinnedCols());
+    return [
+      ...(hidden.size || pinned.size
+        ? [
+            { label: "恢复全部列显示并取消固定", onSelect: resetColumnLayout },
+            { type: "separator" as const },
+          ]
+        : []),
+      ...cols.map((col, idx) => ({
+        label: pinned.has(idx) ? `${col.name}（已固定）` : col.name,
+        checked: !hidden.has(idx),
+        onSelect: () => toggleHideColumn(idx),
+      })),
+    ];
+  }
+
   const cells = gridSelection(
     () => ({
-      columns: currentResult().columns,
-      rows: rows(),
+      columns: visibleCols(),
+      rows: visibleRows(),
       total: displayTotal(),
-      load: !visibleIndices() && total > initialResult.rows.length ? (top, bottom) => native.fetchRows(initialResult.queryId, top, bottom + 1) : undefined,
+      load:
+        !visibleIndices() && total > initialResult.rows.length
+          ? async (top, bottom) => {
+              const fetched = await native.fetchRows(initialResult.queryId, top, bottom + 1);
+              const idx = visibleColIndices();
+              return idx.length === currentResult().columns.length ? fetched : fetched.map((r) => idx.map((i) => r[i]));
+            }
+          : undefined,
       table: sourceTable(props.sql),
       dialect: props.dialect,
     }),
@@ -148,20 +232,24 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     const idx = visibleIndices();
     return (idx ? idx[displayRow] ?? displayRow : displayRow) + 1;
   }
-  function viewCell(row: number | null | undefined, gridColumn: number | null | undefined) {
-    const index = (gridColumn ?? -1) - ROW_NUMBER;
+  function viewOrigCell(row: number | null | undefined, index: number) {
     const column = props.result.columns[index];
-    const value = row != null ? rows()[row]?.[index!] : undefined;
+    const value = row != null ? rows()[row]?.[index] : undefined;
     if (column && value) viewed.set({ column, value, row: originalRowNumber(row!) });
+  }
+  function viewCell(row: number | null | undefined, gridColumn: number | null | undefined) {
+    const visIdx = (gridColumn ?? -1) - ROW_NUMBER;
+    if (visIdx < 0) return;
+    viewOrigCell(row, origColIndex(visIdx));
   }
   let grid: DataTableRef | undefined;
   const find = gridFind(
-    () => rows(),
+    () => visibleRows(),
     ROW_NUMBER,
     ({ row, column }) => {
       cells.selection.set({ row, column: column + ROW_NUMBER });
       grid?.scrollToRow(row);
-      grid?.scrollToColumn(String(column));
+      grid?.scrollToColumn(String(origColIndex(column)));
     },
     isActiveResult,
   );
@@ -183,7 +271,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   });
   const inspectedFocusedColumn = computed(() => {
     const r = cells.range();
-    return r ? r.left : null;
+    return r ? origColIndex(r.left) : null;
   });
   function toggleInspector() {
     const next = !inspectorOpen();
@@ -194,8 +282,8 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   }
   function navigateInspectorRow(nextRow: number) {
     if (nextRow < 0 || nextRow >= displayTotal()) return;
-    const col = inspectedFocusedColumn() ?? 0;
-    cells.selection.set({ row: nextRow, column: col + ROW_NUMBER });
+    const visCol = cells.range()?.left ?? 0;
+    cells.selection.set({ row: nextRow, column: visCol + ROW_NUMBER });
     grid?.scrollToRow(nextRow);
   }
   effect(() => {
@@ -210,23 +298,29 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     );
   });
 
-  // Only the null cells, computed once per result (or per local filter/sort change).
+  // Only the null cells, computed once per result (or per local filter/sort/column visibility change).
   const nullClasses = computed(() => {
+    const vis = visibleColIndices();
     const idx = visibleIndices();
     if (idx) {
       const out: { row: number; column: number; class: string }[] = [];
       for (let i = 0; i < idx.length; i++) {
         const row = initialResult.rows[idx[i]];
-        for (let column = 0; column < row.length; column++) {
-          if (row[column].type === "null") out.push({ row: i, column: column + ROW_NUMBER, class: "text-muted-foreground italic" });
+        for (let v = 0; v < vis.length; v++) {
+          if (row[vis[v]]?.type === "null") out.push({ row: i, column: v + ROW_NUMBER, class: "text-muted-foreground italic" });
         }
       }
       return out;
     }
     const window = loaded();
-    return window.rows.flatMap((row, i) =>
-      row.flatMap((value, column) => (value.type === "null" ? [{ row: window.start + i, column: column + ROW_NUMBER, class: "text-muted-foreground italic" }] : [])),
-    );
+    const out: { row: number; column: number; class: string }[] = [];
+    for (let i = 0; i < window.rows.length; i++) {
+      const row = window.rows[i];
+      for (let v = 0; v < vis.length; v++) {
+        if (row[vis[v]]?.type === "null") out.push({ row: window.start + i, column: v + ROW_NUMBER, class: "text-muted-foreground italic" });
+      }
+    }
+    return out;
   });
   const data = computed(() => {
     const nullLabel = nullDisplayText();
@@ -246,31 +340,45 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
       return out;
     });
   });
-  // Widths and column definitions computed once per ResultTable mount: moving
-  // the selection or opening FindBar must not re-measure columns.
+  // Widths and numeric alignment computed once per ResultTable mount so toggling
+  // pin/hide or moving selection never re-measures columns.
   const initialNull = nullDisplayText();
   const widthSample = props.result.rows.slice(0, SAMPLE_ROWS).map((row) => row.map((v) => formatValue(v, initialNull)));
-  const gridColumns = [
-    {
-      key: "row",
-      title: "",
-      width: Math.max(40, String(total).length * 8 + 18),
-      align: "end" as const,
-      fixed: "left" as const,
-      resizable: false,
-      cellClass: GRID_CLASSES.rowHeader,
-    },
-    ...props.result.columns.map((column, index) => ({
-      key: String(index),
-      title: column.name,
-      sortable: canLocalTransform,
-      align: "start" as const,
-      cellClass: isNumericColumn(column.dataType, props.result.rows, index) ? NUMERIC_CELL : null,
-      width: columnWidth(column.name, columnKind(column.dataType) === "date" ? 170 : 90, widthSample, index),
-      minWidth: 60,
-    })),
-    { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, selectable: false },
-  ];
+  const measuredWidths = props.result.columns.map((column, index) =>
+    columnWidth(column.name, columnKind(column.dataType) === "date" ? 170 : 90, widthSample, index),
+  );
+  const numericFlags = props.result.columns.map((column, index) => isNumericColumn(column.dataType, props.result.rows, index));
+  const rowHeaderWidth = Math.max(40, String(total).length * 8 + 18);
+  const gridColumns = computed(() => {
+    const vis = visibleColIndices();
+    const pinned = new Set(pinnedCols());
+    return [
+      {
+        key: "row",
+        title: "",
+        width: rowHeaderWidth,
+        align: "end" as const,
+        fixed: "left" as const,
+        resizable: false,
+        cellClass: GRID_CLASSES.rowHeader,
+      },
+      ...vis.map((origIdx) => {
+        const column = props.result.columns[origIdx];
+        const isPinned = pinned.has(origIdx);
+        return {
+          key: String(origIdx),
+          title: isPinned ? `📌 ${column.name}` : column.name,
+          sortable: canLocalTransform,
+          fixed: isPinned ? ("left" as const) : undefined,
+          align: "start" as const,
+          cellClass: numericFlags[origIdx] ? NUMERIC_CELL : null,
+          width: measuredWidths[origIdx],
+          minWidth: 60,
+        };
+      }),
+      { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, selectable: false },
+    ];
+  });
 
   const copyMenu = () => {
     const shown = displayTotal();
@@ -280,21 +388,26 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   };
 
   function cellMenu(event: DataTableContextMenu) {
-    const index = cells.selectAt(event);
-    if (index == null) return;
+    const visIndex = cells.selectAt(event);
+    if (visIndex == null) return;
+    const index = origColIndex(visIndex);
     const column = props.result.columns[index];
     const value = column && event.row != null ? rows()[event.row]?.[index] : undefined;
+    const isPinned = pinnedCols().includes(index);
     const items: MenuItem[] = [
       { label: "复制", shortcut: "mod+c", onSelect: () => void cells.copy() },
       ...copyMenu(),
       ...(column
         ? ([
             { type: "separator" },
-            ...(value ? [{ label: "查看完整值…", onSelect: () => viewCell(event.row, event.column) }] : []),
+            ...(value ? [{ label: "查看完整值…", onSelect: () => viewOrigCell(event.row, index) }] : []),
             ...(event.row != null
               ? [{ label: inspectorOpen() ? "在右侧行详情中查看" : "打开右侧行详情", onSelect: () => { inspectorOpen.set(true); } }]
               : []),
             { label: "复制列名", onSelect: () => void copyText(column.name, "列名") },
+            { type: "separator" },
+            { label: isPinned ? `取消固定「${column.name}」` : `固定「${column.name}」到左侧`, onSelect: () => togglePinColumn(index) },
+            { label: `隐藏列「${column.name}」`, onSelect: () => toggleHideColumn(index) },
             ...(canLocalTransform
               ? ([
                   { type: "separator" },
@@ -348,6 +461,24 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
             <Text class="text-ui-xs text-muted-foreground line-clamp-1">当前为「全部行」模式，暂不支持本地筛选与排序（切回分页模式即可启用）</Text>
           )}
           <View class="flex-1" />
+          {props.result.columns.length > 0 ? (
+            <Button
+              label={
+                hiddenCols().length
+                  ? `列 (${visibleColIndices().length}/${props.result.columns.length})`
+                  : pinnedCols().length
+                    ? `列 (固定 ${pinnedCols().length})`
+                    : "列"
+              }
+              accessibilityLabel="管理查询结果显示的列"
+              icon="table"
+              variant="ghost"
+              size="sm"
+              selected={hiddenCols().length > 0 || pinnedCols().length > 0}
+              hint="勾选要显示的列，或恢复已隐藏/固定的列"
+              onPress={() => void Menu.popup(columnLayoutMenu())}
+            />
+          ) : null}
           <Button
             label="行详情"
             accessibilityLabel="切换右侧行详情面板"
@@ -415,39 +546,42 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
       ) : (
         <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
           <ResizablePanel minSize={220}>
-            <DataTable
-              class="flex-1"
-              accessibilityLabel="查询结果"
-              fontFamily={gridFontFamily()}
-              fontSize={gridFontSize()}
-              rowHeight={gridRowHeight()}
-              headerHeight={gridRowHeight()}
-              rowHeader={false}
-              stripe={gridStripe()}
-              cellSelectable
-              cellRangeSelectable
-              resizableColumns
-              classes={GRID_CLASSES}
-              selection={cells.selection()}
-              onSelectionChange={({ selection }) => cells.select(selection)}
-              onContextMenu={cellMenu}
-              sort={gridSort()}
-              onSortChange={({ sort }) => {
-                if (!canLocalTransform) return;
-                cells.selection.set(null);
-                localSort.set(sort ? { column: Number(sort.key), descending: sort.direction === "descending" } : null);
-              }}
-              ref={(ref) => (grid = ref)}
-              onDoublePress={({ target }) => viewCell(target.row, target.column)}
-              cellClasses={find.open() ? [...nullClasses(), ...find.classes()] : nullClasses()}
-              columns={gridColumns}
-              data={data()}
-              dataStart={visibleIndices() ? 0 : loaded().start}
-              rowCount={displayTotal()}
-              onVisibleRowsChange={({ range }) => {
-                if (!visibleIndices()) void showRows(range);
-              }}
-            />
+            {/* Re-key DataTable only on column hide/pin changes so restored columns rebuild headers cleanly. */}
+            {[`${hiddenCols().join(",")}|${pinnedCols().join(",")}`].map(() => (
+              <DataTable
+                class="flex-1"
+                accessibilityLabel="查询结果"
+                fontFamily={gridFontFamily()}
+                fontSize={gridFontSize()}
+                rowHeight={gridRowHeight()}
+                headerHeight={gridRowHeight()}
+                rowHeader={false}
+                stripe={gridStripe()}
+                cellSelectable
+                cellRangeSelectable
+                resizableColumns
+                classes={GRID_CLASSES}
+                selection={cells.selection()}
+                onSelectionChange={({ selection }) => cells.select(selection)}
+                onContextMenu={cellMenu}
+                sort={gridSort()}
+                onSortChange={({ sort }) => {
+                  if (!canLocalTransform) return;
+                  cells.selection.set(null);
+                  localSort.set(sort ? { column: Number(sort.key), descending: sort.direction === "descending" } : null);
+                }}
+                ref={(ref) => (grid = ref)}
+                onDoublePress={({ target }) => viewCell(target.row, target.column)}
+                cellClasses={find.open() ? [...nullClasses(), ...find.classes()] : nullClasses()}
+                columns={gridColumns()}
+                data={data()}
+                dataStart={visibleIndices() ? 0 : loaded().start}
+                rowCount={displayTotal()}
+                onVisibleRowsChange={({ range }) => {
+                  if (!visibleIndices()) void showRows(range);
+                }}
+              />
+            ))}
           </ResizablePanel>
           <ResizablePanel size={340} minSize={240} maxSize={520} visible={inspectorOpen()}>
             <RowInspector
@@ -460,7 +594,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
               modeHint={() => "查询结果为只读预览，支持一键复制字段值或整行 JSON"}
               onOpenViewer={(colIndex) => {
                 const rowIdx = inspectedRowIndex();
-                if (rowIdx != null) viewCell(rowIdx, colIndex + ROW_NUMBER);
+                if (rowIdx != null) viewOrigCell(rowIdx, colIndex);
               }}
               onNavigateRow={navigateInspectorRow}
               onClose={() => inspectorOpen.set(false)}
@@ -476,7 +610,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
           </View>
         ) : (
           <Text class="flex-1 text-ui-xs text-muted-foreground line-clamp-1">
-            点列名选整列 · 点或拖动行号选整行 · 拖动或 Shift 点选一片看实时统计 · 右键复制为 CSV / JSON / INSERT
+            点列名选整列 · 点或拖动行号选整行 · 拖动或 Shift 点选一片看实时统计 · 右键复制为 CSV / JSON / INSERT / IN (...)
           </Text>
         )}
         {props.footer ?? null}

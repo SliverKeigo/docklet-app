@@ -74,7 +74,7 @@ export function gridSelection(data: () => GridData, lead = 0, enabled?: () => bo
       if (!column) return null;
       return `${column.name} (${column.dataType}) = ${value?.type === "null" ? "NULL" : cellText(value)}`;
     }
-    return `已选 ${r.bottom - r.top + 1} 行 × ${r.right - r.left + 1} 列 · ⌘C 复制 · 右键复制为 CSV / JSON / INSERT`;
+    return `已选 ${r.bottom - r.top + 1} 行 × ${r.right - r.left + 1} 列 · ⌘C 复制 · 右键多格式复制`;
   });
 
   /** The rows of `r`, fetched when the grid holds only some (correctly detects sparse array holes). */
@@ -131,11 +131,12 @@ export function gridSelection(data: () => GridData, lead = 0, enabled?: () => bo
     return r;
   };
 
-  const formatItems = (scope: () => CellRange | null): MenuItem[] =>
+  const formatItems = (scope: () => CellRange | null, rawScope?: () => CellRange | null): MenuItem[] =>
     COPY_FORMATS.map(({ format, label }) => ({
       label,
       onSelect: () => {
-        const r = scope();
+        // For a single cell, `SQL IN (...) 条件` uses that exact cell rather than widening to the whole row.
+        const r = format === "where-in" && rawScope ? rawScope() : scope();
         if (r) void copyAs(format, r);
       },
     }));
@@ -145,7 +146,7 @@ export function gridSelection(data: () => GridData, lead = 0, enabled?: () => bo
     const r = range();
     return [
       ...(r
-        ? [{ label: r.top === r.bottom && r.left === r.right ? "复制此行为" : `复制选中（${r.bottom - r.top + 1} 行 × ${r.right - r.left + 1} 列）为`, submenu: formatItems(copyScope) }]
+        ? [{ label: r.top === r.bottom && r.left === r.right ? "复制此行为" : `复制选中（${r.bottom - r.top + 1} 行 × ${r.right - r.left + 1} 列）为`, submenu: formatItems(copyScope, range) }]
         : []),
       { label: `复制${all}为`, submenu: formatItems(everything) },
     ];

@@ -4,7 +4,7 @@ import { completions, joinConditionAt, qualifierAt, referencedTables, statementA
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { ensureColumns, ensureDetails, ensureRoutines, loadSchemaObjects } from "../state/live";
 import { highlight, type KnownNames } from "../sql/highlight";
-import { formatSql, positionOf } from "../sql/statements";
+import { computeCommentEdits, formatSql, positionOf } from "../sql/statements";
 import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, catalogOf, cursor, editorSelection, queryStatements, queryTab, setActiveSql, status } from "../state/store";
 
 let editor: EditorRef | undefined;
@@ -16,6 +16,33 @@ export function formatActiveSql() {
   const formatted = formatSql(sql);
   if (formatted !== sql) editor.setValue(formatted);
   status.set("已格式化 SQL");
+}
+
+/** Toggles `-- ` line comments on the caret line or selected lines (⌘/) as one undoable edit. */
+export function toggleActiveSqlComment() {
+  if (!editor) return;
+  const sql = activeQuerySql();
+  const sel = editorSelection();
+  let startLine: number;
+  let endLine: number;
+  if (sel) {
+    const forward = sel.start.line < sel.end.line || (sel.start.line === sel.end.line && sel.start.column <= sel.end.column);
+    const first = forward ? sel.start : sel.end;
+    const last = forward ? sel.end : sel.start;
+    startLine = first.line;
+    endLine = last.line > first.line && last.column === 0 ? last.line - 1 : last.line;
+  } else {
+    startLine = cursor().line;
+    endLine = startLine;
+  }
+  const edits = computeCommentEdits(sql, startLine, endLine);
+  if (edits.length === 0) return;
+  editor.edit(
+    edits.map((e) => ({
+      range: { start: { line: e.line, column: e.startCol }, end: { line: e.line, column: e.endCol } },
+      text: e.text,
+    })),
+  );
 }
 
 export function SqlEditor() {
@@ -82,7 +109,7 @@ export function SqlEditor() {
       language="sql"
       highlighting={false}
       decorations={decorations()}
-      placeholder="输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘⇧F 格式化"
+      placeholder="输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘/ 注释，⌘⇧F 格式化"
       fontFamily={appearance().editorFont}
       fontSize={appearance().editorFontSize}
       lineHeight={editorLineHeightPx()}

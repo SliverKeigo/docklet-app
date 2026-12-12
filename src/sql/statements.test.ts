@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { formatSql, isDdl, splitStatements, statementAt } from "./statements";
+import { computeCommentEdits, formatSql, isDdl, splitStatements, statementAt, toggleLineComments } from "./statements";
 
 test("statements split at semicolons outside strings and comments", () => {
   const sql = "SELECT 'a;b' FROM dual;\n-- x; y\nSELECT 2 FROM dual;\n\n";
@@ -78,4 +78,25 @@ test("PL/SQL keeps its semicolons and ends at a line of only /", () => {
 test("CREATE of a table or view is not PL/SQL", () => {
   expect(splitStatements("CREATE TABLE t (a NUMBER); CREATE OR REPLACE VIEW v AS SELECT 1 a FROM dual; DROP TABLE t").length).toBe(3);
   expect(splitStatements("CREATE OR REPLACE EDITIONABLE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW BEGIN NULL; END;").length).toBe(1);
+});
+
+test("toggleLineComments comments and uncomments single and multi-line selections preserving common indentation", () => {
+  const sql = "  SELECT id,\n    name\n  FROM users\n\n  WHERE active = 1";
+  const commented = toggleLineComments(sql, 0, 4);
+  expect(commented).toBe("  -- SELECT id,\n  --   name\n  -- FROM users\n\n  -- WHERE active = 1");
+  // Involution: toggling again restores the exact original text.
+  expect(toggleLineComments(commented, 0, 4)).toBe(sql);
+
+  // Mixed commented and uncommented lines: comments all non-empty lines first.
+  const mixed = "-- SELECT 1\nSELECT 2";
+  const mixedCommented = toggleLineComments(mixed, 0, 1);
+  expect(mixedCommented).toBe("-- -- SELECT 1\n-- SELECT 2");
+  expect(toggleLineComments(mixedCommented, 0, 1)).toBe(mixed);
+
+  // Handles `--` without trailing space cleanly when uncommenting.
+  expect(toggleLineComments("  --SELECT 1", 0, 0)).toBe("  SELECT 1");
+
+  // Single empty line inserts `-- ` at end; multi-line all blank is a no-op.
+  expect(toggleLineComments("", 0, 0)).toBe("-- ");
+  expect(computeCommentEdits("\n  \n", 0, 2)).toEqual([]);
 });

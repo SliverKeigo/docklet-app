@@ -253,3 +253,62 @@ export function isModifyingStatement(sql: string): boolean {
 const DDL = new Set(["CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "COMMENT", "ANALYZE", "PURGE", "FLASHBACK", "AUDIT", "NOAUDIT"]);
 
 export const isDdl = (sql: string) => DDL.has(firstKeyword(sql));
+
+export interface LineCommentEdit {
+  line: number;
+  startCol: number;
+  endCol: number;
+  text: string;
+}
+
+/**
+ * Computes atomic line-level `-- ` toggle edits for 0-based inclusive lines `[startLine..=endLine]`.
+ * If every non-empty line in the range already starts with `--` (after leading spaces), uncomments them
+ * preserving indentation; otherwise prefixes each non-empty line at their common minimum indent.
+ */
+export function computeCommentEdits(sql: string, startLine: number, endLine: number): LineCommentEdit[] {
+  const lines = sql.split("\n");
+  if (lines.length === 0) return [];
+  const lo = Math.max(0, Math.min(lines.length - 1, Math.min(startLine, endLine)));
+  const hi = Math.max(0, Math.min(lines.length - 1, Math.max(startLine, endLine)));
+
+  const nonEmpty: number[] = [];
+  for (let i = lo; i <= hi; i++) {
+    if (lines[i].trim().length > 0) nonEmpty.push(i);
+  }
+  if (nonEmpty.length === 0) {
+    if (lo !== hi) return [];
+    const col = lines[lo].length;
+    return [{ line: lo, startCol: col, endCol: col, text: "-- " }];
+  }
+
+  const allCommented = nonEmpty.every((i) => /^\s*--/.test(lines[i]));
+  if (allCommented) {
+    return nonEmpty.map((i) => {
+      const line = lines[i];
+      const indent = line.length - line.trimStart().length;
+      const len = line.startsWith("-- ", indent) ? 3 : 2;
+      return { line: i, startCol: indent, endCol: indent + len, text: "" };
+    });
+  }
+
+  let minIndent = Infinity;
+  for (const i of nonEmpty) {
+    const indent = lines[i].length - lines[i].trimStart().length;
+    if (indent < minIndent) minIndent = indent;
+  }
+  if (!Number.isFinite(minIndent)) minIndent = 0;
+  return nonEmpty.map((i) => ({ line: i, startCol: minIndent, endCol: minIndent, text: "-- " }));
+}
+
+/** Pure text application of `computeCommentEdits` (used by unit/property tests and fallbacks). */
+export function toggleLineComments(sql: string, startLine: number, endLine: number): string {
+  const edits = computeCommentEdits(sql, startLine, endLine);
+  if (edits.length === 0) return sql;
+  const lines = sql.split("\n");
+  for (const e of edits) {
+    const line = lines[e.line];
+    lines[e.line] = line.slice(0, e.startCol) + e.text + line.slice(e.endCol);
+  }
+  return lines.join("\n");
+}

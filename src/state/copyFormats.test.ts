@@ -56,4 +56,42 @@ test("INSERT adapts quoting, booleans, dates and bytes to postgres, mysql and sq
   expect(formatRows("insert", cols, r, "users", "sqlite")).toBe(
     `INSERT INTO users ("id", "active", "created_at", "raw_data") VALUES (7, 1, '2026-01-01 00:00:00', X'DEAD');`,
   );
+  expect(formatRows("insert", cols, r, "[dbo].[users]", "mssql")).toBe(
+    "INSERT INTO [dbo].[users] ([id], [active], [created_at], [raw_data]) VALUES (7, 1, '2026-01-01 00:00:00', 0xDEAD);",
+  );
+});
+
+test("where-in formats single column with deduplication, NULL omission, escaping, and multi-column tuples", () => {
+  const idCol: QueryColumn[] = [{ name: "ID", dataType: "NUMBER(10)" }];
+  const idRows: Value[][] = [
+    [{ type: "int", value: 101 }],
+    [{ type: "int", value: 102 }],
+    [{ type: "int", value: 101 }],
+    [{ type: "null" }],
+    [{ type: "int", value: 105 }],
+  ];
+  expect(formatRows("where-in", idCol, idRows)).toBe("IN (101, 102, 105)");
+
+  const nameCol: QueryColumn[] = [{ name: "NAME", dataType: "VARCHAR2(50)" }];
+  const nameRows: Value[][] = [
+    [{ type: "text", value: "Alice" }],
+    [{ type: "text", value: "O'Neil" }],
+    [{ type: "text", value: "Alice" }],
+  ];
+  expect(formatRows("where-in", nameCol, nameRows, "T", "postgres")).toBe("IN ('Alice', 'O''Neil')");
+
+  // All NULL values emit IS NULL rather than invalid IN ().
+  expect(formatRows("where-in", idCol, [[{ type: "null" }], [{ type: "null" }]])).toBe("IS NULL");
+
+  // Multi-column selection emits deduplicated SQL row-value tuples.
+  const pairCols: QueryColumn[] = [
+    { name: "DEPT_ID", dataType: "INT" },
+    { name: "CODE", dataType: "VARCHAR(20)" },
+  ];
+  const pairRows: Value[][] = [
+    [{ type: "int", value: 10 }, { type: "text", value: "A" }],
+    [{ type: "int", value: 20 }, { type: "text", value: "B" }],
+    [{ type: "int", value: 10 }, { type: "text", value: "A" }],
+  ];
+  expect(formatRows("where-in", pairCols, pairRows)).toBe("IN ((10, 'A'), (20, 'B'))");
 });

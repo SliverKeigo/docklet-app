@@ -143,7 +143,7 @@ test("a selected column, or a cell's row, copies as CSV, JSON and INSERT", async
   const app = await runBig();
   // A column's title selects the whole column: here the page's 1000 rows.
   await app.press("COL_1");
-  expect(app.texts()).toContain("已选 1000 行 × 1 列 · ⌘C 复制 · 右键复制为 CSV / JSON / INSERT");
+  expect(app.texts()).toContain("已选 1000 行 × 1 列 · ⌘C 复制 · 右键多格式复制");
 
   await app.rightClick("1-1-示例内容 Row-Data");
   await app.chooseMenuItem("复制选中（1000 行 × 1 列）为 > CSV");
@@ -161,4 +161,34 @@ test("a selected column, or a cell's row, copies as CSV, JSON and INSERT", async
   await app.chooseMenuItem("复制此行为 > INSERT 语句");
   expect(app.clipboard()!.startsWith("INSERT INTO big (COL_0, COL_1, COL_2, COL_3, COL_4,")).toBe(true);
   expect(app.clipboard()!).toContain("VALUES ('0-0-示例内容 Row-Data', '0-1-示例内容 Row-Data', '0-2-示例内容 Row-Data', '0-3-示例内容 Row-Data', NULL,");
+
+  // A lone cell copied as SQL IN (...) keeps only that cell instead of widening to the whole row.
+  await app.rightClick("0-0-示例内容 Row-Data");
+  await app.chooseMenuItem("复制此行为 > SQL IN (...) 条件");
+  expect(app.clipboard()).toBe("IN ('0-0-示例内容 Row-Data')");
+});
+
+test("query result grid supports pinning, hiding and restoring columns cleanly", async () => {
+  const app = await runBig();
+  expect(app.texts()).toContain("COL_0");
+  expect(app.texts()).toContain("COL_1");
+
+  // Pin COL_1 via cell context menu.
+  await app.rightClick("0-1-示例内容 Row-Data");
+  await app.chooseMenuItem("固定「COL_1」到左侧");
+  expect(app.texts()).toContain("📌 COL_1");
+  expect(app.texts()).toContain("列 (固定 1)");
+
+  // Hide COL_0 via cell context menu.
+  await app.rightClick("0-0-示例内容 Row-Data");
+  await app.chooseMenuItem("隐藏列「COL_0」");
+  expect(app.texts()).not.toContain("COL_0");
+  expect(app.texts()).toContain("列 (29/30)");
+
+  // Restore all columns via the toolbar 列 button.
+  await app.press("管理查询结果显示的列");
+  await app.chooseMenuItem("恢复全部列显示并取消固定");
+  expect(app.texts()).toContain("COL_0");
+  expect(app.texts()).toContain("COL_1");
+  expect(app.texts()).not.toContain("📌 COL_1");
 });
