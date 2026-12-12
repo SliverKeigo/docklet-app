@@ -23,11 +23,11 @@
 | 仓库 | 类型 | 说明 |
 | --- | --- | --- |
 | [docklet-driver-api](https://github.com/SliverKeigo/docklet-driver-api) | 协议 | 驱动 IPC 协议与共享类型定义 |
-| [docklet-ext-oracle](https://github.com/SliverKeigo/docklet-ext-oracle) | 数据库驱动 | Oracle 驱动（Go + godror / Instant Client） |
-| [docklet-ext-postgres](https://github.com/SliverKeigo/docklet-ext-postgres) | 数据库驱动 | PostgreSQL 驱动（纯 Rust） |
-| [docklet-ext-mysql](https://github.com/SliverKeigo/docklet-ext-mysql) | 数据库驱动 | MySQL / MariaDB 驱动（纯 Rust） |
-| [docklet-ext-sqlite](https://github.com/SliverKeigo/docklet-ext-sqlite) | 数据库驱动 | SQLite 驱动（纯 Rust，内置 SQLite） |
-| [docklet-ext-er](https://github.com/SliverKeigo/docklet-ext-er) | 可选功能扩展 | 交互式自动排版 ER 关系图（Sugiyama 排版 + PNG / SVG / Markdown / Mermaid 导出） |
+| [docklet-ext-oracle](https://github.com/SliverKeigo/docklet-ext-oracle) | 数据库驱动 | Oracle 驱动（纯 Go `go-ora`，无需 Instant Client） |
+| [docklet-ext-postgres](https://github.com/SliverKeigo/docklet-ext-postgres) | 数据库驱动 | PostgreSQL 驱动（纯 Rust，无需 `libpq`） |
+| [docklet-ext-mysql](https://github.com/SliverKeigo/docklet-ext-mysql) | 数据库驱动 | MySQL / MariaDB 驱动（纯 Rust `rustls`，无需 `libmysqlclient`） |
+| [docklet-ext-sqlite](https://github.com/SliverKeigo/docklet-ext-sqlite) | 数据库驱动 | SQLite 驱动（纯 Rust，内置 SQLite 3） |
+| [docklet-ext-er](https://github.com/SliverKeigo/docklet-ext-er) | 可选功能扩展 | 交互式自动排版 ER 关系图（Sugiyama 排版 + 高清 PNG / SVG / Markdown / Mermaid 导出） |
 | [docklet-ext-schema-diff](https://github.com/SliverKeigo/docklet-ext-schema-diff) | 可选功能扩展 | 表结构对比与多方言迁移 SQL 生成 |
 | [docklet-ext-explain](https://github.com/SliverKeigo/docklet-ext-explain) | 可选功能扩展 | 可视化执行计划树、成本/耗时占比与全表扫描风险诊断（Oracle / PG / MySQL / SQLite） |
 | [docklet-ext-doc](https://github.com/SliverKeigo/docklet-ext-doc) | 可选功能扩展 | 全模式数据字典导出（Markdown 与带目录搜索的离线单文件 HTML） |
