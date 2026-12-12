@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import type { ColumnInfo } from "../types/database";
-import { type Catalog, completions, joinConditionAt, qualifierAt, referencedTables } from "./complete";
+import { type Catalog, completions, joinConditionAt, qualifierAt, referencedTables, resolveDefinitionTarget } from "./complete";
 
 const column = (name: string, dataType: string, primaryKey = false): ColumnInfo => ({
   name,
@@ -198,4 +198,40 @@ test("fuzz/property: completions never throws on arbitrary partial SQL, comments
   }
   const avgMs = (Date.now() - t0) / Math.max(1, calls);
   expect(avgMs).toBeLessThan(5);
+});
+
+test("resolveDefinitionTarget locates tables, views, schema-qualified names, and routines for Cmd+Click/F12", () => {
+  const cat: Catalog = {
+    defaultSchema: "HR",
+    schemas: ["HR", "SALES"],
+    tables: [
+      { schema: "HR", name: "EMPLOYEES", view: false },
+      { schema: "SALES", name: "ORDERS", view: false },
+      { schema: "HR", name: "EMP_VIEW", view: true },
+    ],
+    columns: () => [],
+    routines: [{ schema: "HR", kind: "PROCEDURE", name: "SYNC_PAYROLL" }],
+  };
+  const sql = "SELECT * FROM HR.EMPLOYEES e JOIN [SALES].[ORDERS] o ON e.id = o.emp_id; CALL SYNC_PAYROLL();";
+  expect(resolveDefinitionTarget(sql, sql.indexOf("EMPLOYEES") + 2, cat)).toEqual({
+    kind: "table",
+    schema: "HR",
+    name: "EMPLOYEES",
+    view: false,
+  });
+  expect(resolveDefinitionTarget(sql, sql.indexOf("ORDERS") + 1, cat)).toEqual({
+    kind: "table",
+    schema: "SALES",
+    name: "ORDERS",
+    view: false,
+  });
+  expect(resolveDefinitionTarget(sql, sql.indexOf("SYNC_PAYROLL") + 3, cat)).toEqual({
+    kind: "routine",
+    schema: "HR",
+    routineKind: "PROCEDURE",
+    name: "SYNC_PAYROLL",
+  });
+  // Inside comments or strings returns null.
+  expect(resolveDefinitionTarget("-- EMPLOYEES\nSELECT 'ORDERS'", 5, cat)).toBeNull();
+  expect(resolveDefinitionTarget("-- EMPLOYEES\nSELECT 'ORDERS'", 22, cat)).toBeNull();
 });

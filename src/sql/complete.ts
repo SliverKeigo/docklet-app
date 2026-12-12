@@ -630,3 +630,74 @@ export function completions(whole: string, at: number, catalog: Catalog): Comple
     ...routineItems(catalog),
   ];
 }
+
+export type DefinitionTarget =
+  | { kind: "table"; schema: string; name: string; view: boolean }
+  | { kind: "routine"; schema: string; routineKind: string; name: string };
+
+/**
+ * Resolves the database object (table, view, or programmable routine) at UTF-16
+ * `offset` inside `sql`, supporting optional `schema.` qualifiers and quoted
+ * identifiers (`"..."`, `` `...` ``, `[...]`). Used by `⌘+Click` and `F12`.
+ */
+export function resolveDefinitionTarget(sql: string, offset: number, catalog: Catalog): DefinitionTarget | null {
+  if (!sql || offset < 0 || offset > sql.length) return null;
+  const cleaned = blank(sql);
+  if (cleaned[offset] === " " && offset > 0 && cleaned[offset - 1] === " ") return null;
+
+  const identChar = (ch: string | undefined) => !!ch && /[\w$#]/.test(ch);
+  let start = offset;
+  let end = offset;
+  while (start > 0 && identChar(cleaned[start - 1])) start--;
+  while (end < cleaned.length && identChar(cleaned[end])) end++;
+  if (start === end) return null;
+
+  const rawWord = sql.slice(start, end);
+  if (!rawWord) return null;
+  const name = unquote(rawWord);
+
+  let schemaHint: string | null = null;
+  let before = start;
+  while (before > 0 && /\s/.test(cleaned[before - 1])) before--;
+  if (before > 0 && (sql[before - 1] === '"' || sql[before - 1] === "`" || sql[before - 1] === "[")) {
+    before--;
+    while (before > 0 && /\s/.test(cleaned[before - 1])) before--;
+  }
+  if (before > 0 && cleaned[before - 1] === ".") {
+    let sEnd = before - 1;
+    while (sEnd > 0 && /\s/.test(cleaned[sEnd - 1])) sEnd--;
+    let sStart = sEnd;
+    if (sEnd > 0 && (sql[sEnd - 1] === '"' || sql[sEnd - 1] === "`" || sql[sEnd - 1] === "]")) {
+      const closeCh = sql[sEnd - 1];
+      const openCh = closeCh === "]" ? "[" : closeCh;
+      sStart = sEnd - 2;
+      while (sStart > 0 && sql[sStart] !== openCh) sStart--;
+    } else {
+      while (sStart > 0 && identChar(cleaned[sStart - 1])) sStart--;
+    }
+    if (sStart < sEnd) schemaHint = unquote(sql.slice(sStart, sEnd));
+  }
+
+  const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const matchTable = (list: CatalogTable[]) => {
+    if (schemaHint) return list.find((t) => eq(t.schema, schemaHint!) && eq(t.name, name)) ?? null;
+    if (catalog.defaultSchema) {
+      const own = list.find((t) => eq(t.schema, catalog.defaultSchema!) && eq(t.name, name));
+      if (own) return own;
+    }
+    return list.find((t) => eq(t.name, name)) ?? null;
+  };
+
+  const tbl = matchTable(catalog.tables);
+  if (tbl) return { kind: "table", schema: tbl.schema, name: tbl.name, view: tbl.view };
+
+  const routines = catalog.routines ?? [];
+  if (routines.length) {
+    const r = schemaHint
+      ? routines.find((x) => eq(x.schema, schemaHint!) && eq(x.name, name))
+      : (catalog.defaultSchema ? routines.find((x) => eq(x.schema, catalog.defaultSchema!) && eq(x.name, name)) : null) ??
+        routines.find((x) => eq(x.name, name));
+    if (r) return { kind: "routine", schema: r.schema, routineKind: r.kind, name: r.name };
+  }
+  return null;
+}

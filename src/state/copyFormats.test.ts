@@ -95,3 +95,28 @@ test("where-in formats single column with deduplication, NULL omission, escaping
   ];
   expect(formatRows("where-in", pairCols, pairRows)).toBe("IN ((10, 'A'), (20, 'B'))");
 });
+
+test("update formats dialect-accurate UPDATE statements using PK or first column as WHERE guard", () => {
+  const cols: (QueryColumn & { primaryKey?: boolean })[] = [
+    { name: "id", dataType: "INTEGER", primaryKey: true },
+    { name: "name", dataType: "VARCHAR(50)", primaryKey: false },
+    { name: "active", dataType: "BOOLEAN", primaryKey: false },
+  ];
+  const rows: Value[][] = [
+    [{ type: "int", value: 10 }, { type: "text", value: "Alice" }, { type: "bool", value: true }],
+    [{ type: "null" }, { type: "text", value: "Bob" }, { type: "bool", value: false }],
+  ];
+  expect(formatRows("update", cols, rows, '"public"."users"', "postgres")).toBe(
+    [
+      'UPDATE "public"."users" SET "name" = \'Alice\', "active" = TRUE WHERE "id" = 10;',
+      'UPDATE "public"."users" SET "name" = \'Bob\', "active" = FALSE WHERE "id" IS NULL;',
+    ].join("\n"),
+  );
+  expect(formatRows("update", cols, [rows[0]], "[dbo].[users]", "mssql")).toBe(
+    "UPDATE [dbo].[users] SET [name] = 'Alice', [active] = 1 WHERE [id] = 10;",
+  );
+  // Single column selection guards against bare table-wide UPDATE.
+  expect(formatRows("update", [{ name: "status", dataType: "TEXT" }], [[{ type: "text", value: "OK" }]], "orders", "mysql")).toBe(
+    "UPDATE orders SET `status` = 'OK' WHERE /* 请补充条件 */ 1 = 0;",
+  );
+});

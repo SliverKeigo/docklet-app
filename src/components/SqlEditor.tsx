@@ -1,12 +1,12 @@
 import { computed, effect, keymap, signal, Text, View } from "nsh";
 import { Button as BaseButton, Editor, Input, type EditorDecoration, type EditorRef, type EditorSearch, type EditorSearchResult } from "nsh/base";
-import { completions, joinConditionAt, qualifierAt, referencedTables, statementAround } from "../sql/complete";
+import { completions, joinConditionAt, qualifierAt, referencedTables, resolveDefinitionTarget, statementAround } from "../sql/complete";
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { ensureColumns, ensureDetails, ensureRoutines, loadSchemaObjects } from "../state/live";
 import { parseSqlErrorLocation } from "../sql/errorLocation";
 import { highlight, type KnownNames } from "../sql/highlight";
 import { computeCommentEdits, formatSql, positionOf } from "../sql/statements";
-import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, activeTab, catalogOf, cursor, editorSelection, queryStatements, queryTab, resultCollapsed, resultPane, setActiveSql, status } from "../state/store";
+import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, activeTab, catalogOf, cursor, editorSelection, openRoutineOf, openTableOf, queryStatements, queryTab, resultCollapsed, resultPane, setActiveSql, status, type ProgrammableKind } from "../state/store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 
@@ -394,6 +394,30 @@ export function SqlEditor() {
           ]);
         }
         editor?.presentCompletions(request.id, completions(tab.sql, request.offset, catalogOf(tab.connectionId)));
+      }}
+      onDefinitionRequest={(request) => {
+        const tab = queryTab();
+        if (!editor || !tab?.connectionId) return;
+        const target = resolveDefinitionTarget(tab.sql, request.offset, catalogOf(tab.connectionId));
+        if (!target) {
+          if (request.trigger === "hover") editor.hideDefinitionLink();
+          return;
+        }
+        if (request.trigger === "hover") {
+          editor.presentDefinitionLink(request.id, request.range);
+          return;
+        }
+        if (target.kind === "table") {
+          openTableOf(tab.connectionId, { schema: target.schema, name: target.name, view: target.view }, "columns");
+          status.set(`已跳转到「${target.schema}.${target.name}」结构定义`);
+        } else {
+          openRoutineOf(tab.connectionId, {
+            schema: target.schema,
+            kind: target.routineKind as ProgrammableKind,
+            name: target.name,
+          });
+          status.set(`已跳转到「${target.schema}.${target.name}」源码定义`);
+        }
       }}
       />
     </View>

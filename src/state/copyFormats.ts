@@ -6,12 +6,13 @@ import { columnKind } from "../sql/select";
 import type { DatabaseKind, QueryColumn, Value } from "../types/database";
 import { cellText } from "./gridText";
 
-export type CopyFormat = "tsv" | "csv" | "json" | "insert" | "where-in" | "markdown";
+export type CopyFormat = "tsv" | "csv" | "json" | "insert" | "update" | "where-in" | "markdown";
 
 export const COPY_FORMATS: { format: CopyFormat; label: string }[] = [
   { format: "csv", label: "CSV" },
   { format: "json", label: "JSON" },
   { format: "insert", label: "INSERT 语句" },
+  { format: "update", label: "UPDATE 语句" },
   { format: "where-in", label: "SQL IN (...) 条件" },
   { format: "markdown", label: "Markdown 表格" },
   { format: "tsv", label: "TSV（含列名）" },
@@ -115,6 +116,31 @@ export function formatRows(
       const types = columns.map((c) => c.dataType);
       return rows
         .map((row) => `INSERT INTO ${table} (${list}) VALUES (${types.map((dt, i) => sqlLiteral(row[i], dt, dialect)).join(", ")});`)
+        .join("\n");
+    }
+    case "update": {
+      const pkIndices = columns.map((c, i) => ((c as QueryColumn & { primaryKey?: boolean }).primaryKey ? i : -1)).filter((i) => i >= 0);
+      const whereIdx = pkIndices.length > 0 ? pkIndices : columns.length > 1 ? [0] : [];
+      const whereSet = new Set(whereIdx);
+      const setIdx = columns.map((_, i) => i).filter((i) => !whereSet.has(i));
+      const effectiveSet = setIdx.length > 0 ? setIdx : columns.map((_, i) => i);
+      return rows
+        .map((row) => {
+          const sets = effectiveSet
+            .map((i) => `${quoteIdentifier(columns[i].name, dialect)} = ${sqlLiteral(row[i], columns[i].dataType, dialect)}`)
+            .join(", ");
+          if (whereIdx.length === 0) {
+            return `UPDATE ${table} SET ${sets} WHERE /* 请补充条件 */ 1 = 0;`;
+          }
+          const wheres = whereIdx
+            .map((i) => {
+              const v = row[i];
+              const col = quoteIdentifier(columns[i].name, dialect);
+              return !v || v.type === "null" ? `${col} IS NULL` : `${col} = ${sqlLiteral(v, columns[i].dataType, dialect)}`;
+            })
+            .join(" AND ");
+          return `UPDATE ${table} SET ${sets} WHERE ${wheres};`;
+        })
         .join("\n");
     }
     case "where-in": {
