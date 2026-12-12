@@ -201,6 +201,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           path: packages
@@ -212,6 +216,50 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Generate Release Notes
+        run: |
+          python3 - <<'EOF' > release-notes.md
+          import os, re, subprocess
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tags = subprocess.check_output(["git", "tag", "--sort=-v:refname"], text=True).splitlines()
+          prev = next((t for t in tags if t != tag and t.startswith("v")), None)
+          rev_range = f"{prev}..{tag}" if prev else tag
+          lines = subprocess.check_output(["git", "log", "--no-merges", "--pretty=format:%s", rev_range], text=True).splitlines()
+
+          groups = {"feat": [], "perf": [], "fix": [], "other": []}
+          pattern = re.compile(r"^(feat|perf|fix|refactor|docs|test|chore)(?:\(([^)]+)\))?!?:\s*(.+)$")
+          for msg in lines:
+              msg = msg.strip()
+              if not msg or msg.startswith("chore(release):"):
+                  continue
+              m = pattern.match(msg)
+              if m:
+                  kind, scope, subject = m.group(1), m.group(2), m.group(3)
+                  entry = f"- **{scope}**: {subject}" if scope else f"- {subject}"
+                  groups[kind if kind in ("feat", "perf", "fix") else "other"].append(entry)
+              else:
+                  groups["other"].append(f"- {msg}")
+
+          sections = [
+              ("### 新功能", groups["feat"]),
+              ("### 性能优化", groups["perf"]),
+              ("### 问题修复", groups["fix"]),
+              ("### 优化与维护", groups["other"]),
+          ]
+          out = []
+          for title, items in sections:
+              if items:
+                  out.append(title)
+                  out.extend(items)
+                  out.append("")
+          if prev:
+              out.append(f"**Full Changelog**: https://github.com/{repo}/compare/{prev}...{tag}")
+          print("\n".join(out).strip())
+          EOF
+          cat release-notes.md
+
       - name: Create Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -219,4 +267,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" packages/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Docklet $GITHUB_REF_NAME" \
-            --generate-notes
+            --notes-file release-notes.md
