@@ -13,8 +13,8 @@
 - **多数据库独立驱动**：支持 Oracle、PostgreSQL、MySQL / MariaDB、Microsoft SQL Server、SQLite。驱动在「设置 → 驱动」中按需手动安装与升级，不自动静默下载或更新，版本由用户自主掌控。
 - **连接组织、环境标签与防误操作**：支持为连接设置业务/项目分组并一键筛选、右键**置顶收藏常用表**（同步优先排入 `⌘P`）、支持「开发 / 测试 / 预发 / 生产」环境标签与「只读保护」；生产环境以醒目视觉区分且每次写入强制二次确认，只读连接拦截所有写入、导入与 DDL 操作。
 - **SSH 隧道、TLS/SSL 与跨设备迁移**：支持新建连接直接粘贴 `postgres://` / `mysql://` / `oracle://` / `mssql://` / `sqlserver://` / `sqlite://` / `jdbc:...` URI 一键拆填字段；内置跨平台 OpenSSH 端口转发（私钥 / 密码认证）与 TLS/SSL 连接选项；保存的密码使用 AES-256-GCM 加密存于本机跨平台 `docklet.db` + `docklet.key` 中，并可在「设置 → 通用」导出/导入连接备份（支持仅导出配置或 PBKDF2-HMAC-SHA256 + AES-256-GCM 口令加密含密码迁移）。
-- **SQL 编辑器与工作区**：增量语法高亮、五方言表/列/函数/CTE/派生子查询/`JOIN ON` 外键关联与 `INSERT` 去重自动补全、**`⌘/` 快捷行注释/取消注释**、格式化、**SQL 绑定参数（`:id` / `$1` / `?`）运行自动弹窗填值与预览**、多语句脚本与**多结果集标签（结果 1 / 结果 2 / …）**、**结果集本地即时筛选（支持 `列:值`）、列排序、宽表列显隐与左侧固定列（Pin Column）**、**选区实时统计（非空/去重/求和/均值/最大/最小）**、**一键复制选区为 `SQL IN (...)` 条件**、**执行计划（EXPLAIN / EXPLAIN ANALYZE）**、**SQL 常用片段（Snippets）**、查询历史、工作区标签重启自动恢复、命令面板快速切换（`⌘P`）与**跨表全局搜索（`⌘K`，支持结构/注释搜索与跨表数据反查）**。
-- **表数据与结构管理**：分页浏览（带页缓存与下一页预取）、条件筛选与快捷 `WHERE`、**宽表列显隐与左侧固定列（Pin Column）**、行级增删改与手动/自动事务提交回滚、**右侧「行详情」竖排检视与内联编辑抽屉（`⌘I`，含 Unix 秒/毫秒时间戳自动解析预览）**、**`F2` 单元格单行快速编辑条（`Tab` 连续跳列）**、**选区实时统计**、**外键单元格右键一键跳转关联表**、**右键设为 `NULL`**、**JSON 格式化/压缩/语法校验查看器**、多方言 `INSERT` / **`SQL IN (...)`** / CSV / JSON / Markdown 复制、**新建表向导**、**窗口拖放直开 `.sql` / `.sqlite` / `.csv` / `.xlsx`**、CSV/Excel 批量导入与 SQL/CSV/Excel 流式导出。
+- **SQL 编辑器与工作区**：增量语法高亮、五方言表/列/函数/CTE/派生子查询/`JOIN ON` 外键关联与 `INSERT` 去重自动补全、**`⌘/` 快捷行注释/取消注释**、格式化、**SQL 报错行红色高亮与一键跳转定位（支持五方言行号/位置解析）**、**SQL 绑定参数（`:id` / `$1` / `?`）运行自动弹窗填值与预览**、多语句脚本与**多结果集标签（结果 1 / 结果 2 / …）**、**查询结果固定对比（Pin Result，保留快照供改 SQL 后并排对照）**、**结果集本地即时筛选（支持 `列:值`）、列排序、宽表列显隐与左侧固定列（Pin Column）**、**选区实时统计（非空/去重/求和/均值/最大/最小）**、**一键复制选区为 `SQL IN (...)` 条件**、**执行计划（EXPLAIN / EXPLAIN ANALYZE）**、**SQL 常用片段（Snippets）**、查询历史、工作区标签重启自动恢复、命令面板快速切换（`⌘P`，覆盖表/视图/存储过程/函数/程序包/序列/触发器与扩展命令）与**跨表全局搜索（`⌘K`，支持结构/注释搜索与跨表数据反查）**。
+- **表数据与数据库对象管理**：左侧树直览表、视图及**存储过程 / 函数 / 程序包 / 序列 / 触发器**并支持只读源码/DDL 标签页查看与一键载入新建查询；表数据分页浏览（带页缓存与下一页预取）、条件筛选与快捷 `WHERE`、**宽表列显隐与左侧固定列（Pin Column）**、行级增删改与手动/自动事务提交回滚、**右侧「行详情」竖排检视与内联编辑抽屉（`⌘I`，含 Unix 秒/毫秒时间戳自动解析预览）**、**`F2` 单元格单行快速编辑条（`Tab` 连续跳列）**、**选区实时统计**、**外键单元格右键一键跳转关联表**、**右键设为 `NULL`**、**JSON 格式化/压缩/语法校验查看器**、多方言 `INSERT` / **`SQL IN (...)`** / CSV / JSON / Markdown 复制、**新建表向导**、**窗口拖放直开 `.sql` / `.sqlite` / `.csv` / `.xlsx`**、CSV/Excel 批量导入与 SQL/CSV/Excel 流式导出。
 - **可扩展的外部工具插件体系（`ext`）**：主程序保持轻量核心，ER 关系图（`docklet-ext-er`）、表结构对比（`docklet-ext-schema-diff`）、可视化执行计划诊断（`docklet-ext-explain`）、数据字典导出（`docklet-ext-doc`）、测试数据生成（`docklet-ext-mock-data`）、实体类代码生成（`docklet-ext-codegen`）等低频/重型能力均以独立外部扩展进程按需接入；「设置 → 扩展」提供统一去重列表、关键词搜索、状态页签（全部 / 已安装 / 未安装 / 可更新）、分类筛选与折叠详情抽屉，未安装时不占用安装包体积与界面空间。
 - **外观定制与手动应用更新**：「设置 → 外观」支持主题预设、深浅色、强调色、字体/字号/行距与表格密度实时预览；「设置 → 更新」支持手动检查 GitHub Releases、带进度条下载、SHA-256 校验与一键打开安装包升级（永不后台静默更新）。
 
@@ -30,9 +30,9 @@
 | [docklet-ext-sqlite](https://github.com/SliverKeigo/docklet-ext-sqlite) | 数据库驱动 | SQLite 驱动（纯 Rust，内置 SQLite 3） |
 | [docklet-ext-er](https://github.com/SliverKeigo/docklet-ext-er) | 可选功能扩展 | 交互式自动排版 ER 关系图（Sugiyama 排版 + 高清 PNG / SVG / Markdown / Mermaid 导出） |
 | [docklet-ext-schema-diff](https://github.com/SliverKeigo/docklet-ext-schema-diff) | 可选功能扩展 | 表结构对比与多方言迁移 SQL 生成 |
-| [docklet-ext-explain](https://github.com/SliverKeigo/docklet-ext-explain) | 可选功能扩展 | 可视化执行计划树、成本/耗时占比与全表扫描风险诊断（Oracle / PG / MySQL / SQLite） |
+| [docklet-ext-explain](https://github.com/SliverKeigo/docklet-ext-explain) | 可选功能扩展 | 可视化执行计划树、成本/耗时占比与全表扫描风险诊断（Oracle / PG / MySQL / SQL Server / SQLite） |
 | [docklet-ext-doc](https://github.com/SliverKeigo/docklet-ext-doc) | 可选功能扩展 | 全模式数据字典导出（Markdown 与带目录搜索的离线单文件 HTML） |
-| [docklet-ext-mock-data](https://github.com/SliverKeigo/docklet-ext-mock-data) | 可选功能扩展 | 确定性四方言智慧测试数据批量 `INSERT` SQL 生成器 |
+| [docklet-ext-mock-data](https://github.com/SliverKeigo/docklet-ext-mock-data) | 可选功能扩展 | 确定性五方言智慧测试数据批量 `INSERT` SQL 生成器 |
 | [docklet-ext-codegen](https://github.com/SliverKeigo/docklet-ext-codegen) | 可选功能扩展 | 表结构一键生成 Java (MyBatis-Plus / JPA)、TypeScript / Zod、Go、Rust、Python Pydantic 实体类 |
 
 ## 下载与发布

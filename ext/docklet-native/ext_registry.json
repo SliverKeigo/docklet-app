@@ -34,29 +34,29 @@
       "repository": "SliverKeigo/docklet-ext-schema-diff",
       "id": "schema-diff",
       "name": "表结构对比 (Schema Diff)",
-      "description": "跨库或跨模式对比两张表的列与索引差异，并生成 Oracle / PostgreSQL / MySQL / SQLite 迁移 SQL",
-      "version": "0.1.0",
+      "description": "跨库或跨模式对比两张表的列与索引差异，并生成 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 迁移 SQL",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.0/docklet-ext-schema-diff-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "bd9904a42adfc560f6c3989beee44c38a0da03c453bc89a1d6369101e00cc40a",
-          "size": 214488
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.1/docklet-ext-schema-diff-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "156374b94ba503fdb3ca56693c3ce8ed061d36967f8421d74c91535d4054c091",
+          "size": 215199
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.0/docklet-ext-schema-diff-0.1.0-darwin-x64.tar.gz",
-          "sha256": "632e274f3609dd367cff08578cde4ffea17def9617dc358655e76049f6da9020",
-          "size": 226045
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.1/docklet-ext-schema-diff-0.1.1-darwin-x64.tar.gz",
+          "sha256": "02aef063134b11fea49d9ff6bc20e94e9e8f0a65c82d3201df0656ef80f43ec6",
+          "size": 226591
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.0/docklet-ext-schema-diff-0.1.0-linux-x64.tar.gz",
-          "sha256": "63036c754a71e9db3e3675833087cb30467a2d4aaa58c01b3e88dfa6d13ed6cd",
-          "size": 233973
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.1/docklet-ext-schema-diff-0.1.1-linux-x64.tar.gz",
+          "sha256": "cb1d2306ea777560723b0980636677e5e920c02ee8131311cc191acd0d0b3c51",
+          "size": 234829
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.0/docklet-ext-schema-diff-0.1.0-windows-x64.tar.gz",
-          "sha256": "06a673329d65442fb9c4796f2b96984682fe3df696928e4bf2d86ca3449f8f5b",
-          "size": 135305
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.1/docklet-ext-schema-diff-0.1.1-windows-x64.tar.gz",
+          "sha256": "13752cdf7a4f575e9026579f9d9f8b1d48385db008cd6e1ff171f32ef4be98e6",
+          "size": 135985
         }
       }
     },
@@ -64,29 +64,29 @@
       "repository": "SliverKeigo/docklet-ext-explain",
       "id": "explain-visualizer",
       "name": "执行计划诊断 (Explain)",
-      "description": "将 Oracle / PostgreSQL / MySQL / SQLite 的 EXPLAIN 输出解析为可视化计划树、耗时/成本占比条，并自动标记全表扫描与临时排序风险",
-      "version": "0.1.0",
+      "description": "将 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 的执行计划解析为可视化计划树、耗时/成本占比条，并自动标记全表扫描与临时排序风险",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-explain/releases/download/v0.1.0/docklet-ext-explain-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "df031fa3292ea88370901a4f5f6c8eaba7ede5052c24335d2ac9b58fa2e2a52d",
-          "size": 233124
+          "url": "https://github.com/SliverKeigo/docklet-ext-explain/releases/download/v0.1.1/docklet-ext-explain-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "18319ff0fe8f93200db26180f1a00b954837a3dff065db3afb68c123d62df40f",
+          "size": 235117
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-explain/releases/download/v0.1.0/docklet-ext-explain-0.1.0-darwin-x64.tar.gz",
-          "sha256": "d3aced217a1f7877e513d0616b1ed8a52ba2fa249a1d9f62bef635857ce1291b",
-          "size": 243708
+          "url": "https://github.com/SliverKeigo/docklet-ext-explain/releases/download/v0.1.1/docklet-ext-explain-0.1.1-darwin-x64.tar.gz",
+          "sha256": "1871068ccd3005900387484e6d2378d4359000666bf7142b003ee560283a7177",
+          "size": 245892
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-explain/releases/download/v0.1.0/docklet-ext-explain-0.1.0-linux-x64.tar.gz",
-          "sha256": "7b86f51000b9eccf2893ed5465cf5a05f8409b9dfde1bd9ce8695d4ce732b04a",
-          "size": 251545
+          "url": "https://github.com/SliverKeigo/docklet-ext-explain/releases/download/v0.1.1/docklet-ext-explain-0.1.1-linux-x64.tar.gz",
+          "sha256": "681cff3b33ac787b091daf4b47b022b29bdcb7ad350b6cb47c8d4311c10277ee",
+          "size": 253795
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-explain/releases/download/v0.1.0/docklet-ext-explain-0.1.0-windows-x64.tar.gz",
-          "sha256": "df8d2c2ce781b08a3a4da57818703f14bc2f29a61536c30a4f9b280a8531bd20",
-          "size": 153157
+          "url": "https://github.com/SliverKeigo/docklet-ext-explain/releases/download/v0.1.1/docklet-ext-explain-0.1.1-windows-x64.tar.gz",
+          "sha256": "e83b03dba59e098f80e858e4609dda89fb5f8a20ba41ee6e1a971c5fe2cf38df",
+          "size": 155336
         }
       }
     },
@@ -125,28 +125,28 @@
       "id": "mock-data",
       "name": "测试数据生成器 (Mock Data)",
       "description": "根据表结构和字段语义（ID / 邮箱 / 手机 / 姓名 / 金额 / 日期 / JSON 等）按方言安全生成批量 INSERT 测试 SQL",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.0/docklet-ext-mock-data-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "4dcf19d603380fc32f8e8b9f1fad5f607d51776035d648cca3b96300b7a47c48",
-          "size": 207340
+          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.1/docklet-ext-mock-data-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "d5c9203665d007bb269a48bdc4d36643e6a8cff3320cb53bb926b4f1f8a3af04",
+          "size": 207815
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.0/docklet-ext-mock-data-0.1.0-darwin-x64.tar.gz",
-          "sha256": "608f11e77383aabc226da2612f3b5096fd79f4c9f184be954a1142973534f927",
-          "size": 217410
+          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.1/docklet-ext-mock-data-0.1.1-darwin-x64.tar.gz",
+          "sha256": "6f5a2a066a0e05133bcdf8c6ae9a3521671bb0f7023d0d57d39e653109db5381",
+          "size": 217778
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.0/docklet-ext-mock-data-0.1.0-linux-x64.tar.gz",
-          "sha256": "b01612c6c766e53d13ebccc0cc7c070dde5ba273f8851476f52a6103e2f7bafa",
-          "size": 221727
+          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.1/docklet-ext-mock-data-0.1.1-linux-x64.tar.gz",
+          "sha256": "f74390dbcec3d93b4dc23074d0fd2e31cbcec38f21b403792e3fdd2ea59c34f0",
+          "size": 222194
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.0/docklet-ext-mock-data-0.1.0-windows-x64.tar.gz",
-          "sha256": "00f377540c0ff49fb381c338e387ee110bffdd0e4b9f5e3179b12abb4bb81f2f",
-          "size": 126700
+          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.1/docklet-ext-mock-data-0.1.1-windows-x64.tar.gz",
+          "sha256": "6755f9b91cd59c40a025c1ff6eb22dcf1ee71f58f56d6f3371fecb3598fa0148",
+          "size": 127250
         }
       }
     },
@@ -155,28 +155,28 @@
       "id": "codegen",
       "name": "实体类代码生成 (Codegen)",
       "description": "根据表结构、列类型与中文注释一键生成 Java (MyBatis-Plus / JPA)、TypeScript (Interface / Zod)、Go、Rust、Python (Pydantic) 实体类代码",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.0/docklet-ext-codegen-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "8decb649804d782f81057015ca37249b7c6c3654d78743d1a4edfd69df093c2b",
-          "size": 186573
+          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.1/docklet-ext-codegen-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "d6f0f6b2109abdf0c7edbab325122dda020a7c1baf316e8a1fd7656270b49ab7",
+          "size": 186622
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.0/docklet-ext-codegen-0.1.0-darwin-x64.tar.gz",
-          "sha256": "237fad8d5c8ba1af258a6b9f55861d837da812fb2ff5fda8a3e4ee62e27d35f8",
-          "size": 200536
+          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.1/docklet-ext-codegen-0.1.1-darwin-x64.tar.gz",
+          "sha256": "4e70a7234cacddc697457a21c5040d042d0b10c1d7b678c26cf33e25e8aadd9a",
+          "size": 200544
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.0/docklet-ext-codegen-0.1.0-linux-x64.tar.gz",
-          "sha256": "ca309381d54157c2483fc07c95029beac03d1d9b511df53b457d423dc8ead231",
-          "size": 205235
+          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.1/docklet-ext-codegen-0.1.1-linux-x64.tar.gz",
+          "sha256": "28a0b2cd281517e77543d25e9f324b6324bdd0a64ed645f832e85496b6ec01b0",
+          "size": 205226
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.0/docklet-ext-codegen-0.1.0-windows-x64.tar.gz",
-          "sha256": "67f1889d0654eeff59e1fda4d076ead3e45062a3a7645865e524b723786d13f1",
-          "size": 116956
+          "url": "https://github.com/SliverKeigo/docklet-ext-codegen/releases/download/v0.1.1/docklet-ext-codegen-0.1.1-windows-x64.tar.gz",
+          "sha256": "a877e6ea90897f4f41c056cdf418f09408e9f8b45612ec3aefa89ae44c06f57a",
+          "size": 116998
         }
       }
     }
