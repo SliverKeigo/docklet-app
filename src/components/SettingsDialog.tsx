@@ -602,7 +602,7 @@ function AppearanceSection() {
 const formatBytes = sizeText;
 
 function UpdateSection() {
-  const currentVersion = appInfo().version ?? "0.3.3";
+  const currentVersion = appInfo().version ?? "0.3.4";
   const checking = signal(false);
   const result = signal<AppUpdateCheck | null>(null);
   const checkError = signal<string | null>(null);
