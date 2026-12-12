@@ -289,3 +289,62 @@ test("connection groups, pinned favorite tables, and wide-table column pin/hide 
   await app.chooseMenuItem("恢复全部列显示并取消固定");
   expect(app.texts()).toContain("FIRST_NAME");
 });
+
+test("A1+A2: sidebar programmable objects source viewer, pinned result comparison, and SQL error line jump", async () => {
+  const base = sampleDatabase() as Stubs;
+  const origExec = base["Database.executeQuery"] as (conn: string, json: string) => string;
+  const stubs: Stubs = {
+    ...base,
+    "Database.listObjects": () =>
+      JSON.stringify([
+        { kind: "TABLE", name: "EMPLOYEES", references: [] },
+        { kind: "PROCEDURE", name: "SYNC_PAYROLL", references: [] },
+        { kind: "FUNCTION", name: "CALC_BONUS", references: [] },
+      ]),
+    "Database.objectDdl": (_conn: string, schema: string, name: string) =>
+      JSON.stringify(`CREATE OR REPLACE PROCEDURE ${schema}.${name} AS\nBEGIN\n  NULL;\nEND;`),
+    "Database.executeQuery": (conn: string, json: string) => {
+      const req = JSON.parse(json) as { sql: string };
+      if (/bad_syntax_trigger/i.test(req.sql)) {
+        throw new Error(JSON.stringify({ code: "query", message: "ORA-00942: table or view does not exist at line 2", sqlState: "ORA-00942" }));
+      }
+      return origExec(conn, json);
+    },
+  };
+
+  const app = await open(stubs);
+  await app.press("HR");
+
+  // 1. Programmable object folders show cleanly under schema and open ObjectSourceView.
+  expect(app.texts()).toContain("存储过程 (1)");
+  expect(app.texts()).toContain("函数 (1)");
+  await app.press("存储过程 (1)");
+  await app.press("SYNC_PAYROLL");
+  await app.keyboard.press("Enter");
+  expect(app.texts()).toContain("存储过程");
+  expect(app.texts()).toContain("HR.SYNC_PAYROLL");
+  expect(app.texts().some((t) => t.includes("CREATE OR REPLACE PROCEDURE HR.SYNC_PAYROLL"))).toBe(true);
+
+  // 2. Pin query result snapshot, re-run another query, and verify pinned tab stays intact.
+  await app.press("查询 1");
+  await app.type("SQL 编辑器", "select employee_id, first_name from employees");
+  await app.press("运行");
+  expect(app.texts()).toContain("固定结果");
+  await app.press("固定当前查询结果用于对比");
+  expect(app.texts().some((t) => t.startsWith("📌 固定 1"))).toBe(true);
+  expect(app.texts()).toContain("取消固定");
+
+  // Switch back to live result and run a failing multi-line query -> error line jump button appears.
+  await app.press("结果");
+  await app.type("SQL 编辑器", "SELECT *\nFROM bad_syntax_trigger");
+  await app.press("运行");
+  expect(app.texts()).toContain("定位到第 2 行");
+  await app.press("定位到第 2 行");
+
+  // Pinned snapshot still holds the earlier result rows!
+  const pinLabel = app.texts().find((t) => t.startsWith("📌 固定 1"))!;
+  await app.press(pinLabel);
+  expect(app.texts()).toContain("Steven");
+  await app.press("关闭当前固定结果快照");
+  expect(app.texts().some((t) => t.startsWith("📌 固定 1"))).toBe(false);
+});

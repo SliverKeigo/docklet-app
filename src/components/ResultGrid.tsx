@@ -1,12 +1,13 @@
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Button as BaseButton, DataTable, type DataTableContextMenu, type DataTableRef, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
+import { parseSqlErrorLocation } from "../sql/errorLocation";
 import { columnKind } from "../sql/select";
 import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults } from "../state/commands";
 import { sourceTable } from "../state/copyFormats";
 import { pageable } from "../sql/paging";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
-import { activeQuerySql, activeTab, connectionKindOf, openExtension, queryTab, resultCollapsed, resultPageSize, resultPane, status } from "../state/store";
+import { activeQuerySql, activeTab, connectionKindOf, openExtension, pinQueryResult, queryTab, resultCollapsed, resultPageSize, resultPane, status, unpinQueryResult } from "../state/store";
 import { extensionCommandsFor } from "../state/extensions";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
 import { filterResultIndices, sortResultIndices } from "../state/resultFilter";
@@ -23,6 +24,7 @@ import { SHORTCUTS } from "./MainToolbar";
 import { Button, IconButton } from "../ui/Button";
 import { ValueViewer, type ViewedCell } from "./ValueViewer";
 import { RowInspector, SelectionStatsBar } from "./RowInspector";
+import { revealSqlLine } from "./SqlEditor";
 
 export function formatValue(value: Value, nullLabel = nullDisplayText()): string {
   switch (value.type) {
@@ -130,7 +132,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
       status.set(errorText(error));
     }
   }
-  const isActiveResult = () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() === "result";
+  const isActiveResult = () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() !== "message";
 
   // Wide-result column pin & hide (keyed by original column index so duplicate column names stay distinct).
   const pinnedCols = signal<number[]>([]);
@@ -693,8 +695,16 @@ function RunningClock() {
  * fold button. Folded (⌘J) it is all that shows; a tab opens it again.
  */
 export function ResultHeader() {
-  const run = computed(() => queryTab()?.run ?? null);
-  const show = (pane: Pane) => {
+  const tab = queryTab;
+  const run = computed(() => tab()?.run ?? null);
+  const pinned = computed(() => tab()?.pinnedResults ?? []);
+  const activePin = computed(() => {
+    const pane = resultPane();
+    if (!pane.startsWith("pin:")) return null;
+    const id = pane.slice(4);
+    return pinned().find((p) => p.id === id) ?? null;
+  });
+  const show = (pane: string) => {
     resultPane.set(pane);
     resultCollapsed.set(false);
   };
@@ -702,18 +712,40 @@ export function ResultHeader() {
     <View class="flex-row items-stretch h-8 pl-1 pr-1.5 gap-2 border-b border-border bg-background">
       <TabBar
         label="结果面板"
-        value={resultCollapsed() ? ("" as Pane) : resultPane()}
+        value={resultCollapsed() ? "" : activePin() || resultPane() === "message" ? resultPane() : "result"}
         tabs={[
           { value: "result", label: "结果" },
+          ...pinned().map((p) => ({ value: `pin:${p.id}`, label: `📌 ${p.label}` })),
           { value: "message", label: run()?.steps ? `消息 · ${run()!.steps!.length} 条语句` : run()?.error ? "消息 · 1" : "消息" },
         ]}
         onChange={show}
       />
       <View class="flex-1 min-w-0 flex-row items-center justify-end gap-2">
-        {queryTab()?.running ? (
+        {activePin() ? (
+          <Button
+            label="取消固定"
+            accessibilityLabel="关闭当前固定结果快照"
+            icon="close"
+            variant="ghost"
+            size="sm"
+            onPress={() => tab() && unpinQueryResult(tab()!.id, activePin()!.id)}
+          />
+        ) : queryTab()?.running ? (
           <RunningClock />
         ) : run()?.result ? (
-          <RunSummary />
+          <>
+            <RunSummary />
+            {run()!.result!.columns.length > 0 ? (
+              <Button
+                label="固定结果"
+                accessibilityLabel="固定当前查询结果用于对比"
+                variant="ghost"
+                size="sm"
+                hint="保存当前结果快照，重跑 SQL 后可切换标签对比前后差异"
+                onPress={() => tab() && pinQueryResult(tab()!.id, run()!.sql, run()!.result!)}
+              />
+            ) : null}
+          </>
         ) : run()?.error ? (
           <View class="flex-row items-center gap-1.5">
             <Dot tone="danger" />
@@ -799,13 +831,23 @@ export function ResultGrid() {
   const result = computed(() => activeEntry()?.result ?? run()?.result ?? null);
   const error = computed(() => run()?.error ?? null);
   const sql = computed(() => activeEntry()?.sql ?? run()?.sql ?? "");
+  const errorLoc = computed(() => {
+    const err = error();
+    return err ? parseSqlErrorLocation(err, sql(), activeQuerySql()) : null;
+  });
+  const activePinned = computed(() => {
+    const pane = resultPane();
+    if (!pane.startsWith("pin:")) return null;
+    const id = pane.slice(4);
+    return queryTab()?.pinnedResults.find((p) => p.id === id) ?? null;
+  });
   const hasRun = computed(() => run() != null);
   const paged = computed(() => !activeEntry() && run()?.page != null);
 
   return (
     <View class="flex-1 bg-background">
       <ResultHeader />
-      {resultPane() === "result" && multiResults() ? (
+      {!activePinned() && resultPane() !== "message" && multiResults() ? (
         <View class="flex-row items-center gap-1 px-2 h-7 border-b border-border bg-muted/40">
           {multiResults()!.map((entry, idx) => {
             const active = () => selectedSet() === idx;
@@ -830,7 +872,15 @@ export function ResultGrid() {
         </View>
       ) : null}
       <View class={queryTab()?.running ? "h-[2px] bg-signal transition-colors duration-150" : "h-[2px] bg-transparent transition-colors duration-150"} />
-      {resultPane() === "message" ? (
+      {activePinned() ? (
+        [activePinned()!.id].map(() => (
+          <ResultTable
+            result={activePinned()!.result}
+            sql={activePinned()!.sql}
+            dialect={connectionKindOf(queryTab()?.connectionId)}
+          />
+        ))
+      ) : resultPane() === "message" ? (
         <View class="flex-1 p-4 gap-3">
           {run()?.steps ? (
             <ScriptSteps steps={run()!.steps!} />
@@ -861,6 +911,15 @@ export function ResultGrid() {
           <View class="p-4 gap-3">
             <Notice tone="danger" text={error()!} />
             <View class="flex-row items-center gap-2">
+              {errorLoc() ? (
+                <Button
+                  label={`定位到第 ${errorLoc()!.line} 行`}
+                  icon="query"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => revealSqlLine(errorLoc()!.line)}
+                />
+              ) : null}
               <Button label="复制错误信息" icon="copy" variant="ghost" size="sm" onPress={() => void copyText(error()!, "错误信息")} />
               <Button label="复制执行的 SQL" icon="copy" variant="ghost" size="sm" onPress={() => void copyText(sql(), " SQL")} />
             </View>

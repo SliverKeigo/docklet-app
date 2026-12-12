@@ -3,6 +3,7 @@ import { Editor, type EditorDecoration, type EditorRef } from "nsh/base";
 import { completions, joinConditionAt, qualifierAt, referencedTables, statementAround } from "../sql/complete";
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { ensureColumns, ensureDetails, ensureRoutines, loadSchemaObjects } from "../state/live";
+import { parseSqlErrorLocation } from "../sql/errorLocation";
 import { highlight, type KnownNames } from "../sql/highlight";
 import { computeCommentEdits, formatSql, positionOf } from "../sql/statements";
 import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, catalogOf, cursor, editorSelection, queryStatements, queryTab, setActiveSql, status } from "../state/store";
@@ -43,6 +44,13 @@ export function toggleActiveSqlComment() {
       text: e.text,
     })),
   );
+}
+
+/** Moves caret to 1-based `line` in the active SQL editor and focuses it. */
+export function revealSqlLine(line1Based: number) {
+  if (!editor) return;
+  editor.goToLine(Math.max(0, Math.trunc(line1Based) - 1));
+  editor.focus();
 }
 
 export function SqlEditor() {
@@ -94,11 +102,25 @@ export function SqlEditor() {
     },
   );
 
+  const errorLine = computed(() => {
+    const run = queryTab()?.run;
+    if (!run?.error) return null;
+    const sql = activeQuerySql();
+    if (!sql || (run.sql && !sql.includes(run.sql))) return null;
+    return parseSqlErrorLocation(run.error, run.sql, sql)?.line ?? null;
+  });
+
   const decorations = computed<EditorDecoration[]>(() => {
     const base = colours();
+    const extra: EditorDecoration[] = [];
     const range = activeStatementRange();
-    if (!range) return base;
-    return [{ range, lineClass: "bg-signal/5" }, ...base];
+    if (range) extra.push({ range, lineClass: "bg-signal/5" });
+    const errLn = errorLine();
+    if (errLn != null) {
+      const zero = Math.max(0, errLn - 1);
+      extra.push({ range: { start: { line: zero, column: 0 }, end: { line: zero, column: 0 } }, lineClass: "bg-destructive/12" });
+    }
+    return extra.length ? [...extra, ...base] : base;
   });
 
   return (
