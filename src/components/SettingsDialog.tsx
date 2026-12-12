@@ -27,6 +27,7 @@ import {
 import { setResultPageSize } from "../state/commands";
 import { sizeText } from "../sql/objects";
 import { errorText } from "../state/live";
+import { parseReleaseNotes } from "../state/releaseNotes";
 import { drivers as nativeDrivers, extensions as nativeExtensions, updater, vault as nativeVault, type AppUpdateCheck, type AppUpdateProgress, type BackupPreview, type DownloadedAppUpdate } from "../state/native";
 import { installedExtensions, setInstalledExtensions } from "../state/extensions";
 import { connections, driverRevision, forgetSessionsOf, resultPageSize, settingsOpen, status } from "../state/store";
@@ -623,13 +624,27 @@ function UpdateSection() {
     return total > 0 ? Math.min(100, Math.round((p.received / total) * 100)) : 0;
   };
 
+  const parsedNotes = () => parseReleaseNotes(result()?.notes);
+  const metaSummary = () => {
+    const r = result();
+    if (!r) return "";
+    return [
+      r.publishedAt ? `发布于 ${r.publishedAt.slice(0, 10)}` : "",
+      r.assetName ?? "",
+      r.assetSize ? formatBytes(r.assetSize) : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  };
+
   return (
     <View class="gap-3">
       <SectionTitle title="应用更新">
         <Button
-          label={checking() ? "检查中…" : "检查更新"}
+          label={checking() ? "检查中…" : result()?.hasUpdate ? "重新检查" : "检查更新"}
+          accessibilityLabel="检查更新"
           icon="refresh"
-          variant="primary"
+          variant={result()?.hasUpdate ? "secondary" : "primary"}
           size="sm"
           loading={checking()}
           disabled={checking() || downloading()}
@@ -660,64 +675,104 @@ function UpdateSection() {
 
       {result()?.hasUpdate ? (
         <Group>
-          <View class="p-4 gap-3">
-            <View class="flex-row items-center gap-2">
-              <Badge tone="signal" label={`发现新版本 v${result()!.latestVersion}`} />
-              {result()!.assetSize ? (
-                <Text class="text-ui-xs font-mono text-muted-foreground">{formatBytes(result()!.assetSize!)}</Text>
-              ) : null}
-              {result()!.sha256 ? <Badge tone="success" label="含 SHA-256 校验" /> : null}
-              <View class="flex-1" />
-              {result()!.publishedAt ? (
-                <Text class="text-ui-xs text-muted-foreground">{result()!.publishedAt.slice(0, 10)}</Text>
+          {/* Release header band */}
+          <View class="flex-row items-center gap-3 px-4 py-3.5 border-b border-border bg-signal/5">
+            <View class="w-9 h-9 items-center justify-center rounded-(--radius) bg-signal/12 border border-signal/25">
+              <Icon name="download" size={16} tone="signal" />
+            </View>
+            <View class="flex-1 min-w-0 gap-1">
+              <View class="flex-row flex-wrap items-center gap-2">
+                <Badge tone="signal" label={`发现新版本 v${result()!.latestVersion}`} />
+                <Text class="text-ui-xs font-mono text-muted-foreground">{`v${currentVersion} → v${result()!.latestVersion}`}</Text>
+                {result()!.sha256 ? <Badge tone="success" label="含 SHA-256 校验" /> : null}
+              </View>
+              {metaSummary() ? (
+                <Text class="text-ui-xs text-muted-foreground line-clamp-1">{metaSummary()}</Text>
               ) : null}
             </View>
-            {result()!.notes ? (
-              <View class="p-3 rounded-(--radius) border border-border bg-muted/40">
-                <Text class="text-ui-sm text-foreground">{result()!.notes}</Text>
-              </View>
-            ) : null}
-            {downloading() ? (
-              <View class="gap-1.5">
-                <View class="flex-row items-center justify-between">
-                  <Text class="text-ui-xs text-muted-foreground">{`正在下载 ${result()!.assetName ?? "更新包"}…`}</Text>
-                  <Text class="text-ui-xs font-mono text-foreground">
-                    {`${pct()}% · ${formatBytes(progress().received)}${progress().total || result()!.assetSize ? ` / ${formatBytes(progress().total || result()!.assetSize!)}` : ""}`}
-                  </Text>
-                </View>
-                <View class="h-1.5 rounded-full bg-muted overflow-hidden">
-                  <View class="h-full bg-signal rounded-full" style={{ width: `${pct()}%` }} />
-                </View>
-              </View>
-            ) : null}
-            <View class="flex-row items-center gap-2">
-              {downloaded() ? (
-                <>
-                  <Button label="打开安装包升级" icon="check" variant="primary" size="sm" onPress={() => void installNow()} />
-                  <Text class="flex-1 text-ui-xs text-success line-clamp-1">
-                    {`已下载 ${downloaded()!.fileName}${downloaded()!.verified ? " · 校验通过" : ""}`}
-                  </Text>
-                </>
-              ) : result()!.downloadUrl ? (
-                <Button
-                  label={downloading() ? "下载中…" : "下载新版本"}
-                  icon="download"
-                  variant="primary"
-                  size="sm"
-                  loading={downloading()}
-                  disabled={downloading()}
-                  onPress={() => void downloadNow()}
-                />
-              ) : (
-                <Button
-                  label="前往 GitHub 下载"
-                  icon="download"
-                  variant="primary"
-                  size="sm"
-                  onPress={() => void openUrl(result()!.releaseUrl)}
-                />
-              )}
+          </View>
+
+          {/* Structured release notes body */}
+          <View class="px-4 py-3 gap-2">
+            <View class="flex-row items-center justify-between">
+              <Text class="text-ui-xs font-semibold text-muted-foreground">更新内容</Text>
+              {parsedNotes().compareRange ? (
+                <Text class="text-ui-xs font-mono text-muted-foreground">{parsedNotes().compareRange!}</Text>
+              ) : null}
             </View>
+            {parsedNotes().blocks.length > 0 ? (
+              <Scroll class="max-h-48">
+                <View class="gap-1.5 pr-1">
+                  {parsedNotes().blocks.map((block) =>
+                    block.kind === "heading" ? (
+                      <Text class="text-ui-xs font-semibold text-foreground pt-1">{block.text}</Text>
+                    ) : block.kind === "bullet" ? (
+                      <View class="flex-row items-start gap-2 pl-0.5">
+                        <View class="w-1.5 h-1.5 rounded-full bg-signal/75 mt-[6px]" />
+                        <Text class="flex-1 text-ui-sm text-foreground">{block.text}</Text>
+                      </View>
+                    ) : (
+                      <Text class="text-ui-sm text-foreground">{block.text}</Text>
+                    ),
+                  )}
+                </View>
+              </Scroll>
+            ) : (
+              <Text class="text-ui-sm text-muted-foreground">
+                该版本发布页未附带详细更新摘要，可点击下方「查看完整变更对比」在 GitHub 浏览全部提交记录。
+              </Text>
+            )}
+          </View>
+
+          {downloading() ? (
+            <View class="px-4 pb-3 gap-1.5">
+              <View class="flex-row items-center justify-between">
+                <Text class="text-ui-xs text-muted-foreground">{`正在下载 ${result()!.assetName ?? "更新包"}…`}</Text>
+                <Text class="text-ui-xs font-mono text-foreground">
+                  {`${pct()}% · ${formatBytes(progress().received)}${progress().total || result()!.assetSize ? ` / ${formatBytes(progress().total || result()!.assetSize!)}` : ""}`}
+                </Text>
+              </View>
+              <View class="h-1.5 rounded-full bg-muted overflow-hidden">
+                <View class="h-full bg-signal rounded-full" style={{ width: `${pct()}%` }} />
+              </View>
+            </View>
+          ) : null}
+
+          {/* Action footer */}
+          <View class="flex-row items-center gap-2 px-4 py-2.5 border-t border-border bg-muted/40">
+            {downloaded() ? (
+              <>
+                <Button label="打开安装包升级" icon="check" variant="primary" size="sm" onPress={() => void installNow()} />
+                <Text class="flex-1 text-ui-xs text-success line-clamp-1">
+                  {`已下载 ${downloaded()!.fileName}${downloaded()!.verified ? " · 校验通过" : ""}`}
+                </Text>
+              </>
+            ) : result()!.downloadUrl ? (
+              <Button
+                label={downloading() ? "下载中…" : "下载新版本"}
+                icon="download"
+                variant="primary"
+                size="sm"
+                loading={downloading()}
+                disabled={downloading()}
+                onPress={() => void downloadNow()}
+              />
+            ) : (
+              <Button
+                label="前往 GitHub 下载"
+                icon="download"
+                variant="primary"
+                size="sm"
+                onPress={() => void openUrl(result()!.releaseUrl)}
+              />
+            )}
+            {!downloaded() ? <View class="flex-1" /> : null}
+            <Button
+              label={parsedNotes().compareUrl ? "查看完整变更对比" : "查看发布详情"}
+              variant="ghost"
+              size="sm"
+              onPress={() => void openUrl(parsedNotes().compareUrl ?? result()!.releaseUrl)}
+            />
           </View>
         </Group>
       ) : null}

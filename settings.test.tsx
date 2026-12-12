@@ -174,3 +174,34 @@ test("in-app updater checks GitHub Releases, downloads with verification, and la
   await app.press("打开安装包升级");
   expect(installedPaths).toEqual(["/tmp/Docklet-0.2.0-macos-arm64.dmg"]);
 });
+
+test("in-app updater formats Markdown release notes and turns Full Changelog into a clickable action", async () => {
+  const modules = withDrivers(
+    {
+      ...vault,
+      "Updater.check": () =>
+        JSON.stringify({
+          currentVersion: "0.1.2",
+          latestVersion: "0.2.0",
+          hasUpdate: true,
+          releaseUrl: "https://github.com/SliverKeigo/docklet-app/releases/tag/v0.2.0",
+          notes: "**Full Changelog**: https://github.com/SliverKeigo/docklet-app/compare/v0.1.2...v0.2.0",
+          publishedAt: "2026-12-11T10:00:00Z",
+          assetName: "Docklet-0.2.0-macos-arm64.dmg",
+          downloadUrl: "https://github.com/SliverKeigo/docklet-app/releases/download/v0.2.0/Docklet-0.2.0-macos-arm64.dmg",
+          assetSize: 11 * 1024 * 1024,
+          sha256: "b".repeat(64),
+        }),
+      "Updater.progress": JSON.stringify({ active: false, received: 0, total: 0 }),
+    },
+    [oracleDriver()],
+  );
+  const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
+  await app.press("设置");
+  await app.press("更新");
+  await app.press("检查更新");
+  expect(app.texts().some((t) => t.includes("**Full Changelog**"))).toBe(false);
+  expect(app.texts()).toContain("v0.1.2 → v0.2.0");
+  await app.press("查看完整变更对比");
+  expect(app.openedUrls()).toEqual(["https://github.com/SliverKeigo/docklet-app/compare/v0.1.2...v0.2.0"]);
+});
