@@ -185,9 +185,11 @@ test("query result grid supports pinning, hiding and restoring columns cleanly",
   expect(app.texts()).not.toContain("COL_0");
   expect(app.texts()).toContain("列 (29/30)");
 
-  // Restore all columns via the toolbar 列 button.
+  // Restore all columns via the ColumnManager popover.
   await app.press("管理查询结果显示的列");
-  await app.chooseMenuItem("恢复全部列显示并取消固定");
+  expect(app.texts()).toContain("恢复默认");
+  await app.press("恢复全部列显示并取消固定");
+  await app.keyboard.press("escape");
   expect(app.texts()).toContain("COL_0");
   expect(app.texts()).toContain("COL_1");
   expect(app.texts()).not.toContain("📌 COL_1");

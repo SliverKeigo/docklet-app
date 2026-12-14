@@ -7,6 +7,22 @@ import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults }
 import { sourceTable } from "../state/copyFormats";
 import { pageable } from "../sql/paging";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
+import {
+  applyHeaderColumnMove,
+  columnLayoutBadge,
+  EMPTY_COLUMN_LAYOUT,
+  emptyColumnKeys,
+  hideColumnKeys,
+  moveColumnKey,
+  resolveColumnOrder,
+  resolveVisibleIndices,
+  showColumnKeys,
+  showOnlyColumnKeys,
+  toggleHideColumnKey,
+  togglePinColumnKey,
+  type ColumnLayoutState,
+} from "../state/columnLayout";
+import { ColumnManager, type ManagedColumn } from "./ColumnManager";
 import { activeQuerySql, activeTab, connectionKindOf, hasOpenModal, openExtension, pinQueryResult, queryTab, resultCollapsed, resultPageSize, resultPane, status, unpinQueryResult } from "../state/store";
 import { extensionCommandsFor } from "../state/extensions";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
@@ -142,27 +158,22 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   const isActiveResult = () => activeTab()?.kind === "query" && !resultCollapsed() && resultPane() !== "message";
   const isResultFindEnabled = () => isActiveResult() && !sqlEditorFocused();
 
-  // Wide-result column pin & hide (keyed by original column index so duplicate column names stay distinct).
-  const pinnedCols = signal<number[]>([]);
-  const hiddenCols = signal<number[]>([]);
-  const visibleColIndices = computed(() => {
-    const len = currentResult().columns.length;
-    const hidden = hiddenCols();
-    if (!hidden.length) return Array.from({ length: len }, (_, i) => i);
-    const set = new Set(hidden);
-    const kept: number[] = [];
-    for (let i = 0; i < len; i++) if (!set.has(i)) kept.push(i);
-    return kept.length ? kept : Array.from({ length: len }, (_, i) => i);
-  });
+  // Wide-result column visibility, left-pinning & ordering (keyed by original column index string so duplicate JOIN names stay distinct).
+  const allColKeys = props.result.columns.map((_, i) => String(i));
+  const colLayout = signal<ColumnLayoutState>(EMPTY_COLUMN_LAYOUT);
+  const pinnedCols = computed(() => colLayout().pinned);
+  const hiddenCols = computed(() => colLayout().hidden);
+  const colOrder = computed(() => colLayout().order);
+  const visibleColIndices = computed(() => resolveVisibleIndices(allColKeys, colLayout()));
   const visibleCols = computed(() => {
     const cols = currentResult().columns;
     const idx = visibleColIndices();
-    return idx.length === cols.length ? cols : idx.map((i) => cols[i]);
+    return idx.map((i) => cols[i]);
   });
   const visibleRows = computed(() => {
     const all = rows();
     const idx = visibleColIndices();
-    if (idx.length === currentResult().columns.length) return all;
+    if (idx.length === currentResult().columns.length && idx.every((v, i) => v === i)) return all;
     const out: Value[][] = [];
     all.forEach((row, r) => {
       if (row) out[r] = idx.map((i) => row[i]);
@@ -171,52 +182,83 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   });
   const origColIndex = (visIdx: number) => visibleColIndices()[visIdx] ?? visIdx;
 
-  function togglePinColumn(origIndex: number) {
-    const name = currentResult().columns[origIndex]?.name ?? `#${origIndex + 1}`;
-    const cur = pinnedCols();
-    const next = cur.includes(origIndex) ? cur.filter((c) => c !== origIndex) : [...cur, origIndex];
-    pinnedCols.set(next);
-    status.set(cur.includes(origIndex) ? `已取消固定列「${name}」` : `已固定列「${name}」到左侧`);
+  const colNameOf = (key: string) => currentResult().columns[Number(key)]?.name ?? `#${Number(key) + 1}`;
+  function togglePinColumnKeyAction(key: string) {
+    const name = colNameOf(key);
+    const { next, pinnedNow } = togglePinColumnKey(colLayout(), key);
+    colLayout.set(next);
+    status.set(pinnedNow ? `已固定列「${name}」到左侧` : `已取消固定列「${name}」`);
   }
-  function toggleHideColumn(origIndex: number) {
-    const name = currentResult().columns[origIndex]?.name ?? `#${origIndex + 1}`;
-    const cur = hiddenCols();
-    if (cur.includes(origIndex)) {
-      hiddenCols.set(cur.filter((c) => c !== origIndex));
-      return;
-    }
-    if (visibleColIndices().length <= 1) {
+  function toggleHideColumnKeyAction(key: string) {
+    const name = colNameOf(key);
+    const { next, hiddenNow, blocked } = toggleHideColumnKey(allColKeys, colLayout(), key);
+    if (blocked) {
       status.set("至少保留 1 列可见");
       return;
     }
+    if (hiddenNow) cells.selection.set(null);
+    colLayout.set(next);
+    if (hiddenNow) status.set(`已隐藏列「${name}」（可在右上角「列」面板中恢复）`);
+  }
+  function moveColumn(key: string, targetIndex: number) {
+    const next = moveColumnKey(allColKeys, colLayout(), key, targetIndex);
+    if (next === colLayout()) return;
     cells.selection.set(null);
-    hiddenCols.set([...cur, origIndex]);
-    pinnedCols.set(pinnedCols().filter((c) => c !== origIndex));
-    status.set(`已隐藏列「${name}」（可在右上角「列」按钮中恢复）`);
+    colLayout.set(next);
+  }
+  function handleHeaderColumnMove(headerKeys: string[]) {
+    const next = applyHeaderColumnMove(allColKeys, colLayout(), headerKeys);
+    if (next === colLayout()) return;
+    cells.selection.set(null);
+    colLayout.set(next);
+  }
+  function showAllColumns() {
+    colLayout.set({ ...colLayout(), hidden: [] });
+    status.set("已显示全部列");
+  }
+  function keepFirstColumnOnly() {
+    const ordered = resolveColumnOrder(allColKeys, colOrder());
+    if (!ordered.length) return;
+    cells.selection.set(null);
+    colLayout.set(showOnlyColumnKeys(allColKeys, colLayout(), [ordered[0]]));
+    status.set(`已仅保留列「${colNameOf(ordered[0])}」，其余列已隐藏`);
+  }
+  function showOnlyColumns(keys: string[]) {
+    cells.selection.set(null);
+    colLayout.set(showOnlyColumnKeys(allColKeys, colLayout(), keys));
+    status.set(`已仅显示 ${keys.length} 个匹配列`);
+  }
+  function hideColumnsBatch(keys: string[]) {
+    const { next, hiddenAdded, keptFallback } = hideColumnKeys(allColKeys, colLayout(), keys);
+    if (!hiddenAdded) return;
+    cells.selection.set(null);
+    colLayout.set(next);
+    status.set(keptFallback ? `已隐藏 ${hiddenAdded} 列（至少保留 1 列可见）` : `已隐藏 ${hiddenAdded} 列`);
+  }
+  function showColumnsBatch(keys: string[]) {
+    const next = showColumnKeys(colLayout(), keys);
+    if (next === colLayout()) return;
+    colLayout.set(next);
   }
   function resetColumnLayout() {
-    hiddenCols.set([]);
-    pinnedCols.set([]);
-    status.set("已恢复全部列显示并取消固定");
+    cells.selection.set(null);
+    colLayout.set(EMPTY_COLUMN_LAYOUT);
+    status.set("已恢复全部列显示、取消固定并还原默认顺序");
   }
-  function columnLayoutMenu(): MenuItem[] {
+  const emptyColSet = computed(() => new Set(emptyColumnKeys(allColKeys, rows())));
+  const managedColumns = computed<ManagedColumn[]>(() => {
     const cols = currentResult().columns;
-    const hidden = new Set(hiddenCols());
-    const pinned = new Set(pinnedCols());
-    return [
-      ...(hidden.size || pinned.size
-        ? [
-            { label: "恢复全部列显示并取消固定", onSelect: resetColumnLayout },
-            { type: "separator" as const },
-          ]
-        : []),
-      ...cols.map((col, idx) => ({
-        label: pinned.has(idx) ? `${col.name}（已固定）` : col.name,
-        checked: !hidden.has(idx),
-        onSelect: () => toggleHideColumn(idx),
-      })),
-    ];
-  }
+    const empty = emptyColSet();
+    return resolveColumnOrder(allColKeys, colOrder()).map((key) => {
+      const col = cols[Number(key)];
+      return {
+        key,
+        name: col?.name ?? `#${Number(key) + 1}`,
+        dataType: col?.dataType || undefined,
+        allNull: empty.has(key),
+      };
+    });
+  });
 
   const cells = gridSelection(
     () => ({
@@ -370,11 +412,12 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
         align: "end" as const,
         fixed: "left" as const,
         resizable: false,
+        movable: false,
         cellClass: GRID_CLASSES.rowHeader,
       },
       ...vis.map((origIdx) => {
         const column = props.result.columns[origIdx];
-        const isPinned = pinned.has(origIdx);
+        const isPinned = pinned.has(String(origIdx));
         return {
           key: String(origIdx),
           title: isPinned ? `📌 ${column.name}` : column.name,
@@ -386,7 +429,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
           minWidth: 60,
         };
       }),
-      { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, selectable: false },
+      { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, movable: false, selectable: false },
     ];
   });
 
@@ -403,7 +446,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     const index = origColIndex(visIndex);
     const column = props.result.columns[index];
     const value = column && event.row != null ? rows()[event.row]?.[index] : undefined;
-    const isPinned = pinnedCols().includes(index);
+    const isPinned = pinnedCols().includes(String(index));
     const items: MenuItem[] = [
       { label: "复制", shortcut: "mod+c", onSelect: () => void cells.copy() },
       ...copyMenu(),
@@ -416,8 +459,8 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
               : []),
             { label: "复制列名", onSelect: () => void copyText(column.name, "列名") },
             { type: "separator" },
-            { label: isPinned ? `取消固定「${column.name}」` : `固定「${column.name}」到左侧`, onSelect: () => togglePinColumn(index) },
-            { label: `隐藏列「${column.name}」`, onSelect: () => toggleHideColumn(index) },
+            { label: isPinned ? `取消固定「${column.name}」` : `固定「${column.name}」到左侧`, onSelect: () => togglePinColumnKeyAction(String(index)) },
+            { label: `隐藏列「${column.name}」`, onSelect: () => toggleHideColumnKeyAction(String(index)) },
             ...(canLocalTransform
               ? ([
                   { type: "separator" },
@@ -472,21 +515,22 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
           )}
           <View class="flex-1" />
           {props.result.columns.length > 0 ? (
-            <Button
-              label={
-                hiddenCols().length
-                  ? `列 (${visibleColIndices().length}/${props.result.columns.length})`
-                  : pinnedCols().length
-                    ? `列 (固定 ${pinnedCols().length})`
-                    : "列"
-              }
+            <ColumnManager
+              columns={managedColumns}
+              hiddenKeys={hiddenCols}
+              pinnedKeys={pinnedCols}
+              hasCustomOrder={() => colOrder().length > 0}
+              triggerLabel={() => columnLayoutBadge(props.result.columns.length, visibleColIndices().length, colLayout())}
               accessibilityLabel="管理查询结果显示的列"
-              icon="table"
-              variant="ghost"
-              size="sm"
-              selected={hiddenCols().length > 0 || pinnedCols().length > 0}
-              hint="勾选要显示的列，或恢复已隐藏/固定的列"
-              onPress={() => void Menu.popup(columnLayoutMenu())}
+              onToggleHide={toggleHideColumnKeyAction}
+              onTogglePin={togglePinColumnKeyAction}
+              onMove={moveColumn}
+              onShowAll={showAllColumns}
+              onKeepFirstOnly={keepFirstColumnOnly}
+              onShowOnlyKeys={showOnlyColumns}
+              onHideKeys={hideColumnsBatch}
+              onShowKeys={showColumnsBatch}
+              onReset={resetColumnLayout}
             />
           ) : null}
           <Button
@@ -556,8 +600,8 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
       ) : (
         <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
           <ResizablePanel minSize={220}>
-            {/* Re-key DataTable only on column hide/pin changes so restored columns rebuild headers cleanly. */}
-            {[`${hiddenCols().join(",")}|${pinnedCols().join(",")}`].map(() => (
+            {/* Re-key DataTable only on column hide/pin/order changes so headers rebuild cleanly. */}
+            {[`${hiddenCols().join(",")}|${pinnedCols().join(",")}|${colOrder().join(",")}`].map(() => (
               <DataTable
                 class="flex-1"
                 accessibilityLabel="查询结果"
@@ -570,6 +614,8 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
                 cellSelectable
                 cellRangeSelectable
                 resizableColumns
+                movableColumns
+                onColumnMove={({ order }) => handleHeaderColumnMove(order)}
                 classes={GRID_CLASSES}
                 selection={cells.selection()}
                 onSelectionChange={({ selection }) => cells.select(selection)}

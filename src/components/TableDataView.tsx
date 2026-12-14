@@ -24,6 +24,25 @@ import { EXPORT_FORMATS, exportTableRows } from "../state/exporting";
 import { cellFilter, cellText } from "../state/gridText";
 import { cachedDetails, ensureDetails, errorText } from "../state/live";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
+import {
+  applyHeaderColumnMove,
+  columnLayoutBadge,
+  EMPTY_COLUMN_LAYOUT,
+  emptyColumnKeys,
+  getTableColumnLayout,
+  hideColumnKeys,
+  moveColumnKey,
+  resolveColumnOrder,
+  resolveVisibleIndices,
+  setTableColumnLayout,
+  showColumnKeys,
+  showOnlyColumnKeys,
+  tableLayoutKey,
+  toggleHideColumnKey,
+  togglePinColumnKey,
+  type ColumnLayoutState,
+} from "../state/columnLayout";
+import { ColumnManager, type ManagedColumn } from "./ColumnManager";
 import { activeTabId, connectionKindOf, exportDialog, hasOpenModal, importDialog, isReadOnlyConnection, openTableFiltered, setDataEdits, setFilterDraft, setTableQuery, status, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
 import { fetchLiveCount, fetchLivePage, getCachedPage, prefetchLivePage, setCachedPage, type TablePage } from "../state/tableData";
 import { CheckField, SelectField, TextField } from "../ui/form";
@@ -210,74 +229,111 @@ export function TableDataView(props: { tabId: string }) {
   const pageError = computed(() => live().error);
   const loading = computed(() => live().loading);
 
-  // Wide-table ergonomics: pin key columns to left (`fixed: "left"`) & hide noisy columns.
-  const pinnedCols = signal<string[]>([]);
-  const hiddenCols = signal<string[]>([]);
-  const visibleColIndices = computed(() => {
-    const cols = page().columns;
-    const hidden = hiddenCols();
-    if (!hidden.length) return cols.map((_, i) => i);
-    const set = new Set(hidden);
-    const kept = cols.map((_, i) => i).filter((i) => !set.has(cols[i].name));
-    return kept.length ? kept : cols.map((_, i) => i);
-  });
+  // Wide-table ergonomics: per-table persisted column visibility, left-pinning, and ordering.
+  const layoutKey = computed(() => tableLayoutKey(tab().connectionId ?? "", object().schema, object().name));
+  const colLayout = computed(() => getTableColumnLayout(layoutKey()));
+  const allColNames = computed(() => page().columns.map((c) => c.name));
+  const pinnedCols = computed(() => colLayout().pinned);
+  const hiddenCols = computed(() => colLayout().hidden);
+  const colOrder = computed(() => colLayout().order);
+  const visibleColIndices = computed(() => resolveVisibleIndices(allColNames(), colLayout()));
   const visiblePageCols = computed(() => {
     const cols = page().columns;
     const idx = visibleColIndices();
-    return idx.length === cols.length ? cols : idx.map((i) => cols[i]);
+    return idx.map((i) => cols[i]);
   });
   const visiblePageRows = computed(() => {
     const p = page();
     const idx = visibleColIndices();
-    return idx.length === p.columns.length ? p.rows : p.rows.map((r) => idx.map((i) => r[i]));
+    return p.rows.map((r) => idx.map((i) => r[i]));
   });
   const origColIndex = (visIdx: number) => visibleColIndices()[visIdx] ?? visIdx;
   const visColIndex = (origIdx: number) => visibleColIndices().indexOf(origIdx);
 
+  function saveColumnLayout(next: ColumnLayoutState) {
+    setTableColumnLayout(layoutKey(), next);
+  }
   function togglePinColumn(name: string) {
-    const cur = pinnedCols();
-    const next = cur.includes(name) ? cur.filter((c) => c !== name) : [...cur, name];
-    pinnedCols.set(next);
-    status.set(cur.includes(name) ? `已取消固定列「${name}」` : `已固定列「${name}」到左侧`);
+    const { next, pinnedNow } = togglePinColumnKey(colLayout(), name);
+    saveColumnLayout(next);
+    status.set(pinnedNow ? `已固定列「${name}」到左侧` : `已取消固定列「${name}」`);
   }
   function toggleHideColumn(name: string) {
-    const cur = hiddenCols();
-    if (cur.includes(name)) {
-      hiddenCols.set(cur.filter((c) => c !== name));
-      return;
-    }
-    if (visibleColIndices().length <= 1) {
+    const { next, hiddenNow, blocked } = toggleHideColumnKey(allColNames(), colLayout(), name);
+    if (blocked) {
       status.set("至少保留 1 列可见");
       return;
     }
+    if (hiddenNow) cells.selection.set(null);
+    saveColumnLayout(next);
+    if (hiddenNow) status.set(`已隐藏列「${name}」（可在右上角「列」面板中恢复）`);
+  }
+  function moveColumn(name: string, targetIndex: number) {
+    const next = moveColumnKey(allColNames(), colLayout(), name, targetIndex);
+    if (next === colLayout()) return;
     cells.selection.set(null);
-    hiddenCols.set([...cur, name]);
-    pinnedCols.set(pinnedCols().filter((c) => c !== name));
-    status.set(`已隐藏列「${name}」（可在右上角「列」按钮中恢复）`);
+    saveColumnLayout(next);
+  }
+  function handleHeaderColumnMove(headerKeys: string[]) {
+    const next = applyHeaderColumnMove(allColNames(), colLayout(), headerKeys);
+    if (next === colLayout()) return;
+    cells.selection.set(null);
+    saveColumnLayout(next);
+    status.set("已更新列显示顺序并自动记忆");
+  }
+  function showAllColumns() {
+    saveColumnLayout({ ...colLayout(), hidden: [] });
+    status.set("已显示全部列");
+  }
+  function keepFirstColumnOnly() {
+    const ordered = resolveColumnOrder(allColNames(), colOrder());
+    if (!ordered.length) return;
+    cells.selection.set(null);
+    saveColumnLayout(showOnlyColumnKeys(allColNames(), colLayout(), [ordered[0]]));
+    status.set(`已仅保留列「${ordered[0]}」，其余列已隐藏`);
+  }
+  function showOnlyColumns(keys: string[]) {
+    cells.selection.set(null);
+    saveColumnLayout(showOnlyColumnKeys(allColNames(), colLayout(), keys));
+    status.set(`已仅显示 ${keys.length} 个匹配列`);
+  }
+  function hideColumnsBatch(keys: string[]) {
+    const { next, hiddenAdded, keptFallback } = hideColumnKeys(allColNames(), colLayout(), keys);
+    if (!hiddenAdded) return;
+    cells.selection.set(null);
+    saveColumnLayout(next);
+    status.set(keptFallback ? `已隐藏 ${hiddenAdded} 列（至少保留 1 列可见）` : `已隐藏 ${hiddenAdded} 列`);
+  }
+  function showColumnsBatch(keys: string[]) {
+    const next = showColumnKeys(colLayout(), keys);
+    if (next === colLayout()) return;
+    saveColumnLayout(next);
   }
   function resetColumnLayout() {
-    hiddenCols.set([]);
-    pinnedCols.set([]);
-    status.set("已恢复全部列显示并取消固定");
+    cells.selection.set(null);
+    saveColumnLayout(EMPTY_COLUMN_LAYOUT);
+    status.set("已恢复全部列显示、取消固定并还原默认顺序");
   }
-  function columnLayoutMenu(): MenuItem[] {
-    const cols = page().columns;
-    const hidden = new Set(hiddenCols());
-    const pinned = new Set(pinnedCols());
-    return [
-      ...(hidden.size || pinned.size
-        ? [
-            { label: "恢复全部列显示并取消固定", onSelect: resetColumnLayout },
-            { type: "separator" as const },
-          ]
-        : []),
-      ...cols.map((col) => ({
-        label: pinned.has(col.name) ? `${col.name}（已固定）` : col.name,
-        checked: !hidden.has(col.name),
-        onSelect: () => toggleHideColumn(col.name),
-      })),
-    ];
-  }
+  const emptyColSet = computed(() => new Set(emptyColumnKeys(allColNames(), page().rows)));
+  const managedColumns = computed<ManagedColumn[]>(() => {
+    const pCols = page().columns;
+    if (!pCols.length) return [];
+    const byName = new Map(pCols.map((c) => [c.name, c]));
+    const infoByName = new Map(columns().map((c) => [c.name, c]));
+    const empty = emptyColSet();
+    return resolveColumnOrder(allColNames(), colOrder()).map((name) => {
+      const q = byName.get(name);
+      const info = infoByName.get(name);
+      return {
+        key: name,
+        name,
+        dataType: info?.dataType || q?.dataType,
+        comment: info?.comment || undefined,
+        primaryKey: info?.primaryKey,
+        allNull: empty.has(name),
+      };
+    });
+  });
 
   const viewed = signal<ViewedCell | null>(null);
   function viewOrigCell(row: number | null | undefined, index: number) {
@@ -482,6 +538,15 @@ export function TableDataView(props: { tabId: string }) {
     grid?.scrollToColumn(String(cell.index));
   }
   function nextEditableColumn(row: number, fromIndex: number, delta: 1 | -1): number | null {
+    const vis = visibleColIndices();
+    const pos = vis.indexOf(fromIndex);
+    if (pos >= 0 && vis.length > 1) {
+      for (let step = 1; step < vis.length; step++) {
+        const idx = vis[(pos + delta * step + vis.length) % vis.length];
+        if (canEditCoords(row, idx)) return idx;
+      }
+      return null;
+    }
     const totalCols = page().columns.length;
     for (let step = 1; step < totalCols; step++) {
       const idx = (fromIndex + delta * step + totalCols) % totalCols;
@@ -602,7 +667,7 @@ export function TableDataView(props: { tabId: string }) {
       return w;
     };
     return [
-      { key: "row", title: "", width: rowWidth, align: "end" as const, fixed: "left" as const, resizable: false, cellClass: GRID_CLASSES.rowHeader },
+      { key: "row", title: "", width: rowWidth, align: "end" as const, fixed: "left" as const, resizable: false, movable: false, cellClass: GRID_CLASSES.rowHeader },
       ...vis.map((origIdx) => {
         const column = p.columns[origIdx];
         return {
@@ -616,7 +681,7 @@ export function TableDataView(props: { tabId: string }) {
           cellClass: isNumericColumn(column.dataType, p.rows, origIdx) ? NUMERIC_CELL : null,
         };
       }),
-      { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, selectable: false },
+      { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, movable: false, selectable: false },
     ];
   });
   const gridData = computed(() => {
@@ -882,15 +947,23 @@ export function TableDataView(props: { tabId: string }) {
         )}
         <View class="flex-1" />
         {page().columns.length > 0 ? (
-          <Button
-            label={hiddenCols().length ? `列 (${visibleColIndices().length}/${page().columns.length})` : pinnedCols().length ? `列 (固定 ${pinnedCols().length})` : "列"}
+          <ColumnManager
+            columns={managedColumns}
+            hiddenKeys={hiddenCols}
+            pinnedKeys={pinnedCols}
+            hasCustomOrder={() => colOrder().length > 0}
+            triggerLabel={() => columnLayoutBadge(page().columns.length, visibleColIndices().length, colLayout())}
             accessibilityLabel="管理显示和固定的列"
-            icon="table"
-            variant="ghost"
-            size="sm"
-            selected={hiddenCols().length > 0 || pinnedCols().length > 0}
-            hint="勾选要显示的列，或恢复已隐藏/固定的列"
-            onPress={() => void Menu.popup(columnLayoutMenu())}
+            persisted
+            onToggleHide={toggleHideColumn}
+            onTogglePin={togglePinColumn}
+            onMove={moveColumn}
+            onShowAll={showAllColumns}
+            onKeepFirstOnly={keepFirstColumnOnly}
+            onShowOnlyKeys={showOnlyColumns}
+            onHideKeys={hideColumnsBatch}
+            onShowKeys={showColumnsBatch}
+            onReset={resetColumnLayout}
           />
         ) : null}
         <Button
@@ -1026,8 +1099,8 @@ export function TableDataView(props: { tabId: string }) {
       ) : (
         <ResizablePanelGroup class="flex-1" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
           <ResizablePanel minSize={220}>
-            {/* Re-key DataTable only when hidden/pinned column structure changes so NSH rebuilds restored columns cleanly. */}
-            {[ `${hiddenCols().join(",")}|${pinnedCols().join(",")}` ].map(() => (
+            {/* Re-key DataTable only when hidden/pinned/ordered column structure changes so NSH rebuilds columns cleanly. */}
+            {[ `${hiddenCols().join(",")}|${pinnedCols().join(",")}|${colOrder().join(",")}` ].map(() => (
               <DataTable
                 // Dimmed while the next page is read, so a click is not taken for an answer.
                 class={loading() ? "flex-1 opacity-60" : "flex-1"}
@@ -1043,6 +1116,8 @@ export function TableDataView(props: { tabId: string }) {
                 cellSelectable
                 cellRangeSelectable
                 resizableColumns
+                movableColumns
+                onColumnMove={({ order }) => handleHeaderColumnMove(order)}
                 classes={GRID_CLASSES}
                 selection={cells.selection()}
                 onSelectionChange={({ selection }) => cells.select(selection)}

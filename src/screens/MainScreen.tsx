@@ -26,6 +26,7 @@ import { errorText } from "../state/live";
 import { native } from "../state/native";
 import { extensionDialog, loadInstalledExtensions } from "../state/extensions";
 import { loadAppearance } from "../state/appearance";
+import { loadTableColumnLayouts } from "../state/columnLayout";
 import { activeTab, activeTabId, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, hasOpenModal, historyOpen, exportDialog, importDialog, loadSavedConnections, passwordPrompt, quickOpen, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, sqlParamsPrompt, tabs } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
 import { Toast } from "../ui/Toast";
@@ -100,6 +101,7 @@ export function MainScreen() {
   const draggingFile = signal(false);
   void loadSavedConnections();
   void loadAppearance();
+  void loadTableColumnLayouts();
   void loadInstalledExtensions();
   // Quitting with unsaved table edits, running queries, dirty SQL files, or open transactions asks first.
   Application.on("quitRequest", async () => {

@@ -286,7 +286,8 @@ test("connection groups, pinned favorite tables, and wide-table column pin/hide 
   expect(app.texts()).not.toContain("📌 FIRST_NAME");
   expect(app.texts().some((t) => t.startsWith("列 ("))).toBe(true);
   await app.press("管理显示和固定的列");
-  await app.chooseMenuItem("恢复全部列显示并取消固定");
+  await app.press("恢复全部列显示并取消固定");
+  await app.keyboard.press("escape");
   expect(app.texts()).toContain("FIRST_NAME");
 });
 
@@ -526,4 +527,62 @@ test("E2: ExtensionView tableRows hook reads source & target rows read-only for 
   expect(received.data.sourceRows.rows.length).toBeGreaterThan(0);
   expect(received.data.targetRows.rows.length).toBeGreaterThan(0);
   expect(app.texts()).toContain("按主键比对完成");
+});
+
+test("ColumnManager popover supports non-closing multi-toggle, search batch actions, reordering, and per-table persistence", async () => {
+  const savedPrefs: Record<string, string> = {};
+  const base = sampleDatabase() as Stubs;
+  const stubs: Stubs = {
+    ...base,
+    "Vault.getPreference": (key: string) => JSON.stringify(savedPrefs[key] ?? null),
+    "Vault.setPreference": (key: string, value: string) => {
+      savedPrefs[key] = value;
+      return "null";
+    },
+  };
+
+  const app = await open(stubs);
+  await app.press("HR");
+  await app.press("EMPLOYEES");
+  await app.keyboard.press("mod+d");
+  await app.press("数据");
+  expect(app.texts()).toContain("FIRST_NAME");
+  expect(app.texts()).toContain("SALARY");
+
+  // Open ColumnManager popover and verify it stays open across multiple toggles.
+  await app.press("管理显示和固定的列");
+  expect(app.texts()).toContain("恢复默认");
+  expect(app.texts()).toContain("全部显示");
+
+  // Search for "NAME" continuously without losing focus, then batch-hide matching columns.
+  await app.type("搜索列", "NAME");
+  expect(app.texts()).toContain("隐藏匹配 (2)");
+  await app.press("隐藏匹配 (2)");
+  // Popover stays open so user can immediately inspect hidden tab or adjust other columns.
+  expect(app.texts()).toContain("已隐藏 (2)");
+  await app.press("清除列搜索");
+
+  // Reorder EMAIL upward and pin SALARY inside the same open popover.
+  await app.press("上移列 EMAIL");
+  await app.press("固定列 SALARY 到左侧");
+  await app.keyboard.press("escape");
+
+  expect(app.texts()).toContain("📌 SALARY");
+  expect(app.texts()).toContain("列 (9/11)");
+  expect(savedPrefs.tableColumnLayouts).toBeTruthy();
+
+  // Close the EMPLOYEES tab and reopen it: persisted hidden/pinned/order layout is restored automatically.
+  await app.keyboard.press("mod+w");
+  await app.press("EMPLOYEES");
+  await app.keyboard.press("mod+d");
+  await app.press("数据");
+  expect(app.texts()).toContain("📌 SALARY");
+  expect(app.texts()).toContain("列 (9/11)");
+
+  // Reset back to default inside popover.
+  await app.press("管理显示和固定的列");
+  await app.press("恢复全部列显示并取消固定");
+  await app.keyboard.press("escape");
+  expect(app.texts()).toContain("FIRST_NAME");
+  expect(app.texts()).not.toContain("📌 SALARY");
 });
