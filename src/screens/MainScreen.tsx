@@ -85,19 +85,18 @@ function NoTabs() {
 const queryShown = computed(() => activeTab()?.kind === "query");
 const noTabs = computed(() => !activeTab());
 
-function healthText(): string {
+function healthError(): string | null {
   try {
     const health = native.health();
-    const drivers = health.drivers.length ? health.drivers.join(", ") : "无";
-    const state = health.status === "ok" ? "本地引擎就绪" : `本地引擎状态：${health.status}`;
-    return `${state} · 协议 ${health.driverApiVersion} · 已加载驱动：${drivers}`;
+    if (health.status === "ok") return null;
+    return `本地数据库引擎异常：${health.status}`;
   } catch (error) {
     return `本地数据库引擎不可用：${errorText(error)}`;
   }
 }
 
 export function MainScreen() {
-  const health = computed(() => (driverRevision(), healthText()));
+  const health = computed(() => (driverRevision(), healthError()));
   const draggingFile = signal(false);
   void loadSavedConnections();
   void loadAppearance();

@@ -26,7 +26,7 @@ test("with nothing saved it starts empty: no sample connections", async () => {
   expect(app.texts()).toContain("还没有数据库连接");
   expect(app.texts().some((t) => t.includes("示例"))).toBe(false);
   // A healthy native layer says nothing in the status bar.
-  expect(app.texts().some((t) => t.startsWith("Native"))).toBe(false);
+  expect(app.texts().some((t) => /本地引擎|本地数据库引擎|Native/.test(t))).toBe(false);
 });
 
 test("one tree holds connections and their objects", async () => {

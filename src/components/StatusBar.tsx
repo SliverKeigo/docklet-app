@@ -17,7 +17,7 @@ function messageTone(text: string): "danger" | "warning" | "success" | "neutral"
   return "neutral";
 }
 
-export function StatusBar(props: { health: string }) {
+export function StatusBar(props: { health: string | null }) {
   // A message is news, not state: it goes after a while (a newer one restarts the wait).
   effect(() => {
     if (!status()) return;
@@ -85,7 +85,7 @@ export function StatusBar(props: { health: string }) {
         <Text class="text-ui-xs font-mono text-muted-foreground">{`${cursor().line + 1}:${cursor().column + 1}`}</Text>
       ) : null}
       {/* The native layer is news only when it fails. */}
-      {props.health.startsWith("Native ok") ? null : <Text class="text-ui-xs text-destructive">{props.health}</Text>}
+      {props.health ? <Text class="text-ui-xs text-destructive">{props.health}</Text> : null}
     </View>
   );
 }
