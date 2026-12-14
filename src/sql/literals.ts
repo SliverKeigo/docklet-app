@@ -3,7 +3,8 @@
 import type { DatabaseKind } from "../types/database";
 
 export const NUMBER_LITERAL = /^-?\d+(\.\d+)?(E[+-]?\d+)?$/i;
-export const DATE_LITERAL = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2}(\.\d+)?( [+-]\d{2}:\d{2}| [A-Za-z_/]+)?)?$/;
+export const DATE_LITERAL =
+  /^(?:\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}| [+-]\d{2}:\d{2}| [A-Za-z_/]+)?)?|\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/;
 
 /** Single-quoted SQL string literal, escaping `\` on MySQL and prefixing `N` for non-ASCII on SQL Server. */
 export function quoteSqlString(text: string, dialect: DatabaseKind = "oracle"): string {

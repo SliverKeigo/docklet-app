@@ -22,8 +22,16 @@ function placeholderFor(col: ColumnInfo, dialect: DatabaseKind): string {
     return dialect === "oracle" ? "TIMESTAMP '2026-01-01 00:00:00'" : "'2026-01-01 00:00:00'";
   }
   if (base === "DATE") return dialect === "oracle" ? "DATE '2026-01-01'" : "'2026-01-01'";
+  if (base === "TIME") return "'00:00:00'";
+  if (base === "UNIQUEIDENTIFIER") return dialect === "mssql" ? "NEWID()" : "''";
+  if (base === "VARBINARY" || base === "BINARY" || base === "IMAGE" || base === "BYTEA" || base === "BLOB" || base === "RAW") {
+    return dialect === "mssql" ? "0x" : "''";
+  }
   if (
-    base.includes("INT") ||
+    /^(?:TINY|SMALL|MEDIUM|BIG)?INT(?:EGER|\d+)?$/.test(base) ||
+    base === "SERIAL" ||
+    base === "BIGSERIAL" ||
+    base === "SMALLSERIAL" ||
     base.startsWith("NUMBER") ||
     base.startsWith("NUMERIC") ||
     base.startsWith("DECIMAL") ||
@@ -35,7 +43,7 @@ function placeholderFor(col: ColumnInfo, dialect: DatabaseKind): string {
   ) {
     return "0";
   }
-  return dialect === "mssql" && (base.startsWith("N") || base === "UNIQUEIDENTIFIER") ? "N''" : "''";
+  return dialect === "mssql" && base.startsWith("N") ? "N''" : "''";
 }
 
 function whereClause(columns: ColumnInfo[], dialect: DatabaseKind): string {

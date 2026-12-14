@@ -37,7 +37,8 @@ export interface DataTableHit {
 
 /** Escapes LIKE wildcards with `!` (avoids MySQL backslash double-escaping) and wraps in `%...%`. */
 export function likeLiteral(keyword: string, dialect: DatabaseKind): string {
-  const escaped = keyword.replace(/!/g, "!!").replace(/%/g, "!%").replace(/_/g, "!_");
+  let escaped = keyword.replace(/!/g, "!!").replace(/%/g, "!%").replace(/_/g, "!_");
+  if (dialect === "mssql") escaped = escaped.replace(/\[/g, "![");
   return quoteSqlString(`%${escaped}%`, dialect);
 }
 
@@ -213,12 +214,15 @@ export function buildStructureSearchSql(
 const CONSTRAINT_TYPE_LABEL: Record<string, string> = {
   P: "主键",
   p: "主键",
+  PK: "主键",
   "PRIMARY KEY": "主键",
   R: "外键",
   f: "外键",
+  F: "外键",
   "FOREIGN KEY": "外键",
   U: "唯一约束",
   u: "唯一约束",
+  UQ: "唯一约束",
   UNIQUE: "唯一约束",
   C: "检查约束",
   c: "检查约束",

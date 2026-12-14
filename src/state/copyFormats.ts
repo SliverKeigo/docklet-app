@@ -63,21 +63,37 @@ export function sqlLiteral(value: Value | undefined, dataType: string, dialect: 
   }
 }
 
-/** Extracts the first table read after `FROM`, ignoring comments/strings and preserving spaces in quoted names. */
+/** Extracts the first top-level table read after `FROM` (supports 1..3 dot-separated parts), skipping parenthesized expressions like `EXTRACT(... FROM col)`. */
 export function sourceTable(sql: string): string | null {
   const tokens = tokenize(sql).filter((t) => t.kind !== "comment");
+  let depth = 0;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
-    if (t.kind !== "keyword" || sql.slice(t.start, t.end).toUpperCase() !== "FROM") continue;
+    const word = sql.slice(t.start, t.end);
+    if (word === "(") { depth++; continue; }
+    if (word === ")") { depth = Math.max(0, depth - 1); continue; }
+    if (depth > 0 || t.kind !== "keyword" || word.toUpperCase() !== "FROM") continue;
     const first = tokens[i + 1];
     if (!first || (first.kind !== "identifier" && first.kind !== "quoted")) continue;
-    const part1 = sql.slice(first.start, first.end);
-    const dot = tokens[i + 2];
-    const second = tokens[i + 3];
-    if (dot && dot.kind === "punctuation" && sql.slice(dot.start, dot.end) === "." && second && (second.kind === "identifier" || second.kind === "quoted")) {
-      return `${part1}.${sql.slice(second.start, second.end)}`;
+    let out = sql.slice(first.start, first.end);
+    let pos = i + 2;
+    for (let seg = 0; seg < 2; seg++) {
+      const dot = tokens[pos];
+      const next = tokens[pos + 1];
+      if (
+        dot &&
+        dot.kind === "punctuation" &&
+        sql.slice(dot.start, dot.end) === "." &&
+        next &&
+        (next.kind === "identifier" || next.kind === "quoted")
+      ) {
+        out += `.${sql.slice(next.start, next.end)}`;
+        pos += 2;
+      } else {
+        break;
+      }
     }
-    return part1;
+    return out;
   }
   return null;
 }
@@ -162,6 +178,24 @@ export function formatRows(
       }
       const types = columns.map((c) => c.dataType);
       const seen = new Set<string>();
+      if (dialect === "mssql") {
+        // SQL Server does not support row-value tuple `IN ((a, b), (c, d))` syntax.
+        const clauses: string[] = [];
+        for (const row of rows) {
+          const cond = `(${columns
+            .map((c, i) => {
+              const v = row[i];
+              const col = quoteIdentifier(c.name, dialect);
+              return !v || v.type === "null" ? `${col} IS NULL` : `${col} = ${sqlLiteral(v, types[i], dialect)}`;
+            })
+            .join(" AND ")})`;
+          if (!seen.has(cond)) {
+            seen.add(cond);
+            clauses.push(cond);
+          }
+        }
+        return clauses.join(" OR ");
+      }
       const tuples: string[] = [];
       for (const row of rows) {
         const tuple = `(${types.map((dt, i) => sqlLiteral(row[i], dt, dialect)).join(", ")})`;

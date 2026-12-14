@@ -73,3 +73,14 @@ test("non-oracle dialects quote identifiers and format dates/booleans properly",
     'INSERT INTO "main"."items" ("id", "active", "created_at") VALUES (2, \'1\', \'2026-05-01 10:00:00\')',
   ]);
 });
+
+test("validateTyped and typedLiteral accept MSSQL TIME and RFC3339 DATETIMEOFFSET values", () => {
+  const timeCol = col("open_at", "TIME");
+  const dtoCol = col("recorded_at", "DATETIMEOFFSET");
+  expect(validateTyped("15:04:05", timeCol)).toBeNull();
+  expect(validateTyped("15:04:05.123", timeCol)).toBeNull();
+  expect(validateTyped("2026-12-12T09:30:45+08:00", dtoCol)).toBeNull();
+  expect(validateTyped("2026-12-12T09:30:45Z", dtoCol)).toBeNull();
+  expect(typedLiteral("15:04:05", "TIME", "mssql")).toBe("'15:04:05'");
+  expect(typedLiteral("2026-12-12T09:30:45+08:00", "DATETIMEOFFSET", "mssql")).toBe("'2026-12-12T09:30:45+08:00'");
+});

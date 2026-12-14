@@ -68,3 +68,10 @@ test("substituteSqlParams replaces all placeholders across multi-statement scrip
     "UPDATE logs SET actor = 'O''Connor\\\\x' WHERE id = NULL AND dept = 90",
   ]);
 });
+
+test("detectSqlParams finds bind parameters inside PostgreSQL ARRAY[...] and subscript expressions", () => {
+  const arr = detectSqlParams("SELECT * FROM items WHERE id = ANY(ARRAY[:id1, :id2])", "postgres");
+  expect(arr.params.map((p) => p.key)).toEqual([":id1", ":id2"]);
+  const sub = detectSqlParams("SELECT tags[$1] FROM posts WHERE id = $2", "postgres");
+  expect(sub.params.map((p) => p.key)).toEqual(["$1", "$2"]);
+});

@@ -31,3 +31,19 @@ test("a page asks for one row more than it shows", () => {
     "SELECT COUNT(*) FROM (\nSELECT * FROM dbo.users\n) AS _docklet_count",
   );
 });
+
+test("paging handles column names top/limit, MSSQL DISTINCT, FOR JSON/XML, and WITH CTE counts", () => {
+  // Column names named `top` or `limit` are still pageable.
+  expect(pageable("SELECT b.top, b.limit FROM boxes b")).toBe(true);
+  // MSSQL FOR JSON / FOR XML cannot have OFFSET appended.
+  expect(pageable("SELECT * FROM dbo.users FOR JSON PATH")).toBe(false);
+  expect(pageable("SELECT * FROM dbo.users FOR XML RAW")).toBe(false);
+  // Unsorted SELECT DISTINCT on MSSQL wraps in a derived table to avoid Msg 145.
+  expect(pageSql("SELECT DISTINCT dept FROM dbo.users", 0, 50, "mssql")).toBe(
+    "SELECT * FROM (\nSELECT DISTINCT dept FROM dbo.users\n) AS _docklet_page\nORDER BY (SELECT NULL)\nOFFSET 0 ROWS FETCH NEXT 51 ROWS ONLY",
+  );
+  // MSSQL CTE count hoists WITH outside the derived table to avoid Msg 156.
+  expect(countSql("WITH c AS (SELECT id FROM dbo.users) SELECT id FROM c ORDER BY id", "mssql")).toBe(
+    "WITH c AS (SELECT id FROM dbo.users)\nSELECT COUNT(*) FROM (\nSELECT id FROM c\n) AS _docklet_count",
+  );
+});

@@ -147,7 +147,9 @@ export async function runDump(options: DumpOptions): Promise<boolean> {
             if (format !== "sql") await files.writePart(target.id, table, columns.map((c) => c.name));
           }
           if (!batch.rows.length) break;
-          skippedBinary += batch.rows.reduce((n, row) => n + row.filter(tooLong).length, 0);
+          if (format === "sql" && dialect === "oracle") {
+            skippedBinary += batch.rows.reduce((n, row) => n + row.filter(tooLong).length, 0);
+          }
           if (format === "sql") await write(insertStatements(schema, table, columns, batch.rows, dialect));
           else await files.writeRows(target.id, batch.rows.map((row: Value[]) => row.map((v, i) => exportCell(v, columns![i]?.dataType ?? ""))));
           rowsWritten += batch.rows.length;

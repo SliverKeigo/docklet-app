@@ -66,6 +66,7 @@ function closingOracleQuote(open: number): number {
 export function tokenizeFull(sql: string, baseOffset = 0, backslashEscape = false): SqlToken[] {
   const tokens: SqlToken[] = [];
   let i = 0;
+  let bracketDepth = 0;
   const len = sql.length;
 
   while (i < len) {
@@ -99,15 +100,40 @@ export function tokenizeFull(sql: string, baseOffset = 0, backslashEscape = fals
       }
       tokens.push({ kind: "string", start: start + baseOffset, end: i + baseOffset });
     } else if (code === 91) {
-      // SQL Server [bracket] quoted identifier (`]]` escapes `]`)
-      i++;
-      while (i < len) {
-        if (sql.charCodeAt(i) === 93) {
-          if (sql.charCodeAt(i + 1) === 93) i += 2;
-          else { i++; break; }
-        } else i++;
+      // SQL Server / SQLite [bracket] quoted identifier (`]]` escapes `]`).
+      // PostgreSQL ARRAY[...] literals and attached subscripts (tags[$1], a[b[1]], (x)[1])
+      // use balanced array/subscript punctuation instead so they never swallow `;`, strings, or binds.
+      const prev = tokens[tokens.length - 1];
+      const attachedSubscript =
+        prev !== undefined &&
+        prev.end === start + baseOffset &&
+        (prev.kind === "identifier" ||
+          prev.kind === "quoted" ||
+          (prev.kind === "punctuation" && sql.charCodeAt(prev.start - baseOffset) === 41));
+      const afterArray =
+        prev !== undefined &&
+        (prev.kind === "identifier" || prev.kind === "keyword") &&
+        prev.end - prev.start === 5 &&
+        sql.slice(prev.start - baseOffset, prev.end - baseOffset).toUpperCase() === "ARRAY";
+      if (bracketDepth > 0 || attachedSubscript || afterArray) {
+        bracketDepth++;
+        i++;
+        tokens.push({ kind: "punctuation", start: start + baseOffset, end: i + baseOffset });
+      } else {
+        i++;
+        while (i < len) {
+          if (sql.charCodeAt(i) === 93) {
+            if (sql.charCodeAt(i + 1) === 93) i += 2;
+            else {
+              i++;
+              break;
+            }
+          } else {
+            i++;
+          }
+        }
+        tokens.push({ kind: "quoted", start: start + baseOffset, end: i + baseOffset });
       }
-      tokens.push({ kind: "quoted", start: start + baseOffset, end: i + baseOffset });
     } else if ((code === 101 || code === 69) && sql.charCodeAt(i + 1) === 39) {
       // PostgreSQL C-style escape string: E'...'
       i += 2;
@@ -167,6 +193,18 @@ export function tokenizeFull(sql: string, baseOffset = 0, backslashEscape = fals
       i++;
       while (i < len && isWordCode(sql.charCodeAt(i))) i++;
       tokens.push({ kind: "bind", start: start + baseOffset, end: i + baseOffset });
+    } else if ((code === 64 || code === 35) && i + 1 < len) {
+      // T-SQL / MySQL @variable, @@global, and SQL Server #temp / ##global_temp tables.
+      let j = i + 1;
+      if (sql.charCodeAt(j) === code) j++;
+      if (j < len && isWordStartCode(sql.charCodeAt(j))) {
+        while (j < len && isWordCode(sql.charCodeAt(j))) j++;
+        i = j;
+        tokens.push({ kind: "identifier", start: start + baseOffset, end: i + baseOffset });
+      } else {
+        i++;
+        tokens.push({ kind: "operator", start: start + baseOffset, end: i + baseOffset });
+      }
     } else if (isWordStartCode(code)) {
       while (i < len && isWordCode(sql.charCodeAt(i))) i++;
       const word = sql.slice(start, i).toUpperCase();
@@ -183,7 +221,9 @@ export function tokenizeFull(sql: string, baseOffset = 0, backslashEscape = fals
               ? "type"
               : "identifier";
       tokens.push({ kind, start: start + baseOffset, end: i + baseOffset });
-    } else if (code === 40 || code === 41 || code === 44 || code === 59 || code === 46) {
+    } else if (code === 40 || code === 41 || code === 44 || code === 59 || code === 46 || code === 93) {
+      if (code === 93 && bracketDepth > 0) bracketDepth--;
+      else if (code === 59) bracketDepth = 0;
       i++;
       tokens.push({ kind: "punctuation", start: start + baseOffset, end: i + baseOffset });
     } else {
@@ -360,7 +400,11 @@ function nameClass(sql: string, token: SqlToken, names: KnownNames): string | un
     return undefined;
   }
   if (token.kind === "quoted") {
-    const raw = sql.slice(token.start + 1, token.end - 1);
+    const quote = sql.charCodeAt(token.start);
+    let raw = sql.slice(token.start + 1, token.end - 1);
+    if (quote === 34) raw = raw.replace(/""/g, '"');
+    else if (quote === 96) raw = raw.replace(/``/g, "`");
+    else if (quote === 91) raw = raw.replace(/]]/g, "]");
     const upper = raw.toUpperCase();
     if (names.tables.has(raw) || names.tables.has(upper)) return TABLE_CLASS;
     if (names.columns.has(raw) || names.columns.has(upper)) return COLUMN_CLASS;

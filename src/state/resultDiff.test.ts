@@ -66,3 +66,21 @@ test("diffQueryResults compares by row position when keyColumn is null", () => {
   expect(diff.counts).toEqual({ same: 1, changed: 1, added: 1, removed: 0 });
   expect(diff.rows[1].cells[1].text).toBe("2 → 9");
 });
+
+test("diffQueryResults compares full byte arrays beyond 16 bytes and preserves duplicate JOIN column names", () => {
+  const prefix = Array.from({ length: 16 }, (_, idx) => idx);
+  const b1: Value = { type: "bytes", value: [...prefix, 0xaa] };
+  const b2: Value = { type: "bytes", value: [...prefix, 0xbb] };
+  const binA = makeRes(["id", "payload"], [[i(1), b1]]);
+  const binB = makeRes(["id", "payload"], [[i(1), b2]]);
+  const binDiff = diffQueryResults(binA, binB, "id");
+  expect(binDiff.counts.changed).toBe(1);
+
+  const joinA = makeRes(["id", "status", "id", "status"], [[i(1), s("open"), i(10), s("paid")]]);
+  const joinB = makeRes(["id", "status", "id", "status"], [[i(1), s("open"), i(10), s("refunded")]]);
+  expect(guessDiffKeyColumn(joinA, joinB)).toBe("id");
+  const joinDiff = diffQueryResults(joinA, joinB, "id");
+  expect(joinDiff.columns).toEqual(["id", "status", "id #2", "status #2"]);
+  expect(joinDiff.counts.changed).toBe(1);
+  expect(joinDiff.rows[0].cells[3].text).toBe("paid → refunded");
+});

@@ -381,11 +381,26 @@ export function modifiedParts(original: ColumnInfo, column: ColumnDraft, dialect
   };
 }
 
+/** Builds SQL Server extended-property upsert SQL for a column comment. */
+export function mssqlColumnCommentSql(schema: string, table: string, column: string, comment: string): string {
+  const s = (schema.trim() || "dbo").replace(/'/g, "''");
+  const t = table.trim().replace(/'/g, "''");
+  const c = column.trim().replace(/'/g, "''");
+  const v = comment.trim().replace(/'/g, "''");
+  return (
+    `IF EXISTS (SELECT 1 FROM fn_listextendedproperty(N'MS_Description', N'SCHEMA', N'${s}', N'TABLE', N'${t}', N'COLUMN', N'${c}')) ` +
+    `EXEC sp_updateextendedproperty N'MS_Description', N'${v}', N'SCHEMA', N'${s}', N'TABLE', N'${t}', N'COLUMN', N'${c}' ` +
+    `ELSE EXEC sp_addextendedproperty N'MS_Description', N'${v}', N'SCHEMA', N'${s}', N'TABLE', N'${t}', N'COLUMN', N'${c}';`
+  );
+}
+
 /** The statements of one change, in order, in the dialect of `dialect`. */
 export function changeSql(schema: string, table: string, change: StructureChange, dialect: DatabaseKind = "oracle"): string[] {
   const target = qualifyTable(schema, table, dialect);
   const comment = (column: ColumnDraft) =>
-    `COMMENT ON COLUMN ${target}.${quoteIdentifier(column.name, dialect)} IS ${quoteSqlString((column.comment ?? "").trim(), dialect)};`;
+    dialect === "mssql"
+      ? mssqlColumnCommentSql(schema, table, column.name, column.comment ?? "")
+      : `COMMENT ON COLUMN ${target}.${quoteIdentifier(column.name, dialect)} IS ${quoteSqlString((column.comment ?? "").trim(), dialect)};`;
 
   if (change.kind === "add") {
     if (dialect === "oracle") {
@@ -393,7 +408,8 @@ export function changeSql(schema: string, table: string, change: StructureChange
       return change.column.comment?.trim() ? [add, comment(change.column)] : [add];
     }
     if (dialect === "mssql") {
-      return [`ALTER TABLE ${target} ADD ${columnDefinition(change.column, dialect)};`];
+      const add = `ALTER TABLE ${target} ADD ${columnDefinition(change.column, dialect)};`;
+      return change.column.comment?.trim() ? [add, comment(change.column)] : [add];
     }
     const add = `ALTER TABLE ${target} ADD COLUMN ${columnDefinition(change.column, dialect)};`;
     return dialect === "postgres" && change.column.comment?.trim() ? [add, comment(change.column)] : [add];
@@ -445,11 +461,32 @@ export function changeSql(schema: string, table: string, change: StructureChange
 
   if (dialect === "mssql") {
     if (parts.rename) {
-      const fullCol = `${schema.trim() ? `${schema.trim()}.` : ""}${table.trim()}.${change.original.name}`;
+      const fullCol = `${qualifyTable(schema, table, "mssql")}.${quoteIdentifier(change.original.name, "mssql")}`;
       statements.push(`EXEC sp_rename ${quoteSqlString(fullCol, "mssql")}, ${quoteSqlString(change.column.name.trim(), "mssql")}, 'COLUMN';`);
     }
     if (parts.type || parts.nullable) {
       statements.push(`ALTER TABLE ${target} ALTER COLUMN ${newCol} ${columnType(change.column, dialect)} ${change.column.nullable ? "NULL" : "NOT NULL"};`);
+    }
+    if (parts.defaultValue) {
+      const colRaw = (parts.rename ? change.column.name : change.original.name).trim();
+      const sEsc = (schema.trim() || "dbo").replace(/'/g, "''");
+      const tEsc = table.trim().replace(/'/g, "''");
+      const cEsc = colRaw.replace(/'/g, "''");
+      const def = change.column.defaultValue.trim();
+      const dropOld =
+        `DECLARE @df sysname; ` +
+        `SELECT @df = dc.name FROM sys.default_constraints dc ` +
+        `JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id ` +
+        `JOIN sys.tables t ON t.object_id = c.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id ` +
+        `WHERE s.name = N'${sEsc}' AND t.name = N'${tEsc}' AND c.name = N'${cEsc}'; ` +
+        `IF @df IS NOT NULL EXEC(N'ALTER TABLE ${target.replace(/'/g, "''")} DROP CONSTRAINT ' + QUOTENAME(@df));`;
+      statements.push(dropOld);
+      if (def) {
+        statements.push(`ALTER TABLE ${target} ADD DEFAULT ${def} FOR ${newCol};`);
+      }
+    }
+    if (parts.comment) {
+      statements.push(mssqlColumnCommentSql(schema, table, parts.rename ? change.column.name : change.original.name, change.column.comment ?? ""));
     }
     return statements;
   }

@@ -52,6 +52,15 @@ function splitRange(sql: string, list: SqlToken[], startOffset: number, endOffse
     if (len === 1 && first === 47 && aloneOnLine(sql, token.start, token.end)) {
       push(token.start);
       next(token.end);
+    } else if (
+      len === 2 &&
+      (first === 71 || first === 103) &&
+      token.kind === "keyword" &&
+      sql.slice(token.start, token.end).toUpperCase() === "GO" &&
+      aloneOnLine(sql, token.start, token.end)
+    ) {
+      push(token.start);
+      next(token.end);
     } else if (len === 1 && first === 59 && token.kind === "punctuation" && !plsql) {
       push(token.start);
       next(token.end);
@@ -159,6 +168,16 @@ export function formatSql(sql: string): string {
       continue;
     }
 
+    if (token.kind === "keyword" && upper === "GO" && aloneOnLine(sql, token.start, token.end)) {
+      newline();
+      out += "GO\n\n";
+      depth = 0;
+      clause = "";
+      between = false;
+      prev = null;
+      continue;
+    }
+
     let space = line.length > 0 && !/\s$/.test(line);
     if (token.kind === "punctuation" && (word === "," || word === ")" || word === ".")) space = false;
     if (p === "(" || p === "." || p === "::" || word === "::") space = false;
@@ -239,6 +258,41 @@ const MUTATION_KEYWORDS = new Set([
 export function isModifyingStatement(sql: string): boolean {
   const first = firstKeyword(sql);
   if (!first) return false;
+  if (first === "SELECT") {
+    // Detect SQL Server / PostgreSQL `SELECT ... INTO new_table` and row-locking `FOR UPDATE/SHARE`.
+    let depth = 0;
+    let sawFrom = false;
+    const tokens = tokenize(sql);
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token.kind === "comment") continue;
+      const w = sql.slice(token.start, token.end).toUpperCase();
+      if (w === "(") { depth++; continue; }
+      if (w === ")") { depth = Math.max(0, depth - 1); continue; }
+      if (depth > 0 || (token.kind !== "keyword" && token.kind !== "identifier")) continue;
+      if (w === "FROM") sawFrom = true;
+      else if (w === "INTO" && !sawFrom) return true;
+      else if (w === "FOR") {
+        let j = i + 1;
+        while (j < tokens.length && tokens[j].kind === "comment") j++;
+        const next = tokens[j] ? sql.slice(tokens[j].start, tokens[j].end).toUpperCase() : "";
+        if (next === "UPDATE" || next === "SHARE") return true;
+      }
+    }
+    return false;
+  }
+  if (first === "EXPLAIN") {
+    // `EXPLAIN ANALYZE <DML>` executes the inner statement; flag it if it mutates data/schema.
+    const tokens = tokenize(sql);
+    let sawAnalyze = false;
+    for (const token of tokens) {
+      if (token.kind !== "keyword" && token.kind !== "identifier") continue;
+      const w = sql.slice(token.start, token.end).toUpperCase();
+      if (w === "ANALYZE" || w === "ANALYSE") sawAnalyze = true;
+      else if (sawAnalyze && MUTATION_KEYWORDS.has(w)) return true;
+    }
+    return false;
+  }
   if (READ_ONLY_STARTS.has(first)) return false;
   if (first !== "WITH") return true;
   // A WITH statement is read-only only if none of its keyword tokens perform DML/DDL.

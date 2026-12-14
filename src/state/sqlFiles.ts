@@ -71,8 +71,8 @@ export async function saveFileAsking(tabId: string): Promise<boolean> {
   return action === "discard";
 }
 
-/** Before quitting with changed files: save them all, drop the changes, or stay. True to go on quitting. */
-export async function saveFilesAsking(): Promise<boolean> {
+/** Before quitting or upgrading with changed files: save them all, drop the changes, or stay. True to continue. */
+export async function saveFilesAsking(discardActionLabel = "直接退出"): Promise<boolean> {
   const changed = tabs().filter(fileChanged);
   if (!changed.length) return true;
   const { action } = await AlertDialog.show({
@@ -80,12 +80,17 @@ export async function saveFilesAsking(): Promise<boolean> {
     description: `${changed.map((t) => `「${t.file!.name}」`).join("、")}\n\n不保存的话，上次保存之后的修改会丢失。`,
     actions: [
       { id: "cancel", label: "取消", role: "cancel" },
-      { id: "discard", label: "不保存，直接退出", role: "destructive" },
+      { id: "discard", label: `不保存，${discardActionLabel}`, role: "destructive" },
       { id: "save", label: "全部保存" },
     ],
     closeOnEscape: true,
   });
-  if (action === "discard") return true;
+  if (action === "discard") {
+    for (const tab of changed) {
+      if (tab.savedSql != null) updateTab(tab.id, { sql: tab.savedSql });
+    }
+    return true;
+  }
   if (action !== "save") return false;
   for (const tab of changed) if (!(await saveSqlFile(tab.id))) return false;
   return true;

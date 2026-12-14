@@ -235,3 +235,55 @@ test("resolveDefinitionTarget locates tables, views, schema-qualified names, and
   expect(resolveDefinitionTarget("-- EMPLOYEES\nSELECT 'ORDERS'", 5, cat)).toBeNull();
   expect(resolveDefinitionTarget("-- EMPLOYEES\nSELECT 'ORDERS'", 22, cat)).toBeNull();
 });
+
+test("resolveDefinitionTarget and completions handle quoted spaces, CJK, CTE shadowing, and MSSQL brackets", () => {
+  const cat: Catalog = {
+    defaultSchema: "dbo",
+    schemas: ["dbo", "public"],
+    tables: [
+      { schema: "dbo", name: "Order Details", view: false },
+      { schema: "dbo", name: "订单表", view: false },
+      { schema: "dbo", name: "users", view: false },
+      { schema: "dbo", name: "orders", view: false },
+    ],
+    columns: (_s, t) =>
+      t === "users"
+        ? [
+            { name: "id", dataType: "INT", nullable: false, primaryKey: true, defaultValue: null, comment: null },
+            { name: "orders", dataType: "INT", nullable: true, primaryKey: false, defaultValue: null, comment: null },
+          ]
+        : [{ name: "order_id", dataType: "INT", nullable: false, primaryKey: true, defaultValue: null, comment: null }],
+  };
+
+  // Bracket-quoted name with spaces
+  const q1 = "SELECT * FROM [dbo].[Order Details]";
+  expect(resolveDefinitionTarget(q1, q1.indexOf("Order") + 2, cat)).toEqual({
+    kind: "table",
+    schema: "dbo",
+    name: "Order Details",
+    view: false,
+  });
+
+  // CJK identifier
+  const q2 = "SELECT * FROM 订单表";
+  expect(resolveDefinitionTarget(q2, q2.indexOf("订单表") + 1, cat)).toEqual({
+    kind: "table",
+    schema: "dbo",
+    name: "订单表",
+    view: false,
+  });
+
+  // CTE shadowing a physical table does not jump to physical table
+  const q3 = "WITH orders AS (SELECT 1 id) SELECT * FROM orders";
+  expect(resolveDefinitionTarget(q3, q3.lastIndexOf("orders") + 1, cat)).toBeNull();
+
+  // Column named `orders` on table `users` does not jump to table `orders`
+  const q4 = "SELECT orders FROM users";
+  expect(resolveDefinitionTarget(q4, q4.indexOf("orders") + 1, cat)).toBeNull();
+
+  // MSSQL bracket typing `[dbo].[` and quoted subquery alias completions
+  const q5 = "SELECT * FROM [dbo].[";
+  expect(completions(q5, q5.length, cat).some((c) => c.label === "Order Details")).toBe(true);
+  const q6 = 'SELECT "sub". FROM (SELECT id FROM users) "sub"';
+  expect(completions(q6, q6.indexOf('"sub".') + 6, cat).some((c) => c.label === "id")).toBe(true);
+});

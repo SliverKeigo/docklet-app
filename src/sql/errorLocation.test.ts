@@ -37,6 +37,14 @@ test("parseSqlErrorLocation extracts line/column across PostgreSQL, Oracle, MySQ
   const stmtSql = "SELECT id\nFROM missing_tbl";
   expect(parseSqlErrorLocation("ERROR at line 2", stmtSql, fullSql)).toEqual({ line: 4 });
 
+  // SQL Server go-mssqldb Msg 156 (`near the keyword '...'`) & Invalid column/object name
+  expect(
+    parseSqlErrorLocation("mssql: Incorrect syntax near the keyword 'FROM'. (156)", "SELECT id,\nFROM users"),
+  ).toEqual({ line: 2, column: 1 });
+  expect(
+    parseSqlErrorLocation("mssql: Invalid column name 'bad_col'. (207)", "SELECT id,\n  bad_col\nFROM users"),
+  ).toEqual({ line: 2, column: 3 });
+
   // Non-positional errors return null cleanly.
   expect(parseSqlErrorLocation("ORA-01017: invalid username/password", "SELECT 1")).toBeNull();
 });

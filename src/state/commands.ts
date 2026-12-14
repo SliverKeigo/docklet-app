@@ -41,7 +41,8 @@ import { isDdl, isModifyingStatement, splitStatements } from "../sql/statements"
 import { editStatements, missingValues, type DataEdits } from "../sql/edits";
 import { native, NativeError } from "./native";
 import { recordHistory } from "./history";
-import { saveFileAsking } from "./sqlFiles";
+import { saveFileAsking, saveFilesAsking } from "./sqlFiles";
+import { saveWorkspaceNow } from "./session";
 import type { QueryResult } from "../types/database";
 import type { ScriptStep } from "../types/app";
 
@@ -214,18 +215,32 @@ export async function confirmMutation(connectionId: string, sql: string): Promis
 /** Rows a query hands JS at first; the grid fetches the others as it scrolls to them. */
 const FIRST_ROWS = 200;
 
-/** Drops the native rows of a tab's last result(s). */
+/** Drops the native rows of a tab's last result(s), preserving any queryId still pinned on the tab. */
 function releaseRun(tabId: string) {
-  const run = tabs().find((t) => t.id === tabId)?.run;
-  if (!run) return;
+  const tab = tabs().find((t) => t.id === tabId);
+  const run = tab?.run;
+  if (!tab || !run) return;
+  const pinnedIds = new Set(tab.pinnedResults.map((p) => p.result.queryId));
   const seen = new Set<string>();
   const drop = (result: QueryResult | null | undefined) => {
-    if (!result || seen.has(result.queryId)) return;
+    if (!result || seen.has(result.queryId) || pinnedIds.has(result.queryId)) return;
     seen.add(result.queryId);
     if (result.totalRows != null && result.totalRows > result.rows.length) native.releaseResult(result.queryId);
   };
   drop(run.result);
   if (run.results) for (const item of run.results) drop(item.result);
+}
+
+/** True only while `tabId` still exists and `queryId` is still its active in-flight query. */
+function isStillRunning(tabId: string, queryId: string): boolean {
+  return tabs().find((t) => t.id === tabId)?.running === queryId;
+}
+
+/** Drops native rows of a freshly returned result when its owning tab was closed or superseded. */
+function releaseOrphan(result: QueryResult | null | undefined) {
+  if (result && result.totalRows != null && result.totalRows > result.rows.length) {
+    native.releaseResult(result.queryId);
+  }
 }
 
 /**
@@ -238,6 +253,10 @@ async function runPage(tabId: string, connectionId: string, sql: string, index: 
   status.set(index ? `正在读取第 ${index + 1} 页…` : "正在执行…");
   try {
     const result = await execute(connectionId, pageSql(sql, index, size, connectionKindOf(connectionId)), { queryId, maxRows: size + 1 });
+    if (!isStillRunning(tabId, queryId)) {
+      releaseOrphan(result);
+      return true;
+    }
     const hasMore = result.rows.length > size;
     const rows = result.rows.slice(0, size);
     const previous = tabs().find((t) => t.id === tabId)?.run;
@@ -249,6 +268,7 @@ async function runPage(tabId: string, connectionId: string, sql: string, index: 
     if (index === 0 && hasMore) void countTotal(tabId, connectionId, sql);
     return true;
   } catch (error) {
+    if (!isStillRunning(tabId, queryId)) return true;
     updateTab(tabId, { running: null });
     if (error instanceof NativeError && error.error.code === "cancelled") {
       status.set("查询已取消");
@@ -317,11 +337,16 @@ async function runLive(tabId: string, connectionId: string, sql: string, allowMu
   status.set("正在执行…");
   try {
     const result = await execute(connectionId, sql, { queryId, allowMutation, firstRows: FIRST_ROWS });
+    if (!isStillRunning(tabId, queryId)) {
+      releaseOrphan(result);
+      return;
+    }
     releaseRun(tabId);
     updateTab(tabId, { running: null, run: { sql, result, error: null, total: result.totalRows ?? result.rows.length } });
     status.set(result.columns.length === 0 && result.rowsAffected != null ? `已执行，影响 ${result.rowsAffected} 行` : `${result.totalRows ?? result.rows.length} 行`);
     recordRun(tabId, connectionId, sql, started);
   } catch (error) {
+    if (!isStillRunning(tabId, queryId)) return;
     updateTab(tabId, { running: null });
     if (!allowMutation && error instanceof NativeError && error.error.code === "mutationNotConfirmed") {
       if (isReadOnlyConnection(connectionId)) {
@@ -413,6 +438,7 @@ async function runScript(tabId: string, connectionId: string, statements: string
   const tabularResults: { sql: string; result: QueryResult }[] = [];
   let failed: number | null = null;
   const kept: QueryResult[] = [];
+  let aborted = false;
   for (const [index, sql] of statements.entries()) {
     const queryId = newQueryId();
     updateTab(tabId, { running: queryId });
@@ -420,6 +446,11 @@ async function runScript(tabId: string, connectionId: string, statements: string
     const started = Date.now();
     try {
       const result = await execute(connectionId, sql, { queryId, allowMutation: !readOnly, firstRows: FIRST_ROWS });
+      if (!isStillRunning(tabId, queryId)) {
+        releaseOrphan(result);
+        aborted = true;
+        break;
+      }
       const ms = Date.now() - started;
       if (result.totalRows != null && result.totalRows > result.rows.length) kept.push(result);
       const rows = result.totalRows ?? result.rows.length;
@@ -433,6 +464,10 @@ async function runScript(tabId: string, connectionId: string, statements: string
         shown = { sql, result };
       }
     } catch (error) {
+      if (!isStillRunning(tabId, queryId)) {
+        aborted = true;
+        break;
+      }
       const ms = Date.now() - started;
       const cancelled = error instanceof NativeError && error.error.code === "cancelled";
       steps[index] = { sql, status: "failed", message: cancelled ? "已取消" : errorText(error), ms };
@@ -440,6 +475,10 @@ async function runScript(tabId: string, connectionId: string, statements: string
       failed = index;
       break;
     }
+  }
+  if (aborted) {
+    for (const result of kept) releaseOrphan(result);
+    return;
   }
   if (failed != null) for (let i = failed + 1; i < steps.length; i++) steps[i].message = `未执行：第 ${failed + 1} 条失败后停止`;
   // Keep rows in native memory for all shown tabular results; release any others.
@@ -514,6 +553,10 @@ export async function explainActiveQuery(analyze = false) {
         allowMutation: step.allowMutation && (!readOnly || dialect === "oracle"),
         maxRows: 5000,
       });
+      if (!isStillRunning(tab.id, queryId)) {
+        releaseOrphan(last);
+        return;
+      }
     }
     releaseRun(tab.id);
     const ms = Date.now() - started;
@@ -524,6 +567,7 @@ export async function explainActiveQuery(analyze = false) {
     resultPane.set("result");
     status.set(`${analyze ? "执行计划分析" : "执行计划"}完成 · ${ms} ms`);
   } catch (error) {
+    if (!isStillRunning(tab.id, queryId)) return;
     releaseRun(tab.id);
     updateTab(tab.id, { running: null, run: { sql, result: null, error: errorText(error) } });
     status.set("生成执行计划失败");
@@ -733,6 +777,47 @@ export function goToTab(position: number) {
   const list = tabs();
   const tab = position === 9 ? list[list.length - 1] : list[position - 1];
   if (tab) activeTabId.set(tab.id);
+}
+
+/**
+ * Shared safety guard before quitting or restarting for an app update:
+ * checks unapplied table/structure edits, in-flight queries, unsaved SQL files,
+ * uncommitted DB transactions, and writes the workspace snapshot *after* choices.
+ */
+export async function confirmSafeQuit(actionLabel: string): Promise<boolean> {
+  const dirtyTables = tabs().filter((t) => t.kind === "table" && unsavedCount(t) > 0);
+  if (dirtyTables.length > 0) {
+    const summary = dirtyTables.map((t) => `「${t.title}」（${unsavedCount(t)} 处）`).join("、");
+    const { action } = await AlertDialog.show({
+      title: `有 ${dirtyTables.length} 张表尚未写入数据库`,
+      description: `${summary}\n\n${actionLabel}后会丢失这些尚未写入数据库的表数据或结构修改。`,
+      actions: [
+        { id: "cancel", label: "取消", role: "cancel" },
+        { id: "discard", label: `放弃修改并${actionLabel}`, role: "destructive" },
+      ],
+      closeOnEscape: true,
+    });
+    if (action !== "discard") return false;
+  }
+
+  const runningTabs = tabs().filter((t) => t.running);
+  if (runningTabs.length > 0) {
+    const { action } = await AlertDialog.show({
+      title: `仍有 ${runningTabs.length} 个查询正在执行`,
+      description: `${actionLabel}会中断正在执行的 SQL 语句，可能尚未完成写入或事务提交。`,
+      actions: [
+        { id: "cancel", label: "取消", role: "cancel" },
+        { id: "continue", label: `中断并${actionLabel}`, role: "destructive" },
+      ],
+      closeOnEscape: true,
+    });
+    if (action !== "continue") return false;
+  }
+
+  if (!(await saveFilesAsking(actionLabel))) return false;
+  if (!(await endTransactionAsking(connections().map((c) => c.id), actionLabel))) return false;
+  await saveWorkspaceNow();
+  return true;
 }
 
 export async function copyText(text: string, what: string) {

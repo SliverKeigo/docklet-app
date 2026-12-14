@@ -37,3 +37,19 @@ test("INSERT, UPDATE, and DELETE templates include type hints and primary-key WH
   // Tables without columns never emit bare UPDATE/DELETE without WHERE.
   expect(buildTableSqlTemplate("delete", "public", "empty", [], "postgres")).toContain("WHERE /* 请补充筛选条件 */ 1 = 0;");
 });
+
+test("placeholderFor handles INTERVAL, POINT, TIME, UNIQUEIDENTIFIER, and VARBINARY accurately", () => {
+  const specialCols: ColumnInfo[] = [
+    { name: "uid", dataType: "UNIQUEIDENTIFIER", nullable: false, primaryKey: true, defaultValue: null, comment: null },
+    { name: "span", dataType: "INTERVAL", nullable: true, primaryKey: false, defaultValue: null, comment: null },
+    { name: "loc", dataType: "POINT", nullable: true, primaryKey: false, defaultValue: null, comment: null },
+    { name: "at_time", dataType: "TIME", nullable: true, primaryKey: false, defaultValue: null, comment: null },
+    { name: "blob", dataType: "VARBINARY(MAX)", nullable: true, primaryKey: false, defaultValue: null, comment: null },
+  ];
+  const msIns = buildTableSqlTemplate("insert", "dbo", "events", specialCols, "mssql");
+  expect(msIns).toContain("NEWID(),");
+  expect(msIns).toContain("'', -- span (INTERVAL");
+  expect(msIns).toContain("'', -- loc (POINT");
+  expect(msIns).toContain("'00:00:00', -- at_time");
+  expect(msIns).toContain("0x -- blob");
+});

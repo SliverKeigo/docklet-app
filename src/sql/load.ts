@@ -35,7 +35,7 @@ export function autoMapping(columns: ColumnInfo[], titles: string[], headerRow: 
 }
 
 const pad = (n: string) => n.padStart(2, "0");
-const LOOSE_DATE = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const LOOSE_DATE = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /** A cell as it goes in a column: dates as 2005-01-31 13:45:00, blanks as null. */
 export function cellText(cell: Cell, column: ColumnInfo): Typed {
@@ -47,7 +47,10 @@ export function cellText(cell: Cell, column: ColumnInfo): Typed {
     const m = LOOSE_DATE.exec(cell.trim());
     if (m) {
       const day = `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
-      return m[4] === undefined ? day : `${day} ${pad(m[4])}:${m[5]}:${m[6] ?? "00"}${m[7] ?? ""}`;
+      if (m[4] === undefined) return day;
+      const rawTz = m[8] ?? "";
+      const tz = rawTz.length === 5 && (rawTz[0] === "+" || rawTz[0] === "-") ? `${rawTz.slice(0, 3)}:${rawTz.slice(3)}` : rawTz;
+      return `${day} ${pad(m[4])}:${m[5]}:${m[6] ?? "00"}${m[7] ?? ""}${tz}`;
     }
   }
   return cell;

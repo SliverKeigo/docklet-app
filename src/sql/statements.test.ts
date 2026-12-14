@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { computeCommentEdits, formatSql, isDdl, splitStatements, statementAt, toggleLineComments } from "./statements";
+import { computeCommentEdits, formatSql, isDdl, isModifyingStatement, splitStatements, statementAt, toggleLineComments } from "./statements";
 
 test("statements split at semicolons outside strings and comments", () => {
   const sql = "SELECT 'a;b' FROM dual;\n-- x; y\nSELECT 2 FROM dual;\n\n";
@@ -99,4 +99,29 @@ test("toggleLineComments comments and uncomments single and multi-line selection
   // Single empty line inserts `-- ` at end; multi-line all blank is a no-op.
   expect(toggleLineComments("", 0, 0)).toBe("-- ");
   expect(computeCommentEdits("\n  \n", 0, 2)).toEqual([]);
+});
+
+test("PostgreSQL arrays, T-SQL GO batches, @vars/#temp, and SELECT INTO / EXPLAIN ANALYZE DML guards", () => {
+  // PostgreSQL nested arrays and string arrays do not swallow subsequent statements.
+  expect(splitStatements("SELECT ARRAY[[1, 2]]; SELECT 999;").map((s) => s.text)).toEqual([
+    "SELECT ARRAY[[1, 2]]",
+    "SELECT 999",
+  ]);
+  expect(splitStatements("SELECT ARRAY['a]b', 'c'] FROM t; SELECT 2;").map((s) => s.text)).toEqual([
+    "SELECT ARRAY['a]b', 'c'] FROM t",
+    "SELECT 2",
+  ]);
+  // Standalone T-SQL GO splits batches and stays on its own line when formatted.
+  expect(splitStatements("SELECT 1\nGO\nSELECT 2").map((s) => s.text)).toEqual(["SELECT 1", "SELECT 2"]);
+  expect(formatSql("SELECT 1\nGO\nSELECT 2")).toBe("SELECT 1\nGO\n\nSELECT 2");
+  // T-SQL @@globals, @vars, and #temp tables are not broken apart by formatSql.
+  const formatted = formatSql("SELECT @@VERSION, @user_id FROM #temp_orders");
+  expect(formatted).toContain("@@VERSION");
+  expect(formatted).toContain("@user_id");
+  expect(formatted).toContain("#temp_orders");
+  // Mutation detection catches SELECT INTO, FOR UPDATE, and EXPLAIN ANALYZE <DML>, while keeping EXPLAIN ANALYZE SELECT read-only.
+  expect(isModifyingStatement("SELECT * INTO backup_users FROM users")).toBe(true);
+  expect(isModifyingStatement("EXPLAIN ANALYZE DELETE FROM users")).toBe(true);
+  expect(isModifyingStatement("EXPLAIN ANALYZE SELECT * FROM users")).toBe(false);
+  expect(isModifyingStatement("WITH x AS (SELECT ARRAY[[1]]) DELETE FROM t")).toBe(true);
 });

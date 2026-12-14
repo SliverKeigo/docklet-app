@@ -1,7 +1,8 @@
 // Pure query result diff engine: compares a pinned baseline snapshot against the
 // current live query result by row position or by a chosen key column, marking
 // added rows, removed rows, and modified cells (`before → after`).
-import type { QueryResult, Value } from "../types/database";
+import { bytesToHex } from "../sql/literals";
+import type { QueryColumn, QueryResult, Value } from "../types/database";
 
 export type DiffRowKind = "same" | "added" | "removed" | "changed";
 
@@ -27,7 +28,7 @@ export interface ResultDiff {
 
 function valueKey(v: Value | undefined): string {
   if (!v || v.type === "null") return "\0NULL";
-  if (v.type === "bytes") return `\0B:${v.value.length}:${v.value.slice(0, 16).join(",")}`;
+  if (v.type === "bytes") return `\0B:${v.value.length}:${bytesToHex(v.value)}`;
   return `${v.type}:${String(v.value)}`;
 }
 
@@ -37,10 +38,20 @@ function displayVal(v: Value | undefined, nullLabel: string): string {
   return String(v.value);
 }
 
-/** Shared column names (case-sensitive match first, preserving baseline order). */
+/** Disambiguates duplicate column names (e.g. from JOINs) deterministically: `id`, `id #2`, ... */
+function uniqueColumnNames(cols: QueryColumn[]): string[] {
+  const seen = new Map<string, number>();
+  return cols.map((c) => {
+    const n = (seen.get(c.name) ?? 0) + 1;
+    seen.set(c.name, n);
+    return n === 1 ? c.name : `${c.name} #${n}`;
+  });
+}
+
+/** Shared column names (preserving baseline order and disambiguating duplicates consistently). */
 export function sharedColumnNames(baseline: QueryResult, current: QueryResult): string[] {
-  const curSet = new Set(current.columns.map((c) => c.name));
-  return baseline.columns.map((c) => c.name).filter((name) => curSet.has(name));
+  const curSet = new Set(uniqueColumnNames(current.columns));
+  return uniqueColumnNames(baseline.columns).filter((name) => curSet.has(name));
 }
 
 /**
@@ -49,14 +60,16 @@ export function sharedColumnNames(baseline: QueryResult, current: QueryResult): 
  * Returns `null` to fall back to row-position matching.
  */
 export function guessDiffKeyColumn(baseline: QueryResult, current: QueryResult): string | null {
-  const shared = sharedColumnNames(baseline, current);
+  const baseNames = uniqueColumnNames(baseline.columns);
+  const curNames = uniqueColumnNames(current.columns);
+  const curIdx = new Map(curNames.map((n, i) => [n, i]));
+  const shared = baseNames.filter((n) => curIdx.has(n));
   if (!shared.length || !baseline.rows.length || !current.rows.length) return null;
   const prioritized = [
-    ...shared.filter((n) => /^id$|_id$/i.test(n)),
-    ...shared.filter((n) => !/^id$|_id$/i.test(n)),
+    ...shared.filter((n) => /^(?:id|.*_id)(?: #\d+)?$/i.test(n)),
+    ...shared.filter((n) => !/^(?:id|.*_id)(?: #\d+)?$/i.test(n)),
   ];
-  const baseIdx = new Map(baseline.columns.map((c, i) => [c.name, i]));
-  const curIdx = new Map(current.columns.map((c, i) => [c.name, i]));
+  const baseIdx = new Map(baseNames.map((n, i) => [n, i]));
   const sampleBase = baseline.rows.slice(0, 500);
   const sampleCur = current.rows.slice(0, 500);
 
@@ -93,66 +106,73 @@ export function diffQueryResults(
   keyColumn: string | null,
   nullLabel = "NULL",
 ): ResultDiff {
-  const baseMap = new Map<string, number>();
-  baseline.columns.forEach((c, i) => { if (!baseMap.has(c.name)) baseMap.set(c.name, i); });
-  const curMap = new Map<string, number>();
-  current.columns.forEach((c, i) => { if (!curMap.has(c.name)) curMap.set(c.name, i); });
+  const baseNames = uniqueColumnNames(baseline.columns);
+  const curNames = uniqueColumnNames(current.columns);
+  const baseMap = new Map<string, number>(baseNames.map((n, i) => [n, i]));
+  const curMap = new Map<string, number>(curNames.map((n, i) => [n, i]));
 
   const columns: string[] = [];
   const seenCols = new Set<string>();
-  for (const c of baseline.columns) {
-    if (!seenCols.has(c.name)) { seenCols.add(c.name); columns.push(c.name); }
+  for (const name of baseNames) {
+    if (!seenCols.has(name)) { seenCols.add(name); columns.push(name); }
   }
-  for (const c of current.columns) {
-    if (!seenCols.has(c.name)) { seenCols.add(c.name); columns.push(c.name); }
+  for (const name of curNames) {
+    if (!seenCols.has(name)) { seenCols.add(name); columns.push(name); }
   }
-  const sharedColumns = sharedColumnNames(baseline, current);
+  const sharedColumns = baseNames.filter((name) => curMap.has(name));
+  const colCount = columns.length;
+  const baseColIdx = new Int32Array(colCount);
+  const curColIdx = new Int32Array(colCount);
+  for (let i = 0; i < colCount; i++) {
+    baseColIdx[i] = baseMap.get(columns[i]) ?? -1;
+    curColIdx[i] = curMap.get(columns[i]) ?? -1;
+  }
 
   const buildPairRow = (keyLabel: string, bRow: Value[] | null, cRow: Value[] | null): DiffRow => {
+    const cells = new Array<DiffCell>(colCount);
     if (!bRow && cRow) {
-      return {
-        kind: "added",
-        keyLabel,
-        cells: columns.map((name) => {
-          const ci = curMap.get(name);
-          const text = ci != null ? displayVal(cRow[ci], nullLabel) : "";
-          return { kind: "added", text, after: text };
-        }),
-      };
+      for (let i = 0; i < colCount; i++) {
+        const ci = curColIdx[i];
+        const text = ci >= 0 ? displayVal(cRow[ci], nullLabel) : "";
+        cells[i] = { kind: "added", text, after: text };
+      }
+      return { kind: "added", keyLabel, cells };
     }
     if (bRow && !cRow) {
-      return {
-        kind: "removed",
-        keyLabel,
-        cells: columns.map((name) => {
-          const bi = baseMap.get(name);
-          const text = bi != null ? displayVal(bRow[bi], nullLabel) : "";
-          return { kind: "removed", text, before: text };
-        }),
-      };
+      for (let i = 0; i < colCount; i++) {
+        const bi = baseColIdx[i];
+        const text = bi >= 0 ? displayVal(bRow[bi], nullLabel) : "";
+        cells[i] = { kind: "removed", text, before: text };
+      }
+      return { kind: "removed", keyLabel, cells };
     }
     let anyChanged = false;
-    const cells: DiffCell[] = columns.map((name) => {
-      const bi = baseMap.get(name);
-      const ci = curMap.get(name);
-      const bv = bi != null ? bRow![bi] : undefined;
-      const cv = ci != null ? cRow![ci] : undefined;
-      const bDisp = bi != null ? displayVal(bv, nullLabel) : "—";
-      const cDisp = ci != null ? displayVal(cv, nullLabel) : "—";
-      if (bi == null && ci != null) {
+    for (let i = 0; i < colCount; i++) {
+      const bi = baseColIdx[i];
+      const ci = curColIdx[i];
+      if (bi < 0 && ci >= 0) {
         anyChanged = true;
-        return { kind: "added", text: cDisp, after: cDisp };
+        const cDisp = displayVal(cRow![ci], nullLabel);
+        cells[i] = { kind: "added", text: cDisp, after: cDisp };
+        continue;
       }
-      if (bi != null && ci == null) {
+      if (bi >= 0 && ci < 0) {
         anyChanged = true;
-        return { kind: "removed", text: bDisp, before: bDisp };
+        const bDisp = displayVal(bRow![bi], nullLabel);
+        cells[i] = { kind: "removed", text: bDisp, before: bDisp };
+        continue;
       }
+      const bv = bRow![bi];
+      const cv = cRow![ci];
       if (valueKey(bv) !== valueKey(cv)) {
         anyChanged = true;
-        return { kind: "changed", text: `${bDisp} → ${cDisp}`, before: bDisp, after: cDisp };
+        const bDisp = displayVal(bv, nullLabel);
+        const cDisp = displayVal(cv, nullLabel);
+        cells[i] = { kind: "changed", text: `${bDisp} → ${cDisp}`, before: bDisp, after: cDisp };
+      } else {
+        cells[i] = { kind: "same", text: displayVal(cv, nullLabel) };
       }
-      return { kind: "same", text: cDisp };
-    });
+    }
     return { kind: anyChanged ? "changed" : "same", keyLabel, cells };
   };
 

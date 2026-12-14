@@ -120,3 +120,21 @@ test("update formats dialect-accurate UPDATE statements using PK or first column
     "UPDATE orders SET `status` = 'OK' WHERE /* 请补充条件 */ 1 = 0;",
   );
 });
+
+test("MSSQL multi-column where-in avoids tuple IN syntax and sourceTable handles EXTRACT and 3-part names", () => {
+  const pairCols: QueryColumn[] = [
+    { name: "dept_id", dataType: "INT" },
+    { name: "code", dataType: "VARCHAR(20)" },
+  ];
+  const pairRows: Value[][] = [
+    [{ type: "int", value: 10 }, { type: "text", value: "A" }],
+    [{ type: "int", value: 20 }, { type: "null" }],
+  ];
+  expect(formatRows("where-in", pairCols, pairRows, "[dbo].[t]", "mssql")).toBe(
+    "([dept_id] = 10 AND [code] = 'A') OR ([dept_id] = 20 AND [code] IS NULL)",
+  );
+
+  expect(sourceTable("SELECT EXTRACT(YEAR FROM created_at), amount FROM dbo.orders")).toBe("dbo.orders");
+  expect(sourceTable("SELECT * FROM [master].[dbo].[users]")).toBe("[master].[dbo].[users]");
+  expect(sourceTable("SELECT * FROM #temp_orders")).toBe("#temp_orders");
+});

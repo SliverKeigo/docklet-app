@@ -70,8 +70,10 @@ export function parseSqlErrorLocation(error: string, stmtSql: string, fullSql?: 
     if (ln >= 1) return clamp(ln + offset);
   }
 
-  // 4. SQLite / MySQL `near "token"` fallback: locate token inside statement text.
-  const near = /\bnear\s+["'`]([^"'`\n]{1,64})["'`]/i.exec(error);
+  // 4. SQLite / MySQL / SQL Server `near [the keyword] "token"` or `Invalid column/object name 'token'` fallback.
+  const near =
+    /\bnear\s+(?:the\s+keyword\s+)?["'`]([^"'`\n]{1,64})["'`]/i.exec(error) ??
+    /\bInvalid\s+(?:column|object)\s+name\s+['"]([^'"\n]{1,64})['"]/i.exec(error);
   if (near && stmtSql) {
     const idx = stmtSql.indexOf(near[1]);
     if (idx >= 0) {

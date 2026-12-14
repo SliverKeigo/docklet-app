@@ -2,7 +2,7 @@
 // triggers, comments, and the table itself (rename, truncate, drop,
 // statistics). Text only; each statement ends in `;` and runs by itself.
 import type { ConstraintKind, DatabaseKind } from "../types/database";
-import { qualifyTable, quoteIdentifier, storedName } from "./ddl";
+import { mssqlColumnCommentSql, qualifyTable, quoteIdentifier, storedName } from "./ddl";
 import { quoteSqlString } from "./literals";
 
 export const qualified = (schema: string, name: string, dialect: DatabaseKind = "oracle") => qualifyTable(schema, name, dialect);
@@ -155,14 +155,16 @@ export const tableCommentSql = (schema: string, table: string, comment: string, 
   return `COMMENT ON TABLE ${qualified(schema, table, dialect)} IS ${literal(comment.trim(), dialect)};`;
 };
 
-export const columnCommentSql = (schema: string, table: string, column: string, comment: string, dialect: DatabaseKind = "oracle") =>
-  `COMMENT ON COLUMN ${qualified(schema, table, dialect)}.${quoteIdentifier(column, dialect)} IS ${literal(comment.trim(), dialect)};`;
+export const columnCommentSql = (schema: string, table: string, column: string, comment: string, dialect: DatabaseKind = "oracle") => {
+  if (dialect === "mssql") return mssqlColumnCommentSql(schema, table, column, comment);
+  return `COMMENT ON COLUMN ${qualified(schema, table, dialect)}.${quoteIdentifier(column, dialect)} IS ${literal(comment.trim(), dialect)};`;
+};
 
 export const renameTableSql = (schema: string, table: string, to: string, dialect: DatabaseKind = "oracle") =>
   dialect === "mysql"
     ? `RENAME TABLE ${qualified(schema, table, dialect)} TO ${qualified(schema, to, dialect)};`
     : dialect === "mssql"
-      ? `EXEC sp_rename ${literal(`${schema.trim() ? `${schema.trim()}.` : ""}${table.trim()}`, "mssql")}, ${literal(to.trim(), "mssql")};`
+      ? `EXEC sp_rename ${literal(qualified(schema, table, "mssql"), "mssql")}, ${literal(to.trim(), "mssql")};`
       : `ALTER TABLE ${qualified(schema, table, dialect)} RENAME TO ${quoteIdentifier(to, dialect)};`;
 
 export const truncateTableSql = (schema: string, table: string, dialect: DatabaseKind = "oracle") =>

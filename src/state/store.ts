@@ -11,7 +11,7 @@ import { computeLineStarts, tokenize } from "../sql/highlight";
 import { defaultTableQuery, type Filter, type TableQuery } from "../sql/select";
 import type { Catalog } from "../sql/complete";
 import { offsetOf, splitStatements, statementAt } from "../sql/statements";
-import { cachedColumns, cachedDetails, schemaRoutineCache, closeSession, defaultSchemaOf, driverRevision, ensureColumns, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "./live";
+import { cachedColumns, cachedDetails, cancel, schemaRoutineCache, closeSession, defaultSchemaOf, driverRevision, ensureColumns, errorText, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "./live";
 import { extensionDialog, type ExtensionInvocation } from "./extensions";
 import { native, vault } from "./native";
 
@@ -492,7 +492,7 @@ export async function loadSavedConnections() {
     }
     await restoreWorkspace();
   } catch (error) {
-    status.set(`读取已保存的连接失败：${String(error)}`);
+    status.set(`读取已保存的连接失败：${errorText(error)}`);
   }
 }
 
@@ -702,13 +702,22 @@ export function pinQueryResult(tabId: string, sql: string, result: QueryResult) 
   status.set(`已固定结果快照「${pin.label}」，重新执行 SQL 后可切页对比`);
 }
 
-/** Removes a pinned result snapshot from `tabId`. */
+/** Removes a pinned result snapshot from `tabId` and releases its native handle if no longer referenced. */
 export function unpinQueryResult(tabId: string, pinId: string) {
   const target = tabs().find((t) => t.id === tabId);
   if (!target) return;
+  const removed = target.pinnedResults.find((p) => p.id === pinId);
   const next = target.pinnedResults.filter((p) => p.id !== pinId);
   updateTab(tabId, { pinnedResults: next });
   if (resultPane() === `pin:${pinId}`) resultPane.set("result");
+  const qid = removed?.result.queryId;
+  if (qid && removed.result.totalRows != null && removed.result.totalRows > removed.result.rows.length) {
+    const stillUsed =
+      target.run?.result?.queryId === qid ||
+      (target.run?.results?.some((r) => r.result.queryId === qid) ?? false) ||
+      next.some((p) => p.result.queryId === qid);
+    if (!stillUsed) native.releaseResult(qid);
+  }
 }
 
 /** Runs an optional tool extension command in either a tab (`display: "tab"`) or modal dialog (`display: "dialog"`). */
@@ -798,11 +807,13 @@ const changedName = (change: StructureChange) =>
  * and a modification that changes nothing is no change.
  */
 function releaseTabResults(tab: QueryTab | undefined) {
-  const run = tab?.run;
-  if (!run) return;
+  if (!tab) return;
+  if (tab.running && tab.connectionId) void cancel(tab.connectionId, tab.running).catch(() => null);
   const ids = new Set<string>();
-  if (run.result?.queryId) ids.add(run.result.queryId);
-  for (const item of run.results ?? []) if (item.result.queryId) ids.add(item.result.queryId);
+  const run = tab.run;
+  if (run?.result?.queryId) ids.add(run.result.queryId);
+  for (const item of run?.results ?? []) if (item.result.queryId) ids.add(item.result.queryId);
+  for (const pin of tab.pinnedResults) if (pin.result.queryId) ids.add(pin.result.queryId);
   for (const qid of ids) native.releaseResult(qid);
 }
 
@@ -869,7 +880,7 @@ function closeTabsWhere(close: (tab: QueryTab, index: number, list: QueryTab[]) 
 
 export function setTabConnection(tabId: string, connectionId: string) {
   releaseTabResults(tabs().find((t) => t.id === tabId));
-  updateTab(tabId, { connectionId, run: null });
+  updateTab(tabId, { connectionId, running: null, run: null, pinnedResults: [] });
 }
 
 export function setActiveSql(sql: string) {
@@ -945,3 +956,23 @@ export const cursor = signal<{ line: number; column: number }>({ line: 0, column
 
 /** The editor's selected text range, `null` while it is only a caret. */
 export const editorSelection = signal<{ start: { line: number; column: number }; end: { line: number; column: number } } | null>(null);
+
+/** True while any global modal dialog/sheet is open; view-level shortcuts must yield. */
+export const hasOpenModal = computed(
+  () =>
+    !!(
+      connectionDialog() ||
+      quickOpen() ||
+      globalSearchDialog() ||
+      historyOpen() ||
+      snippetsOpen() ||
+      createTableDialog() ||
+      extensionDialog() ||
+      exportDialog() ||
+      importDialog() ||
+      settingsOpen() ||
+      schemaPicker() ||
+      passwordPrompt() ||
+      sqlParamsPrompt()
+    ),
+);

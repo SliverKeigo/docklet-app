@@ -3,6 +3,7 @@
 // conditions, INSERT column deduplication, quoted identifiers, and schema/routine
 // lookups — pure TypeScript, zero external dependencies, < 5ms per invocation.
 import type { ColumnInfo, ConstraintInfo } from "../types/database";
+import { tokenizeFull } from "./highlight";
 import { splitStatements } from "./statements";
 
 export interface CatalogTable {
@@ -69,7 +70,19 @@ const TABLE_CONTEXT = new RegExp(`\\b(FROM|JOIN|INTO|UPDATE|TABLE|DESCRIBE|DESC)
 
 /** The SQL without comments and single-quoted string literals, preserving length/offsets. */
 function blank(sql: string): string {
-  return sql.replace(/--[^\n]*|\/\*[\s\S]*?(\*\/|$)|'(?:[^'\\]|\\.|'')*'?/g, (m) => m.replace(/[^\n]/g, " "));
+  const tokens = tokenizeFull(sql);
+  if (!tokens.length) return sql;
+  let out = "";
+  let cursor = 0;
+  for (const t of tokens) {
+    if (t.kind !== "comment" && t.kind !== "string") continue;
+    if (t.start > cursor) out += sql.slice(cursor, t.start);
+    out += sql.slice(t.start, t.end).replace(/[^\n]/g, " ");
+    cursor = t.end;
+  }
+  if (cursor === 0) return sql;
+  if (cursor < sql.length) out += sql.slice(cursor);
+  return out;
 }
 
 function unquote(ident: string): string {
@@ -235,7 +248,7 @@ function inferSelectColumns(body: string, catalog: Catalog, priorCtes: Map<strin
       continue;
     }
     // Trailing implicit alias `expr alias` (e.g. `COUNT(*) total` or `a.name user_name`)
-    const trailAlias = new RegExp(`(?:[)\\w$#"\`])\\s+(${IDENT})\\s*$`).exec(item);
+    const trailAlias = new RegExp(`(?:[)\\]\\w$#"\`])\\s+(${IDENT})\\s*$`).exec(item);
     if (trailAlias) {
       const alias = unquote(trailAlias[1]);
       if (!NOT_ALIAS.has(alias.toUpperCase())) {
@@ -292,7 +305,7 @@ function extractSubqueries(text: string, catalog: Catalog, ctes: VirtualSource[]
     const closeIdx = matchingParen(text, openIdx);
     if (closeIdx === -1) continue;
     const after = text.slice(closeIdx + 1);
-    const aliasMatch = new RegExp(`^\\s*(?:AS\\s+)?(${IDENT})\\b`, "i").exec(after);
+    const aliasMatch = new RegExp(`^\\s*(?:AS\\s+)?(${IDENT})(?=$|[\\s,);])`, "i").exec(after);
     if (!aliasMatch) continue;
     const alias = unquote(aliasMatch[1]);
     if (NOT_ALIAS.has(alias.toUpperCase())) continue;
@@ -364,7 +377,8 @@ export function statementAround(sql: string, offset: number): { text: string; of
       break;
     }
     const after = sql.slice(statement.end, clamped);
-    if (clamped > statement.end && /^\s*(;|\n\s*\/)/.test(after)) start = statement.end + after.search(/[;/]/) + 1;
+    const sep = /^\s*(;|\n\s*\/|\n\s*GO(?:\s|$))/i.exec(after);
+    if (clamped > statement.end && sep) start = statement.end + sep[0].length;
     else start = statement.start;
   }
   return { text: sql.slice(start, end), offset: clamped - start };
@@ -373,14 +387,14 @@ export function statementAround(sql: string, offset: number): { text: string; of
 /** The `NAME.` before the word at the caret, upper case, else null. */
 export function qualifierAt(sql: string, offset: number): string | null {
   const clamped = Math.max(0, Math.min(sql.length, offset));
-  const dotted = new RegExp(`(${IDENT})\\.[\\w$#"\`]*$`).exec(blank(sql).slice(0, clamped));
+  const dotted = new RegExp(`(${IDENT})\\.[\\w$#"\`[]*$`).exec(blank(sql).slice(0, clamped));
   return dotted ? unquote(dotted[1]).toUpperCase() : null;
 }
 
 /** Whether the caret follows `JOIN t [alias] ON`: its condition may come from a foreign key. */
 export function joinConditionAt(sql: string, offset: number): boolean {
   const clamped = Math.max(0, Math.min(sql.length, offset));
-  return JOIN_ON.test(blank(sql).slice(0, clamped).replace(/[\w$#"`]*$/, ""));
+  return JOIN_ON.test(blank(sql).slice(0, clamped).replace(/[\w$#"`[]*$/, ""));
 }
 
 function singularize(name: string): string {
@@ -541,7 +555,7 @@ export function completions(whole: string, at: number, catalog: Catalog): Comple
   const blanked = blank(sql);
   const before = blanked.slice(0, offset);
   // The word being typed is the editor's query: look at what comes before it.
-  const head = before.replace(/[\w$#"`]*$/, "");
+  const head = before.replace(/[\w$#"`[]*$/, "");
 
   const ctes = extractCtes(blanked, catalog);
   const subqueries = extractSubqueries(blanked, catalog, ctes);
@@ -640,45 +654,73 @@ export type DefinitionTarget =
  * `offset` inside `sql`, supporting optional `schema.` qualifiers and quoted
  * identifiers (`"..."`, `` `...` ``, `[...]`). Used by `⌘+Click` and `F12`.
  */
+const TABLE_REF_PREV = new Set(["FROM", "JOIN", "UPDATE", "INTO", "TABLE", "DESCRIBE", "DESC"]);
+
 export function resolveDefinitionTarget(sql: string, offset: number, catalog: Catalog): DefinitionTarget | null {
   if (!sql || offset < 0 || offset > sql.length) return null;
-  const cleaned = blank(sql);
-  if (cleaned[offset] === " " && offset > 0 && cleaned[offset - 1] === " ") return null;
-
-  const identChar = (ch: string | undefined) => !!ch && /[\w$#]/.test(ch);
-  let start = offset;
-  let end = offset;
-  while (start > 0 && identChar(cleaned[start - 1])) start--;
-  while (end < cleaned.length && identChar(cleaned[end])) end++;
-  if (start === end) return null;
-
-  const rawWord = sql.slice(start, end);
+  const tokens = tokenizeFull(sql);
+  // Locate the identifier/quoted token covering `offset` (or touching `offset` at its end).
+  let tokIdx = -1;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (offset >= t.start && offset <= t.end) {
+      if (t.kind === "identifier" || t.kind === "quoted" || t.kind === "keyword" || t.kind === "function") {
+        tokIdx = i;
+        break;
+      }
+    }
+  }
+  if (tokIdx < 0) return null;
+  const tok = tokens[tokIdx];
+  const rawWord = sql.slice(tok.start, tok.end);
   if (!rawWord) return null;
   const name = unquote(rawWord);
+  if (!name) return null;
 
+  // Check optional `qualifier.` immediately before this token (ignoring comments).
+  let prevIdx = tokIdx - 1;
+  while (prevIdx >= 0 && tokens[prevIdx].kind === "comment") prevIdx--;
   let schemaHint: string | null = null;
-  let before = start;
-  while (before > 0 && /\s/.test(cleaned[before - 1])) before--;
-  if (before > 0 && (sql[before - 1] === '"' || sql[before - 1] === "`" || sql[before - 1] === "[")) {
-    before--;
-    while (before > 0 && /\s/.test(cleaned[before - 1])) before--;
-  }
-  if (before > 0 && cleaned[before - 1] === ".") {
-    let sEnd = before - 1;
-    while (sEnd > 0 && /\s/.test(cleaned[sEnd - 1])) sEnd--;
-    let sStart = sEnd;
-    if (sEnd > 0 && (sql[sEnd - 1] === '"' || sql[sEnd - 1] === "`" || sql[sEnd - 1] === "]")) {
-      const closeCh = sql[sEnd - 1];
-      const openCh = closeCh === "]" ? "[" : closeCh;
-      sStart = sEnd - 2;
-      while (sStart > 0 && sql[sStart] !== openCh) sStart--;
-    } else {
-      while (sStart > 0 && identChar(cleaned[sStart - 1])) sStart--;
+  let hasQualifier = false;
+  if (prevIdx >= 1 && tokens[prevIdx].kind === "punctuation" && sql.slice(tokens[prevIdx].start, tokens[prevIdx].end) === ".") {
+    hasQualifier = true;
+    let qIdx = prevIdx - 1;
+    while (qIdx >= 0 && tokens[qIdx].kind === "comment") qIdx--;
+    if (qIdx >= 0 && (tokens[qIdx].kind === "identifier" || tokens[qIdx].kind === "quoted" || tokens[qIdx].kind === "keyword")) {
+      schemaHint = unquote(sql.slice(tokens[qIdx].start, tokens[qIdx].end));
     }
-    if (sStart < sEnd) schemaHint = unquote(sql.slice(sStart, sEnd));
   }
 
   const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const stmt = statementAround(sql, offset);
+  const stmtBlank = blank(stmt.text);
+
+  // Do not jump to a physical table when shadowed by a statement-local CTE name.
+  if (!hasQualifier) {
+    const ctes = extractCtes(stmtBlank, catalog);
+    if (ctes.some((c) => eq(c.name, name))) return null;
+  }
+
+  // If qualified (`alias.col`) and the qualifier is NOT a known schema, it's a column/member access, not a table.
+  if (hasQualifier && schemaHint) {
+    const knownSchema = catalog.schemas.some((s) => eq(s, schemaHint!)) || catalog.tables.some((t) => eq(t.schema, schemaHint!));
+    if (!knownSchema) return null;
+  }
+
+  // If unqualified and not directly in a table-reference position, avoid jumping on a column of a referenced table.
+  if (!hasQualifier) {
+    const prevWord = prevIdx >= 0 ? sql.slice(tokens[prevIdx].start, tokens[prevIdx].end).toUpperCase() : "";
+    const inTablePos = TABLE_REF_PREV.has(prevWord) || prevWord === ",";
+    if (!inTablePos) {
+      const refs = referencedTables(stmt.text, catalog);
+      for (const ref of refs) {
+        if (catalog.columns(ref.table.schema, ref.table.name).some((c) => eq(c.name, name))) {
+          return null;
+        }
+      }
+    }
+  }
+
   const matchTable = (list: CatalogTable[]) => {
     if (schemaHint) return list.find((t) => eq(t.schema, schemaHint!) && eq(t.name, name)) ?? null;
     if (catalog.defaultSchema) {

@@ -56,7 +56,9 @@ export function typedLiteral(text: Typed, dataType: string, dialect: DatabaseKin
   }
   if (kind === "number" && NUMBER_LITERAL.test(value)) return value;
   if (kind === "date" && DATE_LITERAL.test(value)) {
-    if (dialect === "oracle") return value.length === 10 ? `DATE '${value}'` : `TIMESTAMP '${value}'`;
+    if (dialect === "oracle" && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+      return value.length === 10 ? `DATE '${value}'` : `TIMESTAMP '${value.replace("T", " ")}'`;
+    }
     return quoteSqlString(value, dialect);
   }
   return quoteSqlString(value, dialect);

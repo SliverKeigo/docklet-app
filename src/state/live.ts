@@ -142,12 +142,14 @@ export async function loadSchemas(connection: SavedConnection) {
   put(schemaLists, connection.id, { state: "loading" });
   try {
     const schemas = (await native.listSchemas(nativeId)).map((s) => s.name);
+    if (openNativeId(connection.id) !== nativeId) return;
     put(schemaLists, connection.id, { state: "ready", value: schemas });
     // The schemas the tree shows (as `visibleSchemas` picks them) are read at once.
     const own = defaultSchemaOf(connection);
     const shown = connection.schemas ? schemas.filter((s) => connection.schemas!.includes(s)) : schemas.includes(own) ? [own] : schemas;
     await Promise.all(shown.map((schema) => loadSchemaObjects(connection.id, schema)));
   } catch (error) {
+    if (openNativeId(connection.id) !== nativeId) return;
     put(schemaLists, connection.id, { state: "error", message: errorText(error) });
   }
 }
@@ -160,10 +162,12 @@ export async function loadSchemaObjects(connectionId: string, schema: string, fo
   put(schemaObjects, key, { state: "loading" });
   try {
     const [tables, views] = await Promise.all([native.listTables(nativeId, schema), native.listViews(nativeId, schema)]);
+    if (openNativeId(connectionId) !== nativeId) return;
     put(schemaObjects, key, { state: "ready", value: { tables: tables.map((t) => t.name), views: views.map((v) => v.name) } });
     // Load programmable objects (procedures, functions, packages, sequences) non-blocking in the background.
     void ensureRoutines(connectionId, schema, force);
   } catch (error) {
+    if (openNativeId(connectionId) !== nativeId) return;
     put(schemaObjects, key, { state: "error", message: errorText(error) });
   }
 }
@@ -177,15 +181,17 @@ export async function ensureColumns(connectionId: string, schema: string, table:
   put(tableColumnCache, key, { state: "loading" });
   try {
     const description = await native.describeTable(nativeId, schema, table);
+    if (openNativeId(connectionId) !== nativeId) return;
     put(tableColumnCache, key, { state: "ready", value: description.columns });
   } catch (error) {
+    if (openNativeId(connectionId) !== nativeId) return;
     put(tableColumnCache, key, { state: "error", message: errorText(error) });
   }
 }
 
 /** Indexes, constraints, keys, triggers and statistics, by `connection/schema.table`. */
 export const tableDetailsCache = signal<Record<string, Loaded<TableDetails>>>({});
-/** The database's own DDL, by `connection/schema.table`. */
+/** The database's own DDL, by `connection/schema.table` (or `connection/kind:schema.name` for routines). */
 export const tableDdlCache = signal<Record<string, Loaded<string>>>({});
 
 async function ensureLoaded<T>(
@@ -195,15 +201,19 @@ async function ensureLoaded<T>(
   table: string,
   force: boolean,
   load: (nativeId: string) => Promise<T>,
+  cacheKey?: string,
 ) {
   const nativeId = openNativeId(connectionId);
-  const key = `${connectionId}/${schema}.${table}`;
+  const key = cacheKey ?? `${connectionId}/${schema}.${table}`;
   const state = cache()[key]?.state;
   if (!nativeId || (!force && (state === "ready" || state === "loading"))) return;
   put(cache, key, { state: "loading" });
   try {
-    put(cache, key, { state: "ready", value: await load(nativeId) });
+    const value = await load(nativeId);
+    if (openNativeId(connectionId) !== nativeId) return;
+    put(cache, key, { state: "ready", value });
   } catch (error) {
+    if (openNativeId(connectionId) !== nativeId) return;
     put(cache, key, { state: "error", message: errorText(error) });
   }
 }
@@ -228,8 +238,12 @@ export function cachedDetails(connectionId: string, schema: string, table: strin
   return tableDetailsCache()[`${connectionId}/${schema}.${table}`] ?? null;
 }
 
-export function ensureDdl(connectionId: string, schema: string, table: string, force = false) {
-  return ensureLoaded(tableDdlCache, connectionId, schema, table, force, (id) => native.objectDdl(id, schema, table));
+export function ddlCacheKey(connectionId: string, schema: string, name: string, kind?: string): string {
+  return kind ? `${connectionId}/${kind}:${schema}.${name}` : `${connectionId}/${schema}.${name}`;
+}
+
+export function ensureDdl(connectionId: string, schema: string, table: string, force = false, kind?: string) {
+  return ensureLoaded(tableDdlCache, connectionId, schema, table, force, (id) => native.objectDdl(id, schema, table), ddlCacheKey(connectionId, schema, table, kind));
 }
 
 export function cachedColumns(connectionId: string | null, schema: string, table: string): Loaded<ColumnInfo[]> | null {
