@@ -4,13 +4,24 @@
 // charts with hover inspection and 2x Retina PNG export.
 import { Canvas, colorScheme, OffscreenCanvas, signal, Text, token, untracked, View, type CanvasRenderingContext2D, type CanvasSize } from "nsh";
 import type { ChartPayload } from "../types/database";
+import { errorText } from "../state/live";
 import { files } from "../state/native";
 import { status } from "../state/store";
 import { Button } from "../ui/Button";
 
 const SERIES_COLORS = ["#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899", "#84cc16"];
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const CHUNK = 8192;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + CHUNK, bytes.length)));
+  }
+  return btoa(bin);
+}
+
 function formatCompact(v: number): string {
+  if (!Number.isFinite(v)) return "0";
   const abs = Math.abs(v);
   if (abs >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
   if (abs >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
@@ -21,6 +32,14 @@ function formatCompact(v: number): string {
 
 function truncateText(s: string, max: number): string {
   return s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s;
+}
+
+function drawCenteredNotice(ctx: CanvasRenderingContext2D, w: number, top: number, h: number, color: string, text: string) {
+  ctx.fillStyle = color;
+  ctx.font = "400 12px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, w / 2, top + Math.max(40, (h - top) / 2));
 }
 
 function drawChart(
@@ -41,10 +60,6 @@ function drawChart(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  const cats = chart.categories;
-  const series = chart.series;
-  if (!cats.length || !series.length) return;
-
   // Header & legend
   let top = 22;
   ctx.fillStyle = fg;
@@ -60,30 +75,62 @@ function drawChart(
     top += 18;
   }
 
-  // Series legend for multi-series non-pie charts
+  const cats = chart.categories;
+  const series = chart.series;
+  if (!cats.length || !series.length) {
+    drawCenteredNotice(ctx, w, top, h, muted, "暂无可绘制的图表数据");
+    return;
+  }
+
+  // Series legend for multi-series non-pie charts (wraps cleanly onto next row if needed)
   if (chart.chartType !== "pie" && series.length > 1) {
     let lx = 24;
     ctx.font = "500 11px system-ui, -apple-system, sans-serif";
     series.forEach((s, si) => {
+      const label = truncateText(s.name, 16);
+      const itemW = Math.min(180, 26 + label.length * 9.5);
+      if (lx + itemW > w - 24 && lx > 24) {
+        lx = 24;
+        top += 18;
+      }
       const col = s.color || SERIES_COLORS[si % SERIES_COLORS.length];
       ctx.fillStyle = col;
       ctx.fillRect(lx, top + 2, 10, 10);
       ctx.fillStyle = fg;
-      ctx.fillText(truncateText(s.name, 18), lx + 14, top + 1);
-      lx += Math.min(140, 26 + s.name.length * 7.5);
+      ctx.fillText(label, lx + 14, top + 1);
+      lx += itemW;
     });
     top += 22;
   }
 
-  const allVals = series.flatMap((s) => s.values.filter((v): v is number => v != null && Number.isFinite(v)));
-  const maxVal = Math.max(0, ...allVals);
-  const minVal = Math.min(0, ...allVals);
-  const span = Math.max(1e-9, maxVal - minVal);
+  // Loop-based min/max avoids spread RangeError on 100k+ datasets.
+  let maxVal = 0;
+  let minVal = 0;
+  for (let si = 0; si < series.length; si++) {
+    const vals = series[si].values;
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      if (v != null && Number.isFinite(v)) {
+        if (v > maxVal) maxVal = v;
+        if (v < minVal) minVal = v;
+      }
+    }
+  }
+  if (maxVal === minVal) maxVal = minVal + 1;
+  const span = maxVal - minVal;
 
   if (chart.chartType === "pie") {
-    const vals = series[0].values.map((v) => Math.max(0, v ?? 0));
-    const total = vals.reduce((a, b) => a + b, 0);
-    if (total <= 0) return;
+    const rawVals = series[0].values;
+    const vals = cats.map((_, i) => {
+      const v = rawVals[i];
+      return v != null && Number.isFinite(v) && v > 0 ? v : 0;
+    });
+    let total = 0;
+    for (let i = 0; i < vals.length; i++) total += vals[i];
+    if (total <= 0) {
+      drawCenteredNotice(ctx, w, top, h, muted, "当前数据不含正数值，无法绘制饼图");
+      return;
+    }
     const legendW = Math.min(230, Math.max(150, w * 0.3));
     const plotW = Math.max(140, w - legendW - 48);
     const plotH = Math.max(140, h - top - 28);
@@ -94,6 +141,7 @@ function drawChart(
 
     let angle = -Math.PI / 2;
     vals.forEach((v, i) => {
+      if (v <= 0) return;
       const sweep = (v / total) * Math.PI * 2;
       const mid = angle + sweep / 2;
       const pull = hoverIdx === i ? 6 : 0;
@@ -151,14 +199,16 @@ function drawChart(
   }
 
   if (chart.chartType === "hbar") {
-    const padL = Math.min(150, Math.max(84, Math.max(...cats.map((c) => c.length)) * 7 + 16));
+    let maxCatLen = 0;
+    for (let i = 0; i < cats.length; i++) if (cats[i].length > maxCatLen) maxCatLen = cats[i].length;
+    const padL = Math.min(150, Math.max(84, maxCatLen * 7 + 16));
     const padR = 64;
     const padB = 30;
     const plotW = Math.max(80, w - padL - padR);
     const plotH = Math.max(80, h - top - padB - 10);
     const rowStep = plotH / cats.length;
-    const groupH = Math.max(6, Math.min(34, rowStep * 0.72));
-    const barH = Math.max(3, groupH / series.length);
+    const groupH = Math.max(2, Math.min(34, rowStep * 0.72));
+    const barH = Math.max(1.5, groupH / series.length);
 
     // Vertical grid lines
     const ticks = 4;
@@ -179,17 +229,29 @@ function drawChart(
     }
 
     const zeroX = padL + ((0 - minVal) / span) * plotW;
+    if (minVal < 0 && maxVal > 0) {
+      ctx.strokeStyle = axis;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(zeroX, top);
+      ctx.lineTo(zeroX, top + plotH);
+      ctx.stroke();
+    }
+
+    const yStep = Math.max(1, Math.ceil(16 / Math.max(1, rowStep)));
     cats.forEach((cat, i) => {
       const rowY = top + i * rowStep;
       if (hoverIdx === i) {
         ctx.fillStyle = hoverBg;
         ctx.fillRect(padL, rowY, plotW, rowStep);
       }
-      ctx.fillStyle = fg;
-      ctx.font = "400 11px system-ui, -apple-system, sans-serif";
-      ctx.textAlign = "right";
-      ctx.textBaseline = "middle";
-      ctx.fillText(truncateText(cat, 18), padL - 10, rowY + rowStep / 2);
+      if (i % yStep === 0) {
+        ctx.fillStyle = fg;
+        ctx.font = "400 11px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(truncateText(cat, 18), padL - 10, rowY + rowStep / 2);
+      }
 
       const y0 = rowY + (rowStep - groupH) / 2;
       series.forEach((s, si) => {
@@ -199,12 +261,18 @@ function drawChart(
         const bx = Math.min(zeroX, xVal);
         const bw = Math.max(2, Math.abs(xVal - zeroX));
         ctx.fillStyle = s.color || SERIES_COLORS[si % SERIES_COLORS.length];
-        ctx.fillRect(bx, y0 + si * barH, bw, Math.max(2, barH - 1));
+        ctx.fillRect(bx, y0 + si * barH, bw, Math.max(1.5, barH - 1));
         if (series.length === 1 && rowStep >= 16) {
           ctx.fillStyle = muted;
           ctx.font = "500 10px ui-monospace, monospace";
-          ctx.textAlign = "left";
-          ctx.fillText(formatCompact(v), bx + bw + 6, y0 + barH / 2);
+          ctx.textBaseline = "middle";
+          if (v < 0) {
+            ctx.textAlign = "right";
+            ctx.fillText(formatCompact(v), bx - 6, y0 + barH / 2);
+          } else {
+            ctx.textAlign = "left";
+            ctx.fillText(formatCompact(v), bx + bw + 6, y0 + barH / 2);
+          }
         }
       });
     });
@@ -238,6 +306,14 @@ function drawChart(
 
   const slotW = plotW / cats.length;
   const zeroY = top + plotH - ((0 - minVal) / span) * plotH;
+  if (minVal < 0 && maxVal > 0) {
+    ctx.strokeStyle = axis;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, zeroY);
+    ctx.lineTo(padL + plotW, zeroY);
+    ctx.stroke();
+  }
 
   if (hoverIdx != null && hoverIdx >= 0 && hoverIdx < cats.length) {
     ctx.fillStyle = hoverBg;
@@ -261,8 +337,13 @@ function drawChart(
           ctx.fillStyle = muted;
           ctx.font = "500 10px ui-monospace, monospace";
           ctx.textAlign = "center";
-          ctx.textBaseline = "bottom";
-          ctx.fillText(formatCompact(v), gx + barW / 2, by - 3);
+          if (v < 0) {
+            ctx.textBaseline = "top";
+            ctx.fillText(formatCompact(v), gx + barW / 2, by + bh + 3);
+          } else {
+            ctx.textBaseline = "bottom";
+            ctx.fillText(formatCompact(v), gx + barW / 2, by - 3);
+          }
         }
       });
     });
@@ -303,14 +384,17 @@ function drawChart(
     });
   }
 
-  // X-axis labels (thin out automatically if many categories)
+  // X-axis labels (thin out automatically and avoid crowding the final label)
   const step = Math.max(1, Math.ceil((cats.length * 64) / plotW));
+  let lastDrawn = -Infinity;
   ctx.fillStyle = muted;
   ctx.font = "400 10px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   cats.forEach((cat, i) => {
-    if (i % step !== 0 && i !== cats.length - 1) return;
+    const isLast = i === cats.length - 1;
+    if (i % step !== 0 && !(isLast && i - lastDrawn >= Math.ceil(step / 2))) return;
+    lastDrawn = i;
     const x = padL + i * slotW + slotW / 2;
     ctx.fillText(truncateText(cat, 11), x, top + plotH + 8);
   });
@@ -328,7 +412,7 @@ export function ChartCanvas(props: { chart: () => ChartPayload; exportBaseName: 
     const parts = c.series
       .map((s) => {
         const v = s.values[idx];
-        return v == null ? null : `${s.name}: ${formatCompact(v)}`;
+        return v == null || !Number.isFinite(v) ? null : `${s.name}: ${formatCompact(v)}`;
       })
       .filter(Boolean);
     return `${c.categories[idx]} · ${parts.join(" / ")}`;
@@ -337,9 +421,14 @@ export function ChartCanvas(props: { chart: () => ChartPayload; exportBaseName: 
   function indexAt(x: number, y: number): number | null {
     const c = props.chart();
     const { width: w, height: h } = size();
-    if (!c.categories.length || w <= 0 || h <= 0) return null;
+    if (!c.categories.length || !c.series.length || w <= 0 || h <= 0) return null;
     if (c.chartType === "pie") {
-      const total = c.series[0]?.values.reduce<number>((acc, v) => acc + Math.max(0, v ?? 0), 0) ?? 0;
+      const rawVals = c.series[0]?.values ?? [];
+      let total = 0;
+      for (let i = 0; i < c.categories.length; i++) {
+        const v = rawVals[i];
+        if (v != null && Number.isFinite(v) && v > 0) total += v;
+      }
       if (total <= 0) return null;
       const top = c.subtitle ? 62 : 44;
       const legendW = Math.min(230, Math.max(150, w * 0.3));
@@ -354,20 +443,25 @@ export function ChartCanvas(props: { chart: () => ChartPayload; exportBaseName: 
       if (ang < 0) ang += Math.PI * 2;
       let acc = 0;
       for (let i = 0; i < c.categories.length; i++) {
-        const sweep = (Math.max(0, c.series[0].values[i] ?? 0) / total) * Math.PI * 2;
-        if (ang >= acc && ang < acc + sweep) return i;
+        const v = rawVals[i];
+        const pos = v != null && Number.isFinite(v) && v > 0 ? v : 0;
+        const sweep = (pos / total) * Math.PI * 2;
+        if (sweep > 0 && ang >= acc && ang < acc + sweep) return i;
         acc += sweep;
       }
       return null;
     }
+    const top = (c.subtitle ? 62 : 44) + (c.series.length > 1 ? 22 : 0);
     if (c.chartType === "hbar") {
-      const top = (c.subtitle ? 62 : 44) + (c.series.length > 1 ? 22 : 0);
       const plotH = Math.max(80, h - top - 40);
+      if (y < top || y > top + plotH || x < 24 || x > w - 16) return null;
       const idx = Math.floor(((y - top) / plotH) * c.categories.length);
       return idx >= 0 && idx < c.categories.length ? idx : null;
     }
     const padL = 62;
     const plotW = Math.max(80, w - padL - 24);
+    const plotH = Math.max(80, h - top - 56);
+    if (x < padL || x > padL + plotW || y < top || y > top + plotH) return null;
     const idx = Math.floor(((x - padL) / plotW) * c.categories.length);
     return idx >= 0 && idx < c.categories.length ? idx : null;
   }
@@ -383,12 +477,10 @@ export function ChartCanvas(props: { chart: () => ChartPayload; exportBaseName: 
       drawChart(ctx, w, h, props.chart(), colorScheme() === "dark", null);
       const blob = await off.convertToBlob({ type: "image/png", scale: 2 });
       const pngBytes = new Uint8Array(await blob.arrayBuffer());
-      let bin = "";
-      for (let i = 0; i < pngBytes.length; i++) bin += String.fromCharCode(pngBytes[i]);
-      const saved = await files.saveBinaryBase64(`${props.exportBaseName}.png`, "PNG 图片", "png", btoa(bin));
+      const saved = await files.saveBinaryBase64(`${props.exportBaseName}.png`, "PNG 图片", "png", bytesToBase64(pngBytes));
       if (saved) status.set(`已导出高清图表图片「${saved.name}」`);
     } catch (e) {
-      status.set(`导出 PNG 失败：${String(e)}`);
+      status.set(`导出高清 PNG 失败：${errorText(e)}`);
     } finally {
       exporting.set(false);
     }
@@ -401,7 +493,7 @@ export function ChartCanvas(props: { chart: () => ChartPayload; exportBaseName: 
           {hoverSummary() || `共 ${props.chart().categories.length} 项 · ${props.chart().series.length} 个数据系列（悬停查看明细）`}
         </Text>
         <Button
-          label={exporting() ? "导出中…" : "导出 PNG (2x)…"}
+          label={exporting() ? "导出中…" : "导出高清 PNG"}
           icon="download"
           variant="ghost"
           size="sm"

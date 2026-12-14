@@ -65,30 +65,32 @@ export function Button(props: {
   class?: string;
   onPress: () => void;
 }) {
-  const variant = props.variant ?? "secondary";
-  const size = props.size ?? "md";
+  const variant = () => props.variant ?? "secondary";
+  const size = () => props.size ?? "md";
   // A filled button that cannot be pressed would read as a grey slab at low
   // opacity; it becomes a quiet outlined one instead, so only the enabled
   // primary action carries weight. While loading it keeps its fill.
-  const filled = variant === "primary" || variant === "danger";
-  const dimmed = filled && props.disabled && !props.loading;
-  const look = dimmed ? "bg-muted border border-border" : LOOK[variant];
-  const states = dimmed ? "" : STATES;
-  const label = dimmed ? "font-medium text-muted-foreground" : LABEL[variant];
-  const tone: IconTone = dimmed ? "muted-foreground" : props.iconTone ?? TONE[variant];
-  const hint = props.hint ?? (props.keys ? props.label : undefined);
+  const dimmed = () => {
+    const v = variant();
+    return (v === "primary" || v === "danger") && !!props.disabled && !props.loading;
+  };
+  const look = () => (dimmed() ? "bg-muted border border-border" : LOOK[variant()]);
+  const states = () => (dimmed() ? "" : STATES);
+  const labelClass = () => (dimmed() ? "font-medium text-muted-foreground" : LABEL[variant()]);
+  const tone = (): IconTone => (dimmed() ? "muted-foreground" : props.iconTone ?? TONE[variant()]);
+  const hint = () => props.hint ?? (props.keys ? props.label : undefined);
   return (
     <BaseButton
-      class={`${FRAME[size]} ${look} ${states} ${props.class ?? ""}`}
+      class={`${FRAME[size()]} ${look()} ${states()} ${props.class ?? ""}`}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
-      tooltip={hint ? <Hint text={hint} keys={props.keys} /> : undefined}
+      tooltip={hint() ? <Hint text={hint()!} keys={props.keys} /> : undefined}
       disabled={props.disabled || props.loading}
       busy={props.loading}
       selected={props.selected}
       onPress={props.onPress}
     >
-      {props.icon ? <Icon name={props.icon} size={size === "sm" ? 12 : 14} tone={tone} /> : null}
-      <Text class={`${size === "sm" ? "text-ui-sm" : "text-ui"} ${label}`}>{props.label}</Text>
+      {props.icon ? <Icon name={props.icon} size={size() === "sm" ? 12 : 14} tone={tone()} /> : null}
+      <Text class={`${size() === "sm" ? "text-ui-sm" : "text-ui"} ${labelClass()}`}>{props.label}</Text>
     </BaseButton>
   );
 }

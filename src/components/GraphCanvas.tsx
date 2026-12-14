@@ -310,11 +310,14 @@ export function GraphCanvas(props: {
       const blob = await off.convertToBlob({ type: "image/png", scale: dpr });
       const pngBytes = new Uint8Array(await blob.arrayBuffer());
       let bin = "";
-      for (let i = 0; i < pngBytes.length; i++) bin += String.fromCharCode(pngBytes[i]);
+      const CHUNK = 8192;
+      for (let i = 0; i < pngBytes.length; i += CHUNK) {
+        bin += String.fromCharCode(...pngBytes.subarray(i, Math.min(i + CHUNK, pngBytes.length)));
+      }
       const saved = await files.saveBinaryBase64(`${props.exportBaseName}.png`, "PNG 图片", "png", btoa(bin));
       if (saved) status.set(`已导出 PNG 到「${saved.name}」`);
     } catch (err) {
-      status.set(`导出 PNG 失败：${String(err)}`);
+      status.set(`导出 PNG 失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
       exportingPng.set(false);
     }

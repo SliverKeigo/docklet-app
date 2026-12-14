@@ -1,7 +1,7 @@
 // 设置 (⌘,): the database drivers, each a process installed apart from the
 // app, and the general options. Laid out as macOS settings: a grouped list
 // per section, a row per thing, the rarely needed parts one press away.
-import { appInfo, cleanup, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
+import { appInfo, effect, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import { Application } from "nsh/desktop";
@@ -25,12 +25,10 @@ import {
   type NullDisplay,
   type RadiusPreset,
 } from "../state/appearance";
-import { endTransactionAsking, setResultPageSize } from "../state/commands";
+import { confirmSafeQuit, setResultPageSize } from "../state/commands";
 import { sizeText } from "../sql/objects";
 import { errorText } from "../state/live";
 import { parseReleaseNotes } from "../state/releaseNotes";
-import { saveWorkspaceNow } from "../state/session";
-import { saveFilesAsking } from "../state/sqlFiles";
 import { drivers as nativeDrivers, extensions as nativeExtensions, updater, vault as nativeVault, type AppUpdateCheck, type AppUpdateProgress, type BackupPreview, type DownloadedAppUpdate } from "../state/native";
 import { installedExtensions, setInstalledExtensions } from "../state/extensions";
 import { connections, driverRevision, forgetSessionsOf, resultPageSize, settingsOpen, status } from "../state/store";
@@ -60,6 +58,20 @@ const catalogError = signal<string | null>(null);
 const downloading = signal<string | null>(null);
 /** Progress text while batch-updating multiple drivers, or null when idle. */
 const updatingAllDrivers = signal<string | null>(null);
+const driverBatchError = signal<string | null>(null);
+/** Module-level app-update state so closing/switching settings preserves active downloads & installer state. */
+const updateChecking = signal(false);
+const updateResult = signal<AppUpdateCheck | null>(null);
+const updateCheckError = signal<string | null>(null);
+const updateDownloading = signal(false);
+const updateProgress = signal<AppUpdateProgress>({ active: false, received: 0, total: 0 });
+const updateDownloaded = signal<DownloadedAppUpdate | null>(null);
+const updateInstalling = signal(false);
+const updateDlError = signal<string | null>(null);
+/** Module-level extension batch/install state to prevent concurrent double-install across section switches. */
+const extBusy = signal<string | null>(null);
+const extUpdatingAll = signal<string | null>(null);
+const extErr = signal<string | null>(null);
 /** The driver whose details are open: one at a time. */
 const expanded = signal<string | null>(null);
 
@@ -327,18 +339,24 @@ function DriversSection() {
   async function updateAll() {
     const list = updatable();
     if (!list.length || downloading() !== null || updatingAllDrivers()) return;
+    driverBatchError.set(null);
     let ok = 0;
-    let failed = 0;
+    const failures: string[] = [];
     try {
       for (let i = 0; i < list.length; i++) {
         const entry = list[i];
         updatingAllDrivers.set(`更新中 (${i + 1}/${list.length})…`);
         downloading.set(entry.id);
-        const applied = await apply(nativeDrivers.installFromCatalog(entry.id));
-        if (applied) ok++;
-        else failed++;
+        try {
+          const after = await nativeDrivers.installFromCatalog(entry.id);
+          await apply(Promise.resolve(after));
+          ok++;
+        } catch (error) {
+          failures.push(`${entry.name}：${errorText(error)}`);
+        }
       }
-      status.set(failed === 0 ? `已全部更新 ${ok} 个驱动` : `已更新 ${ok} 个驱动，${failed} 个失败`);
+      if (failures.length) driverBatchError.set(`部分驱动更新失败：${failures.join("；")}`);
+      status.set(failures.length === 0 ? `已全部更新 ${ok} 个驱动` : `已更新 ${ok} 个驱动，${failures.length} 个失败`);
     } finally {
       downloading.set(null);
       updatingAllDrivers.set(null);
@@ -371,6 +389,7 @@ function DriversSection() {
       </SectionTitle>
 
       {loadError() ? <Notice tone="danger" text={loadError()!} /> : null}
+      {driverBatchError() ? <Notice tone="danger" text={driverBatchError()!} /> : null}
       {installed() === null ? (
         <Text class="text-ui-sm text-muted-foreground">正在读取驱动…</Text>
       ) : ids().length === 0 ? (
@@ -466,7 +485,7 @@ function AppearancePreview() {
   const rows: { id: string; name: string; note: string; header?: boolean; odd?: boolean; isNull?: boolean }[] = [
     { id: "ID", name: "NAME", note: "NOTE", header: true },
     { id: "1001", name: "Docklet Pro", note: "已启用" },
-    { id: "1002", name: "Analytics DB", note: nullDisplayText(), odd: true, isNull: true },
+    { id: "1002", name: "Analytics DB", note: "", odd: true, isNull: true },
   ];
   return (
     <Group>
@@ -496,7 +515,9 @@ function AppearancePreview() {
             >
               <Text class={`w-16 ${r.header ? "font-medium" : "font-mono"} text-foreground`} style={gStyle()}>{r.id}</Text>
               <Text class={`flex-1 ${r.header ? "font-medium" : ""} text-foreground`} style={gStyle()}>{r.name}</Text>
-              <Text class={`w-24 ${r.header ? "font-medium text-foreground" : r.isNull ? "text-muted-foreground italic" : "text-foreground"}`} style={gStyle()}>{r.note}</Text>
+              <Text class={`w-24 ${r.header ? "font-medium text-foreground" : r.isNull ? "text-muted-foreground italic" : "text-foreground"}`} style={gStyle()}>
+                {r.isNull ? nullDisplayText() : r.note}
+              </Text>
             </View>
           ))}
         </View>
@@ -508,18 +529,18 @@ function AppearancePreview() {
 function AppearanceSection() {
   const s = appearance;
   const isDefault = () => JSON.stringify(s()) === JSON.stringify(DEFAULT_APPEARANCE);
-  const seg = <T extends string>(label: string, a11y: string, value: T, options: { value: T; label: string }[], onChange: (v: T) => void, detail?: string, first?: boolean) => (
+  const seg = <T extends string>(label: string, a11y: string, value: () => T, options: { value: T; label: string }[], onChange: (v: T) => void, detail?: string, first?: boolean) => (
     <SettingRow label={label} detail={detail} first={first}>
-      <Segmented<T> label={a11y} value={value} options={options} onChange={onChange} />
+      <Segmented<T> label={a11y} value={value()} options={options} onChange={onChange} />
     </SettingRow>
   );
-  const sel = (label: string, value: string, items: { value: string; title: string }[], onChange: (v: string) => void, detail?: string, first?: boolean) => (
+  const sel = (label: string, value: () => string, items: { value: string; title: string }[], onChange: (v: string) => void, detail?: string, first?: boolean) => (
     <SettingRow label={label} detail={detail} first={first}>
-      <View class="w-48"><SelectField label={label} value={value} items={items} onChange={onChange} /></View>
+      <View class="w-48"><SelectField label={label} value={value()} items={items} onChange={onChange} /></View>
     </SettingRow>
   );
-  const toggle = (label: string, a11y: string, checked: boolean, onChange: (v: boolean) => void, detail?: string) => (
-    <SettingRow label={label} detail={detail}><SwitchField label={a11y} checked={checked} onChange={onChange} /></SettingRow>
+  const toggle = (label: string, a11y: string, checked: () => boolean, onChange: (v: boolean) => void, detail?: string) => (
+    <SettingRow label={label} detail={detail}><SwitchField label={a11y} checked={checked()} onChange={onChange} /></SettingRow>
   );
 
   return (
@@ -531,7 +552,7 @@ function AppearanceSection() {
 
       <GroupLabel title="主题与色彩" />
       <Group>
-        {seg<ColorMode>("配色模式", "配色模式", s().colorMode, [{ value: "system", label: "跟随系统" }, { value: "light", label: "浅色" }, { value: "dark", label: "深色" }], (colorMode) => updateAppearance({ colorMode }), "跟随系统自动切换浅色/深色，或手动固定", true)}
+        {seg<ColorMode>("配色模式", "配色模式", () => s().colorMode, [{ value: "system", label: "跟随系统" }, { value: "light", label: "浅色" }, { value: "dark", label: "深色" }], (colorMode) => updateAppearance({ colorMode }), "跟随系统自动切换浅色/深色，或手动固定", true)}
         <View class="px-4 py-3 gap-2 border-t border-border">
           <Text class="text-ui text-foreground">主题风格</Text>
           <View class="flex-row flex-wrap gap-2">
@@ -568,32 +589,32 @@ function AppearanceSection() {
             ))}
           </View>
         </SettingRow>
-        {seg<RadiusPreset>("界面圆角", "界面圆角", s().radius, [{ value: "sharp", label: "方正" }, { value: "normal", label: "标准" }, { value: "rounded", label: "圆润" }], (radius) => updateAppearance({ radius }), "按钮、输入框与弹窗卡片的圆角大小")}
-        {sel("界面字体", s().uiFont, UI_FONT_OPTIONS, (uiFont) => updateAppearance({ uiFont }), "侧边栏、菜单与按钮使用的正文无衬线字体")}
+        {seg<RadiusPreset>("界面圆角", "界面圆角", () => s().radius, [{ value: "sharp", label: "方正" }, { value: "normal", label: "标准" }, { value: "rounded", label: "圆润" }], (radius) => updateAppearance({ radius }), "按钮、输入框与弹窗卡片的圆角大小")}
+        {sel("界面字体", () => s().uiFont, UI_FONT_OPTIONS, (uiFont) => updateAppearance({ uiFont }), "侧边栏、菜单与按钮使用的正文无衬线字体")}
       </Group>
 
       <GroupLabel title="SQL 编辑器" />
       <Group>
-        {sel("编辑器字体", s().editorFont, EDITOR_FONT_OPTIONS, (editorFont) => updateAppearance({ editorFont }), "SQL 编辑器、DDL 与代码片段使用的等宽字体", true)}
+        {sel("编辑器字体", () => s().editorFont, EDITOR_FONT_OPTIONS, (editorFont) => updateAppearance({ editorFont }), "SQL 编辑器、DDL 与代码片段使用的等宽字体", true)}
         <SettingRow label="编辑器字号" detail="默认 13 px，实时生效">
           <SizeStepper label="编辑器字号" value={s().editorFontSize} min={11} max={20} onChange={(editorFontSize) => updateAppearance({ editorFontSize })} />
         </SettingRow>
-        {seg<EditorLineHeight>("行高间距", "编辑器行高", s().editorLineHeight, [{ value: "compact", label: "紧凑" }, { value: "normal", label: "标准" }, { value: "relaxed", label: "宽松" }], (editorLineHeight) => updateAppearance({ editorLineHeight }))}
-        {seg<string>("制表符缩进", "制表符缩进", String(s().editorTabSize), [{ value: "2", label: "2 空格" }, { value: "4", label: "4 空格" }], (v) => updateAppearance({ editorTabSize: v === "4" ? 4 : 2 }))}
-        {toggle("显示行号", "编辑器显示行号", s().editorLineNumbers, (editorLineNumbers) => updateAppearance({ editorLineNumbers }))}
-        {toggle("高亮当前行", "编辑器高亮当前行", s().editorActiveLine, (editorActiveLine) => updateAppearance({ editorActiveLine }))}
-        {toggle("自动换行", "编辑器自动换行", s().editorSoftWrap, (editorSoftWrap) => updateAppearance({ editorSoftWrap }), "长 SQL 超出编辑器宽度时自动折行显示")}
+        {seg<EditorLineHeight>("行高间距", "编辑器行高", () => s().editorLineHeight, [{ value: "compact", label: "紧凑" }, { value: "normal", label: "标准" }, { value: "relaxed", label: "宽松" }], (editorLineHeight) => updateAppearance({ editorLineHeight }))}
+        {seg<string>("制表符缩进", "制表符缩进", () => String(s().editorTabSize), [{ value: "2", label: "2 空格" }, { value: "4", label: "4 空格" }], (v) => updateAppearance({ editorTabSize: v === "4" ? 4 : 2 }))}
+        {toggle("显示行号", "编辑器显示行号", () => s().editorLineNumbers, (editorLineNumbers) => updateAppearance({ editorLineNumbers }))}
+        {toggle("高亮当前行", "编辑器高亮当前行", () => s().editorActiveLine, (editorActiveLine) => updateAppearance({ editorActiveLine }))}
+        {toggle("自动换行", "编辑器自动换行", () => s().editorSoftWrap, (editorSoftWrap) => updateAppearance({ editorSoftWrap }), "长 SQL 超出编辑器宽度时自动折行显示")}
       </Group>
 
       <GroupLabel title="数据表格" />
       <Group>
-        {sel("表格字体", s().gridFont, GRID_FONT_OPTIONS, (gridFont) => updateAppearance({ gridFont }), "表数据与查询结果网格使用的字体", true)}
+        {sel("表格字体", () => s().gridFont, GRID_FONT_OPTIONS, (gridFont) => updateAppearance({ gridFont }), "表数据与查询结果网格使用的字体", true)}
         <SettingRow label="表格字号" detail="默认 13 px，同步调整行高">
           <SizeStepper label="表格字号" value={s().gridFontSize} min={11} max={18} onChange={(gridFontSize) => updateAppearance({ gridFontSize })} />
         </SettingRow>
-        {seg<GridDensity>("行高密度", "表格行高密度", s().gridDensity, [{ value: "compact", label: "紧凑" }, { value: "comfortable", label: "标准" }, { value: "spacious", label: "宽松" }], (gridDensity) => updateAppearance({ gridDensity }), "紧凑适合浏览大量数据，宽松更易阅读")}
-        {toggle("斑马纹交替行", "表格斑马纹", s().gridStripe, (gridStripe) => updateAppearance({ gridStripe }), "隔行显示浅色底纹，便于横向对齐长记录")}
-        {seg<NullDisplay>("NULL 值显示", "NULL 值显示", s().nullDisplay, [{ value: "NULL", label: "NULL" }, { value: "(null)", label: "(null)" }, { value: "∅", label: "∅" }], (nullDisplay) => updateAppearance({ nullDisplay }), "单元格为空值时的占位文案")}
+        {seg<GridDensity>("行高密度", "表格行高密度", () => s().gridDensity, [{ value: "compact", label: "紧凑" }, { value: "comfortable", label: "标准" }, { value: "spacious", label: "宽松" }], (gridDensity) => updateAppearance({ gridDensity }), "紧凑适合浏览大量数据，宽松更易阅读")}
+        {toggle("斑马纹交替行", "表格斑马纹", () => s().gridStripe, (gridStripe) => updateAppearance({ gridStripe }), "隔行显示浅色底纹，便于横向对齐长记录")}
+        {seg<NullDisplay>("NULL 值显示", "NULL 值显示", () => s().nullDisplay, [{ value: "NULL", label: "NULL" }, { value: "(null)", label: "(null)" }, { value: "∅", label: "∅" }], (nullDisplay) => updateAppearance({ nullDisplay }), "单元格为空值时的占位文案")}
       </Group>
     </View>
   );
@@ -603,25 +624,24 @@ const formatBytes = sizeText;
 
 function UpdateSection() {
   const currentVersion = appInfo().version ?? "0.3.4";
-  const checking = signal(false);
-  const result = signal<AppUpdateCheck | null>(null);
-  const checkError = signal<string | null>(null);
-  const downloading = signal(false);
-  const progress = signal<AppUpdateProgress>({ active: false, received: 0, total: 0 });
-  const downloaded = signal<DownloadedAppUpdate | null>(null);
-  const installing = signal(false);
-  const dlError = signal<string | null>(null);
+  const checking = updateChecking;
+  const result = updateResult;
+  const checkError = updateCheckError;
+  const downloading = updateDownloading;
+  const progress = updateProgress;
+  const downloaded = updateDownloaded;
+  const installing = updateInstalling;
+  const dlError = updateDlError;
 
-  let poll: ReturnType<typeof setInterval> | null = null;
-  const stopPoll = () => {
-    if (poll) {
-      clearInterval(poll);
-      poll = null;
-    }
-  };
-  cleanup(stopPoll);
+  effect(() => {
+    if (!downloading()) return;
+    progress.set(updater.progress());
+    const timer = setInterval(() => progress.set(updater.progress()), 200);
+    return () => clearInterval(timer);
+  });
 
   async function checkNow() {
+    if (checking()) return;
     checking.set(true);
     checkError.set(null);
     dlError.set(null);
@@ -638,13 +658,11 @@ function UpdateSection() {
 
   async function downloadNow() {
     const info = result();
-    if (!info?.downloadUrl || !info.assetName) return;
+    if (!info?.downloadUrl || !info.assetName || downloading()) return;
     downloading.set(true);
     dlError.set(null);
     downloaded.set(null);
     progress.set({ active: true, received: 0, total: info.assetSize ?? 0 });
-    stopPoll();
-    poll = setInterval(() => progress.set(updater.progress()), 200);
     try {
       const saved = await updater.download(info.downloadUrl, info.assetName, info.sha256 ?? "");
       downloaded.set(saved);
@@ -652,7 +670,6 @@ function UpdateSection() {
     } catch (error) {
       dlError.set(errorText(error));
     } finally {
-      stopPoll();
       downloading.set(false);
     }
   }
@@ -664,16 +681,9 @@ function UpdateSection() {
     dlError.set(null);
     try {
       const willQuit = item.installMode === "replace_and_relaunch" || item.installMode === "quit_and_install";
-      if (willQuit) {
-        await saveWorkspaceNow();
-        if (!(await saveFilesAsking())) {
-          installing.set(false);
-          return;
-        }
-        if (!(await endTransactionAsking(connections().map((c) => c.id), "退出并升级"))) {
-          installing.set(false);
-          return;
-        }
+      if (willQuit && !(await confirmSafeQuit("退出并升级"))) {
+        installing.set(false);
+        return;
       }
       const outcome = await updater.install(item.path);
       if (outcome?.mode === "restarting") {
@@ -929,10 +939,10 @@ function classifyExtension(id: string, installed: ExtensionInfo | null): ExtCate
 
 function ExtensionsSection() {
   const catalogList = signal<ExtCatalogEntry[] | null>(null);
-  const busy = signal<string | null>(null);
-  const updatingAll = signal<string | null>(null);
+  const busy = extBusy;
+  const updatingAll = extUpdatingAll;
   const localPath = signal("");
-  const err = signal<string | null>(null);
+  const err = extErr;
   const query = signal("");
   const statusFilter = signal<ExtFilterStatus>("all");
   const categoryFilter = signal<"all" | ExtCategory>("all");
@@ -1142,7 +1152,7 @@ function ExtensionsSection() {
     if (!list.length || busy() !== null || updatingAll()) return;
     err.set(null);
     let ok = 0;
-    let failed = 0;
+    const failures: string[] = [];
     try {
       for (let i = 0; i < list.length; i++) {
         const entry = list[i].catalog!;
@@ -1152,12 +1162,12 @@ function ExtensionsSection() {
           setInstalledExtensions(await nativeExtensions.installFromCatalog(entry.id));
           ok++;
         } catch (e) {
-          failed++;
-          err.set(errorText(e));
+          failures.push(`${entry.name}：${errorText(e)}`);
         }
       }
+      if (failures.length) err.set(`部分扩展更新失败：${failures.join("；")}`);
       if (statusFilter() === "updates" && counts().updates === 0) statusFilter.set("all");
-      status.set(failed === 0 ? `已全部更新 ${ok} 个扩展` : `已更新 ${ok} 个扩展，${failed} 个失败`);
+      status.set(failures.length === 0 ? `已全部更新 ${ok} 个扩展` : `已更新 ${ok} 个扩展，${failures.length} 个失败`);
     } finally {
       busy.set(null);
       updatingAll.set(null);

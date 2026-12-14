@@ -470,7 +470,7 @@ test("D1+D2+D4: SQL editor find & replace, pinned vs current Result Diff, and Ch
   await app.press("可视化图表");
   expect(app.accessibility("total 按 dept 分布")).not.toBeNull();
   expect(app.texts()).toContain("柱状图 · 共 2 行");
-  expect(app.texts()).toContain("导出 PNG (2x)…");
+  expect(app.texts()).toContain("导出高清 PNG");
 });
 
 test("E2: ExtensionView tableRows hook reads source & target rows read-only for data-diff extension", async () => {

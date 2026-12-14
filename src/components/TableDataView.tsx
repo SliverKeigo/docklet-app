@@ -17,13 +17,14 @@ import {
   type TableQuery,
   validateFilter,
 } from "../sql/select";
+import { qualifyTable } from "../sql/ddl";
 import { type DataEdits, editCount, editStatements, isBinary, keyId, type Typed, validateTyped, valueText } from "../sql/edits";
 import { copyText, saveDataEdits } from "../state/commands";
 import { EXPORT_FORMATS, exportTableRows } from "../state/exporting";
 import { cellFilter, cellText } from "../state/gridText";
 import { cachedDetails, ensureDetails, errorText } from "../state/live";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
-import { activeTabId, connectionKindOf, exportDialog, importDialog, isReadOnlyConnection, openTableFiltered, setDataEdits, setFilterDraft, setTableQuery, status, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
+import { activeTabId, connectionKindOf, exportDialog, hasOpenModal, importDialog, isReadOnlyConnection, openTableFiltered, setDataEdits, setFilterDraft, setTableQuery, status, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
 import { fetchLiveCount, fetchLivePage, getCachedPage, prefetchLivePage, setCachedPage, type TablePage } from "../state/tableData";
 import { CheckField, SelectField, TextField } from "../ui/form";
 import { Button, IconButton } from "../ui/Button";
@@ -161,7 +162,7 @@ export function TableDataView(props: { tabId: string }) {
                 const current = live();
                 if (!current.error) {
                   const updated = { ...current.page, total };
-                  setCachedPage(key, updated);
+                  if (ticket === latest) setCachedPage(key, updated);
                   live.set({ ...current, page: updated });
                   schedulePrefetch(updated, total);
                 }
@@ -390,8 +391,13 @@ export function TableDataView(props: { tabId: string }) {
   };
 
   // The page's visible rows only: what is selected and copied is what is shown.
+  // Attach real `primaryKey` flags from column metadata and quote `schema.table` so Copy as INSERT/UPDATE is always valid & safe.
+  const copyColumns = computed(() => {
+    const pkSet = new Set(columns().filter((c) => c.primaryKey).map((c) => c.name));
+    return visiblePageCols().map((c) => (pkSet.has(c.name) ? { ...c, primaryKey: true } : c));
+  });
   const cells = gridSelection(
-    () => ({ columns: visiblePageCols(), rows: visiblePageRows(), table: `${object().schema}.${object().name}`, dialect: dialect() }),
+    () => ({ columns: copyColumns(), rows: visiblePageRows(), table: qualifyTable(object().schema, object().name, dialect()), dialect: dialect() }),
     ROW_NUMBER,
     isActiveData,
   );
@@ -495,7 +501,7 @@ export function TableDataView(props: { tabId: string }) {
 
   // Keyboard ergonomics inside an active table data tab: ⌘R refreshes, ⌥←/⌥→ flips pages, ⌘I toggles Row Inspector, F2 quick-edits.
   effect(() => {
-    if (!isActiveData()) return;
+    if (!isActiveData() || hasOpenModal()) return;
     return keymap.bind(
       {
         "mod+r": () => {
@@ -508,7 +514,7 @@ export function TableDataView(props: { tabId: string }) {
           if (pages() != null ? query().page + 1 < pages()! : page().hasMore) update({ page: query().page + 1 });
         },
         "mod+i": () => {
-          toggleInspector();
+          if (page().rows.length > 0) toggleInspector();
         },
         f2: () => {
           if (!viewed() && !rowForm()) openQuickEdit();
@@ -516,6 +522,9 @@ export function TableDataView(props: { tabId: string }) {
       },
       { when: "always" },
     );
+  });
+  effect(() => {
+    if (!isActiveData() && quickEdit()) quickEdit.set(null);
   });
   effect(() => {
     if (!preview()) return;
@@ -965,6 +974,7 @@ export function TableDataView(props: { tabId: string }) {
       ) : null}
       {quickEdit() && canEditCoords(quickEdit()!.row, quickEdit()!.index) ? (
         <QuickEditBar
+          active={isActiveData}
           rowNumber={page().offset + quickEdit()!.row + 1}
           column={page().columns[quickEdit()!.index]}
           info={columnInfo(page().columns[quickEdit()!.index].name)!}
@@ -1226,6 +1236,7 @@ export function TableDataView(props: { tabId: string }) {
 
 /** Single-line inline Quick Edit Bar (F2) for rapid cell editing without opening a modal. */
 function QuickEditBar(props: {
+  active: () => boolean;
   rowNumber: number;
   column: QueryColumn;
   info: ColumnInfo;
@@ -1255,14 +1266,17 @@ function QuickEditBar(props: {
     props.onCommit(typed(), move);
   }
 
-  keymap.bind(
-    {
-      escape: props.onCancel,
-      tab: () => confirm(1),
-      "shift+tab": () => confirm(-1),
-    },
-    { when: "always" },
-  );
+  effect(() => {
+    if (!props.active() || hasOpenModal()) return;
+    return keymap.bind(
+      {
+        escape: props.onCancel,
+        tab: () => confirm(1),
+        "shift+tab": () => confirm(-1),
+      },
+      { when: "always" },
+    );
+  });
 
   return (
     <View class="border-b border-signal/35 bg-signal/6 px-2.5 py-1.5 gap-1">

@@ -16,17 +16,17 @@ import { StatusBar } from "../components/StatusBar";
 import { formatActiveSql, SqlEditor, toggleActiveSqlComment } from "../components/SqlEditor";
 import { QueryBar } from "../components/QueryBar";
 import { TableDesigner } from "../components/TableDesigner";
-import { closeActiveTab, endActiveTransaction, endTransactionAsking, cycleTab, stopActiveQuery, goToTab, newQuery, openNewConnection, openSelectedStructure, runActiveQuery, runActiveScript, toggleResults } from "../state/commands";
-import { openSqlFile, saveFilesAsking, saveSqlFile } from "../state/sqlFiles";
+import { closeActiveTab, confirmSafeQuit, endActiveTransaction, cycleTab, stopActiveQuery, goToTab, newQuery, openNewConnection, openSelectedStructure, runActiveQuery, runActiveScript, toggleResults } from "../state/commands";
+import { openSqlFile, saveSqlFile } from "../state/sqlFiles";
 import { handleDroppedFiles } from "../state/fileDrop";
 import { HistoryDialog } from "../components/HistoryDialog";
 import { ExportDialog } from "../components/ExportDialog";
 import { ImportDialog } from "../components/ImportDialog";
+import { errorText } from "../state/live";
 import { native } from "../state/native";
 import { extensionDialog, loadInstalledExtensions } from "../state/extensions";
 import { loadAppearance } from "../state/appearance";
-import { saveWorkspaceNow } from "../state/session";
-import { activeTab, connections, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, loadSavedConnections, passwordPrompt, quickOpen, historyOpen, exportDialog, importDialog, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, sqlParamsPrompt, tabs, activeTabId } from "../state/store";
+import { activeTab, activeTabId, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, hasOpenModal, historyOpen, exportDialog, importDialog, loadSavedConnections, passwordPrompt, quickOpen, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, sqlParamsPrompt, tabs } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
 import { Toast } from "../ui/Toast";
 import { SettingsDialog } from "../components/SettingsDialog";
@@ -89,9 +89,10 @@ function healthText(): string {
   try {
     const health = native.health();
     const drivers = health.drivers.length ? health.drivers.join(", ") : "无";
-    return `Native ${health.status} · driver-api ${health.driverApiVersion} · 驱动 ${drivers}`;
+    const state = health.status === "ok" ? "本地引擎就绪" : `本地引擎状态：${health.status}`;
+    return `${state} · 协议 ${health.driverApiVersion} · 已加载驱动：${drivers}`;
   } catch (error) {
-    return `本地数据库引擎不可用：${String(error)}`;
+    return `本地数据库引擎不可用：${errorText(error)}`;
   }
 }
 
@@ -101,30 +102,10 @@ export function MainScreen() {
   void loadSavedConnections();
   void loadAppearance();
   void loadInstalledExtensions();
-  // Quitting with changes not committed asks first, as disconnecting does.
+  // Quitting with unsaved table edits, running queries, dirty SQL files, or open transactions asks first.
   Application.on("quitRequest", async () => {
-    await saveWorkspaceNow();
-    if ((await saveFilesAsking()) && (await endTransactionAsking(connections().map((c) => c.id), "退出"))) Application.quit();
+    if (await confirmSafeQuit("退出")) Application.quit();
   });
-
-  const hasOpenModal = computed(
-    () =>
-      !!(
-        connectionDialog() ||
-        quickOpen() ||
-        globalSearchDialog() ||
-        historyOpen() ||
-        snippetsOpen() ||
-        createTableDialog() ||
-        extensionDialog() ||
-        exportDialog() ||
-        importDialog() ||
-        settingsOpen() ||
-        schemaPicker() ||
-        passwordPrompt() ||
-        sqlParamsPrompt()
-      ),
-  );
 
   // Bound while no modal dialog is open. `always`: ⌘↵ must work while the SQL
   // editor has the focus, which is where it is pressed.
@@ -217,7 +198,7 @@ export function MainScreen() {
               const t = untracked(tabs).find((x) => x.id === id);
               return t?.routine ? (
                 <View class={activeTabId() === id ? "flex-1" : "hidden"}>
-                  <ObjectSourceView connectionId={t.connectionId} routine={t.routine} />
+                  <ObjectSourceView connectionId={tabs().find((x) => x.id === id)?.connectionId ?? null} routine={t.routine} />
                 </View>
               ) : null;
             })}

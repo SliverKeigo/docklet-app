@@ -77,10 +77,11 @@ const BADGE: Record<BadgeTone, [string, string]> = {
 
 /** A short state or classification: 表, 视图, 未提交 3 处. */
 export function Badge(props: { label: string; tone?: BadgeTone; mono?: boolean }) {
-  const [frame, text] = BADGE[props.tone ?? "neutral"];
+  const frame = () => BADGE[props.tone ?? "neutral"][0];
+  const text = () => BADGE[props.tone ?? "neutral"][1];
   return (
-    <View class={`self-center px-1.5 h-[18px] justify-center rounded ${frame}`}>
-      <Text class={`text-ui-xs font-medium ${text} ${props.mono ? "font-mono" : ""}`}>{props.label}</Text>
+    <View class={`self-center px-1.5 h-[18px] justify-center rounded ${frame()}`}>
+      <Text class={`text-ui-xs font-medium ${text()} ${props.mono ? "font-mono" : ""}`}>{props.label}</Text>
     </View>
   );
 }
@@ -95,18 +96,25 @@ const NOTICE: Record<BadgeTone, [string, string]> = {
 
 /** A message inside a panel: a test's result, a warning, an error to read before going on. */
 export function Notice(props: { tone?: BadgeTone; text: string; mono?: boolean }) {
-  const [frame, text] = NOTICE[props.tone ?? "neutral"];
+  const frame = () => NOTICE[props.tone ?? "neutral"][0];
+  const text = () => NOTICE[props.tone ?? "neutral"][1];
   return (
-    <View class={`px-3 py-2 rounded-(--radius) border ${frame}`}>
-      <Text class={`text-ui-sm ${text} ${props.mono ? "font-mono" : ""}`}>{props.text}</Text>
+    <View class={`px-3 py-2 rounded-(--radius) border ${frame()}`}>
+      <Text class={`text-ui-sm ${text()} ${props.mono ? "font-mono" : ""}`}>{props.text}</Text>
     </View>
   );
 }
 
+const DOT_COLOR: Record<"success" | "warning" | "danger" | "neutral", string> = {
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-destructive",
+  neutral: "bg-muted-foreground/40",
+};
+
 /** A small round state light: connected, connecting, failed. */
 export function Dot(props: { tone: "success" | "warning" | "danger" | "neutral" }) {
-  const color = { success: "bg-success", warning: "bg-warning", danger: "bg-destructive", neutral: "bg-muted-foreground/40" }[props.tone];
-  return <View class={`w-1.5 h-1.5 rounded-full ${color}`} />;
+  return <View class={`w-1.5 h-1.5 rounded-full ${DOT_COLOR[props.tone]}`} />;
 }
 
 /** What shows where content will be: what is missing and what to do next. */

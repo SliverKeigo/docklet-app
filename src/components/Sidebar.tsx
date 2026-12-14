@@ -119,14 +119,14 @@ function RowMenu(props: { entry: TreeEntry }) {
   const label = entry.label.replace(/ \(\d+\)$/, "");
 
   if (entry.depth === 0 && connectionId) {
-    const open = sessions()[connectionId]?.state === "open";
-    const connExt = open ? extensionCommandsFor("connection") : [];
+    const open = () => sessions()[connectionId]?.state === "open";
+    const connExt = () => (open() ? extensionCommandsFor("connection") : []);
     return (
       <>
-        {open ? (
+        {open() ? (
           <>
             <Item label="在此连接中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId })} />
-            {connExt.map(({ extension, command }) => (
+            {connExt().map(({ extension, command }) => (
               <Item
                 label={command.label}
                 onSelect={() => openExtension({ extension, command, connectionId })}
@@ -150,8 +150,8 @@ function RowMenu(props: { entry: TreeEntry }) {
   }
   if (object) {
     const qualified = `${object.schema}.${object.name}`;
-    const tableExt = !object.view && connectionId ? extensionCommandsFor("table") : [];
-    const pinned = isPinnedTable(connectionId, object.schema, object.name);
+    const tableExt = () => (!object.view && connectionId ? extensionCommandsFor("table") : []);
+    const pinned = () => isPinnedTable(connectionId, object.schema, object.name);
     return (
       <>
         <Item label={object.view ? "打开视图" : "打开表"} onSelect={() => openTable(entry.id, "data")} />
@@ -178,7 +178,7 @@ function RowMenu(props: { entry: TreeEntry }) {
         </Submenu>
         {connectionId ? (
           <Item
-            label={pinned ? "取消置顶收藏" : "置顶收藏"}
+            label={pinned() ? "取消置顶收藏" : "置顶收藏"}
             onSelect={() => void togglePinTable({ connectionId, schema: object.schema, name: object.name, view: object.view })}
           />
         ) : null}
@@ -189,7 +189,7 @@ function RowMenu(props: { entry: TreeEntry }) {
         {!object.view && connectionId ? (
           <>
             <Separator />
-            {tableExt.map(({ extension, command }) => (
+            {tableExt().map(({ extension, command }) => (
               <Item
                 label={command.label}
                 onSelect={() => openExtension({ extension, command, connectionId, schema: object.schema, table: object.name })}
@@ -217,12 +217,12 @@ function RowMenu(props: { entry: TreeEntry }) {
   }
   const schema = schemaOfNode(entry.id);
   const tablesOf = schemaOfTablesNode(entry.id);
-  const schemaExt = connectionId ? extensionCommandsFor("schema") : [];
+  const schemaExt = () => (connectionId ? extensionCommandsFor("schema") : []);
   if (tablesOf && connectionId) {
     return (
       <>
         <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema: tablesOf })} />
-        {schemaExt.map(({ extension, command }) => (
+        {schemaExt().map(({ extension, command }) => (
           <Item
             label={command.label}
             onSelect={() => openExtension({ extension, command, connectionId, schema: tablesOf })}
@@ -240,7 +240,7 @@ function RowMenu(props: { entry: TreeEntry }) {
         <>
           <Item label="新建表…" onSelect={() => createTableDialog.set({ connectionId, schema })} />
           <Item label="在此模式中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId, schema })} />
-          {schemaExt.map(({ extension, command }) => (
+          {schemaExt().map(({ extension, command }) => (
             <Item
               label={command.label}
               onSelect={() => openExtension({ extension, command, connectionId, schema })}

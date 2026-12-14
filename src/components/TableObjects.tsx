@@ -2,7 +2,7 @@
 // foreign keys both ways, triggers, the table's information (comment,
 // statistics, rename, truncate, drop) and its DDL as the database has it.
 // Every change runs at once, after a confirmation that shows its SQL.
-import { computed, Scroll, signal, Text, View, type JSX } from "nsh";
+import { computed, effect, Scroll, signal, Text, View, type JSX } from "nsh";
 import { DataTable, type DataTableContextMenu } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { createTableSql, storedName } from "../sql/ddl";
@@ -23,8 +23,8 @@ import {
   triggerEnabledSql,
   truncateTableSql,
 } from "../sql/objects";
-import { copyText, runTableStatements } from "../state/commands";
-import { ensureDdl, ensureDetails, tableDdlCache, tableDetailsCache, type Loaded } from "../state/live";
+import { connect, copyText, runTableStatements } from "../state/commands";
+import { ensureDdl, ensureDetails, sessions, tableDdlCache, tableDetailsCache, type Loaded } from "../state/live";
 import { activeTab, connectionKindOf, newQueryTab, openTableOf, tableColumns } from "../state/store";
 import type { ConstraintInfo, IndexInfo, TableDetails } from "../types/database";
 import { Button, IconButton } from "../ui/Button";
@@ -49,8 +49,21 @@ function details(): Loaded<TableDetails> | null {
 
 /** `render` with the details once read, else why there are none yet. */
 function withDetails(render: (details: TableDetails) => JSX.Element): JSX.Element {
+  const t = tab();
+  const cid = t.connectionId;
+  if (!cid || sessions()[cid]?.state !== "open") {
+    return (
+      <Empty icon="database" title="数据库连接已断开" detail="重新连接后即可查看索引、约束与统计信息">
+        {cid ? <Button label="重新连接" variant="primary" size="sm" onPress={() => void connect(cid)} /> : null}
+      </Empty>
+    );
+  }
   const loaded = details();
-  if (!loaded || loaded.state === "loading") return <Empty title="正在读取…" />;
+  if (!loaded) {
+    if (t.object) void ensureDetails(cid, t.object.schema, t.object.name);
+    return <Empty title="正在读取…" />;
+  }
+  if (loaded.state === "loading") return <Empty title="正在读取…" />;
   if (loaded.state === "error")
     return (
       <Empty icon="close" tone="destructive" title="读取失败" detail={loaded.message}>
@@ -200,8 +213,9 @@ export function IndexesPane() {
 function constraintMenu(c: ConstraintInfo): MenuItem[] {
   const { schema, name: table } = object();
   const dialect = connectionKindOf(tab().connectionId);
+  const canToggle = dialect === "oracle" || (dialect === "mssql" && (c.kind === "check" || c.kind === "foreignKey"));
   return [
-    ...(dialect === "oracle" || dialect === "mssql"
+    ...(canToggle
       ? [{ label: c.enabled ? "停用约束" : "启用约束", onSelect: () => void run([constraintEnabledSql(schema, table, c.name, !c.enabled, dialect)], `约束 ${c.name} 已${c.enabled ? "停用" : "启用"}`) }]
       : []),
     ...(dialect !== "sqlite"
@@ -228,13 +242,13 @@ export function ConstraintsPane() {
       <View class="flex-1">
         <Toolbar hint={dialect === "sqlite" ? "SQLite 修改约束需通过重建表完成" : "外键在「外键」里管理 · 右键查看更多操作"}>
           {dialect !== "sqlite" ? <Button label="新建约束" icon="plus" variant="ghost" size="sm" onPress={() => creating.set(true)} /> : null}
-          {dialect === "oracle" ? (
+          {dialect === "oracle" || dialect === "mssql" ? (
             <Button
               label={current() && !current()!.enabled ? "启用" : "停用"}
               accessibilityLabel={current() && !current()!.enabled ? "启用约束" : "停用约束"}
               variant="ghost"
               size="sm"
-              disabled={!current()}
+              disabled={!current() || (dialect === "mssql" && current()!.kind !== "check")}
               onPress={() => {
                 const c = current()!;
                 void run([constraintEnabledSql(object().schema, object().name, c.name, !c.enabled, dialect)], `约束 ${c.name} 已${c.enabled ? "停用" : "启用"}`);
@@ -530,16 +544,23 @@ export function InfoPane() {
 // --- DDL ---
 
 export function DdlPane(props: { pending: string[] }) {
-  const t = tab();
-  const dialect = connectionKindOf(t.connectionId);
-  if (t.connectionId) void ensureDdl(t.connectionId, object().schema, object().name);
+  const isConnected = computed(() => {
+    const cid = tab().connectionId;
+    return !!cid && sessions()[cid]?.state === "open";
+  });
+  effect(() => {
+    const t = tab();
+    if (t.connectionId && isConnected() && t.object) void ensureDdl(t.connectionId, t.object.schema, t.object.name);
+  });
   const loaded = computed(() => tableDdlCache()[keyOf()] ?? null);
+  const dialect = () => connectionKindOf(tab().connectionId);
   const text = computed(() => {
     const state = loaded();
     let base: string;
-    if (!state || state.state === "loading") base = "-- 正在从数据库读取 DDL…";
+    if (!isConnected()) base = "-- 数据库连接已断开，请重新连接后查看最新 DDL";
+    else if (!state || state.state === "loading") base = "-- 正在从数据库读取 DDL…";
     else if (state.state === "error")
-      base = `-- 读取 DDL 失败：${state.message}\n-- 下面根据列信息生成，不含约束名、索引和存储参数\n${createTableSql(object().schema, object().name, tableColumns(tab()), dialect)}`;
+      base = `-- 读取 DDL 失败：${state.message}\n-- 下面根据列信息生成，不含约束名、索引和存储参数\n${createTableSql(object().schema, object().name, tableColumns(tab()), dialect())}`;
     else base = state.value;
     return props.pending.length ? `${base}\n\n-- 尚未执行的修改\n${props.pending.join("\n")}` : base;
   });
@@ -549,12 +570,13 @@ export function DdlPane(props: { pending: string[] }) {
         <Button label="复制" icon="copy" variant="ghost" size="sm" onPress={() => void copyText(text(), " DDL")} />
         <Button label="在查询中打开" icon="query" variant="ghost" size="sm" onPress={() => newQueryTab(text(), `${object().name} DDL`, tab().connectionId)} />
         <View class="flex-1" />
-        {loaded()?.state === "ready" && dialect === "oracle" ? <Badge label="DBMS_METADATA" /> : null}
+        {loaded()?.state === "ready" && dialect() === "oracle" ? <Badge label="DBMS_METADATA" /> : null}
         <IconButton
           label="重新读取 DDL"
           icon="refresh"
           size="sm"
-          onPress={() => tab().connectionId && void ensureDdl(tab().connectionId!, object().schema, object().name, true)}
+          disabled={!isConnected()}
+          onPress={() => tab().connectionId && isConnected() && void ensureDdl(tab().connectionId!, object().schema, object().name, true)}
         />
       </View>
       {loaded()?.state === "error" ? (

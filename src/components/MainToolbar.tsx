@@ -148,13 +148,14 @@ export function MainToolbar() {
         <IconButton icon="history" label="查询历史" keys={SHORTCUTS.history} onPress={() => historyOpen.set(true)} />
         <Button icon="file-code" label="常用片段" accessibilityLabel="SQL 常用片段" variant="ghost" size="sm" keys={SHORTCUTS.snippets} hint="管理并复用收藏的 SQL 片段" onPress={() => snippetsOpen.set(true)} />
         <Transaction />
-        <View class="flex-1" />
+        <View class="flex-1 min-w-0" />
         <Button
           icon="search"
           label="全局搜索"
           accessibilityLabel="全局搜索（字段 / 注释 / 数据）"
           variant="ghost"
           size="sm"
+          class="shrink-0"
           keys={SHORTCUTS.globalSearch}
           hint="跨表搜索字段名、注释、索引、约束或表数据"
           onPress={() => globalSearchDialog.set({})}
@@ -163,7 +164,7 @@ export function MainToolbar() {
         <BaseButton
           accessibilityLabel="快速打开"
           tooltip={<Hint text="快速切换表、视图、标签或执行命令" keys={SHORTCUTS.quickOpen} />}
-          class="flex-row items-center gap-2 flex-1 max-w-60 min-w-20 h-7 px-2.5 mr-1 rounded-(--radius) bg-background border border-border/90 hover:border-input transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
+          class="flex-row items-center gap-1.5 flex-1 max-w-56 min-w-12 h-7 px-2 mr-1 rounded-(--radius) bg-background border border-border/90 hover:border-input transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
           onPress={() => quickOpen.set(true)}
         >
           <Icon name="search" size={13} tone="muted-foreground" />
@@ -173,9 +174,10 @@ export function MainToolbar() {
         <IconButton
           icon={colorScheme() === "dark" ? "sun" : "moon"}
           label={colorScheme() === "dark" ? "切换到浅色" : "切换到深色"}
+          class="shrink-0"
           onPress={() => updateAppearance({ colorMode: colorScheme() === "dark" ? "light" : "dark" })}
         />
-        <IconButton icon="settings" label="设置" keys={SHORTCUTS.settings} onPress={() => settingsOpen.set(true)} />
+        <IconButton icon="settings" label="设置" class="shrink-0" keys={SHORTCUTS.settings} onPress={() => settingsOpen.set(true)} />
       </View>
     </TitleBar>
   );

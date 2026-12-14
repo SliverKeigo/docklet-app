@@ -7,7 +7,7 @@ import { copyText, goToPage, setResultPageSize, stopActiveQuery, toggleResults }
 import { sourceTable } from "../state/copyFormats";
 import { pageable } from "../sql/paging";
 import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
-import { activeQuerySql, activeTab, connectionKindOf, openExtension, pinQueryResult, queryTab, resultCollapsed, resultPageSize, resultPane, status, unpinQueryResult } from "../state/store";
+import { activeQuerySql, activeTab, connectionKindOf, hasOpenModal, openExtension, pinQueryResult, queryTab, resultCollapsed, resultPageSize, resultPane, status, unpinQueryResult } from "../state/store";
 import { extensionCommandsFor } from "../state/extensions";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
 import { filterResultIndices, sortResultIndices } from "../state/resultFilter";
@@ -42,7 +42,7 @@ export function formatValue(value: Value, nullLabel = nullDisplayText()): string
 
 type Pane = "result" | "message";
 
-const NUMERIC_TYPE = /^(NUMBER|INTEGER|INT|SMALLINT|BIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC|BINARY_FLOAT|BINARY_DOUBLE)\b/i;
+const NUMERIC_TYPE = /^(NUMBER|INTEGER|INT|TINYINT|SMALLINT|MEDIUMINT|BIGINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC|MONEY|SMALLMONEY|BINARY_FLOAT|BINARY_DOUBLE)\b/i;
 
 /** Numbers line up on the right, as in a spreadsheet. */
 export function isNumericColumn(dataType: string, rows: Value[][], index: number): boolean {
@@ -115,6 +115,10 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   // range events, and one fetch serves all those inside its window.
   let inView = { start: 0, end: 0 };
   let fetching: { start: number; end: number } | null = null;
+  let disposed = false;
+  cleanup(() => {
+    disposed = true;
+  });
   async function showRows(range: { start: number; end: number }) {
     inView = range;
     const window = loaded();
@@ -125,10 +129,12 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     fetching = wanted;
     try {
       const fetched = await native.fetchRows(initialResult.queryId, wanted.start, wanted.end);
+      if (disposed) return;
       if (fetching === wanted) fetching = null;
       // Taken unless the view moved past it meanwhile; then a fetch for there is under way.
       if (covers(wanted, inView) || !fetching) loaded.set({ start: wanted.start, rows: fetched });
     } catch (error) {
+      if (disposed) return;
       if (fetching === wanted) fetching = null;
       status.set(errorText(error));
     }
@@ -291,7 +297,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     grid?.scrollToRow(nextRow);
   }
   effect(() => {
-    if (!isActiveResult()) return;
+    if (!isActiveResult() || hasOpenModal()) return;
     return keymap.bind(
       {
         "mod+i": () => {
@@ -707,11 +713,28 @@ function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResu
   const keyChoice = signal<string>(initialKey ?? "__row__");
   const onlyDiffs = signal(true);
 
+  const partialNotice = computed(() => {
+    const b = props.baseline.result;
+    const c = props.current;
+    const bPartial = b.totalRows != null && b.totalRows > b.rows.length;
+    const cPartial = c.totalRows != null && c.totalRows > c.rows.length;
+    if (!bPartial && !cPartial) return null;
+    return `仅对比已加载的前 ${Math.min(b.rows.length, c.rows.length)} 行（总行数 ${Math.max(b.totalRows ?? b.rows.length, c.totalRows ?? c.rows.length)}）`;
+  });
+
+  const effectiveKey = computed(() => {
+    const k = keyChoice();
+    if (k === "__row__") return "__row__";
+    const baseHas = props.baseline.result.columns.some((c) => c.name === k);
+    const curHas = props.current.columns.some((c) => c.name === k);
+    return baseHas && curHas ? k : "__row__";
+  });
+
   const diff = computed(() =>
     diffQueryResults(
       props.baseline.result,
       props.current,
-      keyChoice() === "__row__" ? null : keyChoice(),
+      effectiveKey() === "__row__" ? null : effectiveKey(),
       nullDisplayText(),
     ),
   );
@@ -731,17 +754,21 @@ function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResu
   );
 
   const gridColumns = computed(() => {
-    const data = gridData();
+    const sample = diff().rows.slice(0, SAMPLE_ROWS).map((r) => [DIFF_ROW_LABEL[r.kind], ...r.cells.map((c) => c.text)]);
     return [
-      { key: "__status__", title: "差异", width: 64, minWidth: 56, resizable: false, frozen: true },
+      { key: "__status__", title: "差异", width: 64, minWidth: 56, resizable: false, fixed: "left" as const },
       ...diff().columns.map((name, i) => ({
         key: String(i),
         title: name,
-        width: columnWidth(name, 88, data, i + 1),
+        width: columnWidth(name, 88, sample, i + 1),
         minWidth: 72,
       })),
     ];
   });
+
+  const rowClasses = computed(() =>
+    shownRows().map((r) => (r.kind === "added" ? "bg-success/10" : r.kind === "removed" ? "bg-destructive/10" : "")),
+  );
 
   const cellClasses = computed(() => {
     const list: { row: number; column: number; class: string }[] = [];
@@ -750,10 +777,8 @@ function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResu
       const row = rows[r];
       if (row.kind === "added") {
         list.push({ row: r, column: 0, class: "bg-success/18 text-success font-medium" });
-        for (let c = 0; c < row.cells.length; c++) list.push({ row: r, column: c + 1, class: "bg-success/10" });
       } else if (row.kind === "removed") {
         list.push({ row: r, column: 0, class: "bg-destructive/18 text-destructive font-medium" });
-        for (let c = 0; c < row.cells.length; c++) list.push({ row: r, column: c + 1, class: "bg-destructive/10" });
       } else if (row.kind === "changed") {
         list.push({ row: r, column: 0, class: "bg-warning/25 text-warning font-medium" });
         for (let c = 0; c < row.cells.length; c++) {
@@ -777,18 +802,19 @@ function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResu
   return (
     <View class="flex-1 bg-background">
       <View class="flex-row items-center gap-2 px-3 h-9 border-b border-border bg-muted/45 min-w-0">
-        <Text class="text-ui-xs font-medium text-foreground">{`对比：${props.baseline.label} → 当前结果`}</Text>
+        <Text class="text-ui-xs font-medium text-foreground line-clamp-1">{`对比：${props.baseline.label} → 当前结果`}</Text>
         <Badge tone={diff().counts.added > 0 ? "success" : "neutral"} label={`新增 +${diff().counts.added}`} />
         <Badge tone={diff().counts.removed > 0 ? "danger" : "neutral"} label={`删除 -${diff().counts.removed}`} />
         <Badge tone={diff().counts.changed > 0 ? "warning" : "neutral"} label={`修改 ~${diff().counts.changed}`} />
         <Badge tone="neutral" label={`未变 ${diff().counts.same}`} />
+        {partialNotice() ? <Badge tone="warning" label={partialNotice()!} /> : null}
         <View class="flex-1" />
         <View class="w-40">
           <SelectField
             label="行匹配方式"
             compact
             items={keyItems()}
-            value={keyChoice()}
+            value={effectiveKey()}
             onChange={(v) => keyChoice.set(v)}
           />
         </View>
@@ -813,8 +839,8 @@ function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResu
         <Empty
           icon="check"
           tone="success"
-          title="两次查询结果完全一致"
-          detail={`共 ${diff().counts.same} 行、${diff().columns.length} 列无任何差异`}
+          title={partialNotice() ? "已加载行范围无差异" : "两次查询结果完全一致"}
+          detail={partialNotice() ? `${partialNotice()}；未发现差异` : `共 ${diff().counts.same} 行、${diff().columns.length} 列无任何差异`}
         >
           <Button label="查看全部行" variant="secondary" size="sm" onPress={() => onlyDiffs.set(false)} />
         </Empty>
@@ -830,6 +856,7 @@ function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResu
           fontSize={gridFontSize()}
           stripe={gridStripe()}
           classes={GRID_CLASSES}
+          rowClasses={rowClasses()}
           cellClasses={cellClasses()}
           empty={<Empty title="没有差异行" />}
         />

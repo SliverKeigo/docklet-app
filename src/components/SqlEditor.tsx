@@ -1,4 +1,4 @@
-import { computed, effect, keymap, signal, Text, View } from "nsh";
+import { computed, effect, keymap, signal, Text, untracked, View, type InputRef } from "nsh";
 import { Button as BaseButton, Editor, Input, type EditorDecoration, type EditorRef, type EditorSearch, type EditorSearchResult } from "nsh/base";
 import { completions, joinConditionAt, qualifierAt, referencedTables, resolveDefinitionTarget, statementAround } from "../sql/complete";
 import { appearance, editorLineHeightPx } from "../state/appearance";
@@ -6,11 +6,12 @@ import { ensureColumns, ensureDetails, ensureRoutines, loadSchemaObjects } from 
 import { parseSqlErrorLocation } from "../sql/errorLocation";
 import { highlight, type KnownNames } from "../sql/highlight";
 import { computeCommentEdits, formatSql, positionOf } from "../sql/statements";
-import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, activeTab, catalogOf, cursor, editorSelection, openRoutineOf, openTableOf, queryStatements, queryTab, resultCollapsed, resultPane, setActiveSql, status, type ProgrammableKind } from "../state/store";
+import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, activeTab, catalogOf, cursor, editorSelection, hasOpenModal, openRoutineOf, openTableOf, queryStatements, queryTab, resultCollapsed, resultPane, setActiveSql, status, type ProgrammableKind } from "../state/store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 
 let editor: EditorRef | undefined;
+let findInput: InputRef | undefined;
 
 /** Tracks whether the SQL editor (or its find bar) currently owns focus on a query tab. */
 export const sqlEditorFocused = signal(false);
@@ -42,6 +43,7 @@ export function openSqlFind(withReplace = false, presetQuery?: string) {
   }
   findOpen.set(true);
   if (withReplace) replaceOpen.set(true);
+  findInput?.focus();
 }
 
 /** Closes the SQL editor find & replace bar and returns focus to the editor. */
@@ -113,14 +115,17 @@ function ToggleChip(props: { label: string; accessibilityLabel: string; hint: st
   );
 }
 
-function SqlFindBar() {
-  keymap.bind(
-    {
-      escape: closeSqlFind,
-      "shift+enter": () => editor?.run("findPrevious"),
-    },
-    { when: "always" },
-  );
+function SqlFindBar(props: { active: () => boolean }) {
+  effect(() => {
+    if (!props.active() || hasOpenModal()) return;
+    return keymap.bind(
+      {
+        escape: closeSqlFind,
+        "shift+enter": () => editor?.run("findPrevious"),
+      },
+      { when: "always" },
+    );
+  });
 
   const countText = () => {
     const res = searchResult();
@@ -147,6 +152,7 @@ function SqlFindBar() {
         />
         <Icon name="search" size={12} />
         <Input
+          ref={(ref) => (findInput = ref)}
           class="w-56 px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
           accessibilityLabel="查找 SQL"
           placeholder="在 SQL 中查找…"
@@ -154,6 +160,7 @@ function SqlFindBar() {
           autoCorrect={false}
           value={findQuery()}
           onFocus={() => sqlEditorFocused.set(true)}
+          onBlur={() => sqlEditorFocused.set(false)}
           onChange={({ value }) => findQuery.set(value)}
           onSubmit={() => editor?.run("findNext")}
         />
@@ -185,6 +192,7 @@ function SqlFindBar() {
             autoCorrect={false}
             value={replaceText()}
             onFocus={() => sqlEditorFocused.set(true)}
+            onBlur={() => sqlEditorFocused.set(false)}
             onChange={({ value }) => replaceText.set(value)}
             onSubmit={() => {
               if (findQuery() && searchResult().count > 0) editor?.replace(replaceText());
@@ -216,27 +224,46 @@ export function SqlEditor() {
   // statements, the one ⌘↵ runs is shaded.
   // Tables, views and schemas the connection has read, and the columns of the
   // tables the SQL names, are coloured too; no language server is needed.
-  const referenced = computed(() => {
-    const tab = queryTab();
-    if (!tab?.connectionId) return [];
-    return referencedTables(activeQuerySql(), activeCatalog()).map((r) => r.table);
-  });
+  const referenced = computed(
+    () => {
+      const tab = queryTab();
+      if (!tab?.connectionId) return [];
+      return referencedTables(activeQuerySql(), activeCatalog()).map((r) => r.table);
+    },
+    {
+      equals: (a, b) => a.length === b.length && a.every((t, i) => t.schema === b[i].schema && t.name === b[i].name),
+    },
+  );
   const referencedKey = computed(() => referenced().map((t) => `${t.schema}.${t.name}`).join(","));
   effect(() => {
     if (!referencedKey()) return;
     const connectionId = queryTab()?.connectionId;
-    if (connectionId) for (const table of referenced()) void ensureColumns(connectionId, table.schema, table.name);
+    if (connectionId) for (const table of untracked(referenced)) void ensureColumns(connectionId, table.schema, table.name);
   });
-  // Memoize table/schema Set independently of keystrokes; only columns track referenced tables.
+  // Memoize table/schema Set independently of keystrokes (store both raw & UPPERCASE for all 5 dialects).
   const catalogTableNames = computed(() => {
     const catalog = activeCatalog();
-    return new Set([...catalog.tables.map((t) => t.name), ...catalog.schemas]);
+    const out = new Set<string>();
+    for (const t of catalog.tables) {
+      out.add(t.name);
+      out.add(t.name.toUpperCase());
+    }
+    for (const s of catalog.schemas) {
+      out.add(s);
+      out.add(s.toUpperCase());
+    }
+    return out;
   });
   const names = computed<KnownNames>(() => {
     referencedKey();
     const catalog = activeCatalog();
     const columns = new Set<string>();
-    for (const table of referenced()) for (const column of catalog.columns(table.schema, table.name)) columns.add(column.name);
+    for (const table of untracked(referenced)) {
+      for (const column of catalog.columns(table.schema, table.name)) {
+        columns.add(column.name);
+        columns.add(column.name.toUpperCase());
+      }
+    }
     return { tables: catalogTableNames(), columns };
   });
 
@@ -301,7 +328,7 @@ export function SqlEditor() {
     return (qt.run?.result?.rows.length ?? 0) > 0 || (qt.pinnedResults.length > 0 && resultPane().startsWith("pin:"));
   });
   effect(() => {
-    if (!isActiveQuery()) return;
+    if (!isActiveQuery() || hasOpenModal()) return;
     return keymap.bind(
       {
         "mod+alt+f": () => openSqlFind(true),
@@ -311,7 +338,7 @@ export function SqlEditor() {
     );
   });
   effect(() => {
-    if (!isActiveQuery()) return;
+    if (!isActiveQuery() || hasOpenModal()) return;
     if (!sqlEditorFocused() && hasResultGrid()) return;
     return keymap.bind(
       {
@@ -324,7 +351,7 @@ export function SqlEditor() {
 
   return (
     <View class="flex-1 bg-background">
-      {findOpen() ? <SqlFindBar /> : null}
+      {findOpen() ? <SqlFindBar active={isActiveQuery} /> : null}
       <Editor
         ref={(ref) => (editor = ref)}
         class="flex-1 bg-background"
@@ -380,10 +407,11 @@ export function SqlEditor() {
           const connectionId = tab.connectionId;
           const { text, offset } = statementAround(tab.sql, request.offset);
           const catalog = catalogOf(connectionId);
-          // `SCHEMA.` of a schema not read yet: its tables first.
+          // `SCHEMA.` of a schema not read yet: its tables first (case-insensitive for PG/MySQL/MSSQL).
           const qualifier = qualifierAt(text, offset);
-          if (qualifier && catalog.schemas.includes(qualifier)) {
-            await Promise.all([loadSchemaObjects(connectionId, qualifier), ensureRoutines(connectionId, qualifier)]);
+          const matchedSchema = qualifier ? catalog.schemas.find((s) => s.toUpperCase() === qualifier) : undefined;
+          if (matchedSchema) {
+            await Promise.all([loadSchemaObjects(connectionId, matchedSchema), ensureRoutines(connectionId, matchedSchema)]);
           }
           if (catalog.defaultSchema) void ensureRoutines(connectionId, catalog.defaultSchema);
           const named = referencedTables(text, catalogOf(connectionId));
@@ -393,6 +421,7 @@ export function SqlEditor() {
             ...(joinConditionAt(text, offset) ? named.map((r) => ensureDetails(connectionId, r.table.schema, r.table.name)) : []),
           ]);
         }
+        if (queryTab()?.id !== tab.id) return;
         editor?.presentCompletions(request.id, completions(tab.sql, request.offset, catalogOf(tab.connectionId)));
       }}
       onDefinitionRequest={(request) => {

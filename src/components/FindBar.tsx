@@ -5,6 +5,7 @@ import { computed, effect, keymap, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Input } from "nsh/base";
 import { type CellPosition, findCells } from "../state/gridText";
+import { hasOpenModal } from "../state/store";
 import type { Value } from "../types/database";
 import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/Button";
@@ -48,11 +49,11 @@ export function gridFind(
     open.set(false);
   }
   effect(() => {
-    if (enabled && !enabled()) return;
+    if (hasOpenModal() || (enabled && !enabled())) return;
     return keymap.bind({ "mod+f": show, "ctrl+f": show }, { when: "always" });
   });
 
-  return { open, query, index, matches, classes, go, show, hide, setQuery(value: string) {
+  return { open, query, index, matches, classes, go, show, hide, enabled, setQuery(value: string) {
     query.set(value);
     index.set(0);
     const first = matches()[0];
@@ -62,7 +63,10 @@ export function gridFind(
 
 export function FindBar(props: { find: ReturnType<typeof gridFind>; note?: string; extra?: JSX.Element }) {
   const { find } = props;
-  keymap.bind({ escape: find.hide, "shift+enter": () => find.go(-1) }, { when: "always" });
+  effect(() => {
+    if (hasOpenModal() || (find.enabled && !find.enabled())) return;
+    return keymap.bind({ escape: find.hide, "shift+enter": () => find.go(-1) }, { when: "always" });
+  });
   return (
     <View class="flex-row items-center gap-2 px-3 h-9 border-b border-border bg-muted/60">
       <Icon name="search" size={12} />

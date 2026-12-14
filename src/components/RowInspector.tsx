@@ -158,6 +158,8 @@ export function RowInspector(props: {
     void copyText(formatRows("json", cols, [effective]), "本行 JSON");
   }
 
+  const hasRow = computed(() => props.row() !== null);
+
   return (
     <View class="flex-1 bg-sidebar border-l border-border">
       <View class="flex-row items-center gap-1 px-2.5 h-9 border-b border-border bg-background/70">
@@ -191,13 +193,13 @@ export function RowInspector(props: {
           icon="copy"
           size="sm"
           tone="muted-foreground"
-          disabled={!props.row()}
+          disabled={!hasRow()}
           onPress={copyRowJson}
         />
         <IconButton label="关闭行详情" icon="close" size="sm" tone="muted-foreground" onPress={props.onClose} />
       </View>
 
-      {!props.row() ? (
+      {!hasRow() ? (
         <Empty icon="table" title="未选中行" detail="点击左侧表格中的任意一行，即可在这里竖排查看或编辑全部字段" />
       ) : (
         <View class="flex-1">

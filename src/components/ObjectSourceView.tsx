@@ -1,18 +1,30 @@
 // Read-only source / DDL viewer tab for programmable schema objects
 // (procedures, functions, packages, sequences, triggers).
-import { computed, Text, View } from "nsh";
-import { copyText } from "../state/commands";
-import { ensureDdl, tableDdlCache } from "../state/live";
+import { computed, effect, Text, View } from "nsh";
+import { connect, copyText } from "../state/commands";
+import { ddlCacheKey, ensureDdl, sessions, tableDdlCache } from "../state/live";
 import { activeTab, newQueryTab, PROGRAMMABLE_KIND_LABELS, type ProgrammableRef } from "../state/store";
 import { Button, IconButton } from "../ui/Button";
 import { Badge, Empty, SqlCodeView } from "../ui/surface";
 
 export function ObjectSourceView(props: { connectionId: string | null; routine: ProgrammableRef }) {
-  const { connectionId, routine } = props;
-  const key = `${connectionId}/${routine.schema}.${routine.name}`;
-  if (connectionId) void ensureDdl(connectionId, routine.schema, routine.name);
+  const { routine } = props;
+  const connId = () => props.connectionId;
+  const isConnected = computed(() => {
+    const cid = connId();
+    return !!cid && sessions()[cid]?.state === "open";
+  });
+  const key = computed(() => {
+    const cid = connId();
+    return cid ? ddlCacheKey(cid, routine.schema, routine.name, routine.kind) : "";
+  });
 
-  const loaded = computed(() => tableDdlCache()[key] ?? null);
+  effect(() => {
+    const cid = connId();
+    if (cid && isConnected()) void ensureDdl(cid, routine.schema, routine.name, false, routine.kind);
+  });
+
+  const loaded = computed(() => (key() ? tableDdlCache()[key()] ?? null : null));
   const kindLabel = PROGRAMMABLE_KIND_LABELS[routine.kind] ?? routine.kind;
   const errorMessage = computed(() => {
     const state = loaded();
@@ -44,23 +56,30 @@ export function ObjectSourceView(props: { connectionId: string | null; routine: 
           variant="ghost"
           size="sm"
           disabled={!source()}
-          onPress={() => newQueryTab(source(), `${routine.name} DDL`, connectionId ?? activeTab()?.connectionId)}
+          onPress={() => newQueryTab(source(), `${routine.name} DDL`, connId() ?? activeTab()?.connectionId)}
         />
         <IconButton
           label="重新读取源码"
           icon="refresh"
           size="sm"
-          disabled={!connectionId}
-          onPress={() => connectionId && void ensureDdl(connectionId, routine.schema, routine.name, true)}
+          disabled={!isConnected()}
+          onPress={() => {
+            const cid = connId();
+            if (cid && isConnected()) void ensureDdl(cid, routine.schema, routine.name, true, routine.kind);
+          }}
         />
       </View>
 
-      {!loaded() || loaded()!.state === "loading" ? (
+      {!isConnected() ? (
+        <Empty icon="database" title="数据库连接已断开" detail="重新连接后即可查看该对象的最新源码或 DDL">
+          {connId() ? <Button label="重新连接" variant="primary" size="sm" onPress={() => void connect(connId()!)} /> : null}
+        </Empty>
+      ) : !loaded() || loaded()!.state === "loading" ? (
         <Empty title={`正在读取 ${routine.name} 源码…`} />
       ) : errorMessage() !== null ? (
         <Empty icon="close" tone="destructive" title="读取源码失败" detail={errorMessage()!}>
-          {connectionId ? (
-            <Button label="重试" size="sm" onPress={() => void ensureDdl(connectionId, routine.schema, routine.name, true)} />
+          {connId() ? (
+            <Button label="重试" size="sm" onPress={() => void ensureDdl(connId()!, routine.schema, routine.name, true, routine.kind)} />
           ) : null}
         </Empty>
       ) : (

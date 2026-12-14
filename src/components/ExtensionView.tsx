@@ -4,11 +4,11 @@
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Editor } from "nsh/base";
 import { Menu } from "nsh/desktop";
-import { qualifyTable } from "../sql/ddl";
+import { qualifyTable, quoteIdentifier } from "../sql/ddl";
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { copyText } from "../state/commands";
 import type { ExtensionInvocation } from "../state/extensions";
-import { cachedColumns, cachedDetails, ensureColumns, ensureDetails, errorText, execute, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "../state/live";
+import { cachedColumns, cachedDetails, cancel, ensureColumns, ensureDetails, errorText, execute, loadSchemaObjects, newQueryId, schemaLists, schemaObjects, sessions } from "../state/live";
 import { extensions as nativeExtensions, files } from "../state/native";
 import { activeQuerySql, connectionKindOf, connections, newQueryTab, openTableOf, queryTab, status } from "../state/store";
 import type { ExtensionCommandOption, ExtensionExport, ExtensionResponse, ExtensionView as ExtOutputView } from "../types/database";
@@ -58,7 +58,10 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
   if (needsTargetTable) {
     effect(() => {
       const list = targetSchemas();
-      if (!list.length) return;
+      if (!list.length) {
+        if (untracked(targetSchema)) targetSchema.set("");
+        return;
+      }
       const cur = untracked(targetSchema);
       if (!list.includes(cur)) targetSchema.set(list.includes(schema ?? "") ? (schema ?? list[0]) : list[0]);
     });
@@ -69,7 +72,10 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
     });
     effect(() => {
       const list = targetTables();
-      if (!list.length) return;
+      if (!list.length) {
+        if (untracked(targetTable)) targetTable.set("");
+        return;
+      }
       const cur = untracked(targetTable);
       if (cur && list.includes(cur)) return;
       const sameScope = targetConnId() === connectionId && targetSchema() === schema;
@@ -86,127 +92,181 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
 
   let runTicket = 0;
   let disposed = false;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  const activeQueries: { cid: string; qid: string }[] = [];
+  let cachedInputKey = "";
+  let cachedInputData: Record<string, unknown> | null = null;
+
+  function cancelInFlightQueries() {
+    for (const q of activeQueries.splice(0)) void cancel(q.cid, q.qid).catch(() => null);
+  }
+
   cleanup(() => {
     disposed = true;
     runTicket++;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    cancelInFlightQueries();
   });
 
   async function gatherAndRun() {
+    cancelInFlightQueries();
     const ticket = ++runTicket;
-    if (needsTargetTable && (!targetConnId() || !targetSchema() || !targetTable())) return;
+    if (needsTargetTable && (!targetConnId() || !targetSchema() || !targetTable())) {
+      loading.set(false);
+      progress.set(null);
+      return;
+    }
     loading.set(true);
     error.set(null);
     progress.set("正在准备元数据…");
 
     try {
-      const data: Record<string, unknown> = {};
+      const maxRows = Math.min(5000, Math.max(10, Number(options().maxRows ?? 1000) || 1000));
+      const rawKeyCols = options().keyColumns;
+      const keyColsOpt = typeof rawKeyCols === "string" ? rawKeyCols.trim() : "";
+      const inputKey = JSON.stringify({
+        cid: connectionId,
+        schema,
+        table,
+        tCid: needsTargetTable ? targetConnId() : null,
+        tSchema: needsTargetTable ? targetSchema() : null,
+        tTable: needsTargetTable ? targetTable() : null,
+        maxRows: needsTableRows ? maxRows : null,
+        keyCols: needsTableRows ? keyColsOpt : null,
+        qSql: needsQueryContext ? props.invocation.queryContext?.sql ?? untracked(activeQuerySql) : null,
+        qId: needsQueryContext ? props.invocation.queryContext?.result?.queryId ?? untracked(queryTab)?.run?.result?.queryId ?? null : null,
+      });
 
-      if (needsTableMeta && connectionId && schema && table) {
-        await Promise.all([ensureColumns(connectionId, schema, table), ensureDetails(connectionId, schema, table)]);
-        if (disposed || ticket !== runTicket) return;
-        const cols = cachedColumns(connectionId, schema, table);
-        const det = cachedDetails(connectionId, schema, table);
-        data.sourceTable = {
-          schema,
-          table,
-          dialect: connectionKindOf(connectionId),
-          columns: cols?.state === "ready" ? cols.value : [],
-          details: det?.state === "ready" ? det.value : null,
-        };
-      }
+      let data: Record<string, unknown>;
+      if (cachedInputData && cachedInputKey === inputKey) {
+        data = cachedInputData;
+      } else {
+        data = {};
 
-      if (needsTargetTable) {
-        const tCid = targetConnId(), tSchema = targetSchema(), tTable = targetTable();
-        await Promise.all([ensureColumns(tCid, tSchema, tTable), ensureDetails(tCid, tSchema, tTable)]);
-        if (disposed || ticket !== runTicket) return;
-        const cols = cachedColumns(tCid, tSchema, tTable);
-        const det = cachedDetails(tCid, tSchema, tTable);
-        data.targetTable = {
-          schema: tSchema,
-          table: tTable,
-          dialect: connectionKindOf(tCid),
-          columns: cols?.state === "ready" ? cols.value : [],
-          details: det?.state === "ready" ? det.value : null,
-        };
-      }
-
-      if (needsTableRows) {
-        const maxRows = Math.min(5000, Math.max(10, Number(options().maxRows ?? 1000) || 1000));
-        const readRows = async (cid: string, sc: string, tbl: string) => {
-          const kind = connectionKindOf(cid);
-          const target = qualifyTable(sc, tbl, kind);
-          const sql =
-            kind === "mssql"
-              ? `SELECT TOP (${maxRows}) * FROM ${target}`
-              : kind === "oracle"
-                ? `SELECT * FROM ${target} FETCH FIRST ${maxRows} ROWS ONLY`
-                : `SELECT * FROM ${target} LIMIT ${maxRows}`;
-          const res = await execute(cid, sql, { maxRows, allowMutation: false });
-          return { columns: res.columns, rows: res.rows, truncated: res.truncated || res.rows.length >= maxRows };
-        };
-        progress.set(`正在读取最多 ${maxRows} 行表数据进行比对…`);
-        const jobs: Promise<void>[] = [];
-        if (connectionId && schema && table) {
-          jobs.push(readRows(connectionId, schema, table).then((r) => { data.sourceRows = r; }));
+        if (needsTableMeta && connectionId && schema && table) {
+          await Promise.all([ensureColumns(connectionId, schema, table), ensureDetails(connectionId, schema, table)]);
+          if (disposed || ticket !== runTicket) return;
+          const cols = cachedColumns(connectionId, schema, table);
+          const det = cachedDetails(connectionId, schema, table);
+          data.sourceTable = {
+            schema,
+            table,
+            dialect: connectionKindOf(connectionId),
+            columns: cols?.state === "ready" ? cols.value : [],
+            details: det?.state === "ready" ? det.value : null,
+          };
         }
+
         if (needsTargetTable) {
           const tCid = targetConnId(), tSchema = targetSchema(), tTable = targetTable();
-          jobs.push(readRows(tCid, tSchema, tTable).then((r) => { data.targetRows = r; }));
+          await Promise.all([ensureColumns(tCid, tSchema, tTable), ensureDetails(tCid, tSchema, tTable)]);
+          if (disposed || ticket !== runTicket) return;
+          const cols = cachedColumns(tCid, tSchema, tTable);
+          const det = cachedDetails(tCid, tSchema, tTable);
+          data.targetTable = {
+            schema: tSchema,
+            table: tTable,
+            dialect: connectionKindOf(tCid),
+            columns: cols?.state === "ready" ? cols.value : [],
+            details: det?.state === "ready" ? det.value : null,
+          };
         }
-        await Promise.all(jobs);
-        if (disposed || ticket !== runTicket) return;
-      }
 
-      if (needsSchemaMeta && connectionId && schema) {
-        await loadSchemaObjects(connectionId, schema);
-        if (disposed || ticket !== runTicket) return;
-        const objs = schemaObjects()[`${connectionId}/${schema}`];
-        const names = objs?.state === "ready" ? objs.value.tables : [];
-        const tablesOut: { schema: string; name: string; columns: unknown[]; details: unknown }[] = [];
-        let done = 0;
-        const CONCURRENCY = 6;
-        let idx = 0;
-        const worker = async () => {
-          while (!disposed && ticket === runTicket) {
-            const i = idx++;
-            if (i >= names.length) break;
-            const name = names[i];
-            await Promise.all([ensureColumns(connectionId, schema, name), ensureDetails(connectionId, schema, name)]);
-            done++;
-            if (!disposed && ticket === runTicket) progress.set(`正在读取表结构 ${done} / ${names.length}…`);
-            const cols = cachedColumns(connectionId, schema, name);
-            const det = cachedDetails(connectionId, schema, name);
-            tablesOut[i] = {
-              schema,
-              name,
-              columns: cols?.state === "ready" ? cols.value : [],
-              details: det?.state === "ready" ? det.value : null,
-            };
+        if (needsTableRows) {
+          const readRows = async (cid: string, sc: string, tbl: string) => {
+            const kind = connectionKindOf(cid);
+            const target = qualifyTable(sc, tbl, kind);
+            const colMeta = cachedColumns(cid, sc, tbl);
+            const cols = colMeta?.state === "ready" ? colMeta.value : [];
+            const customKeys = keyColsOpt
+              ? keyColsOpt.split(",").map((s) => s.trim()).filter(Boolean)
+              : [];
+            const validCustom = customKeys
+              .map((want) => cols.find((c) => c.name.toUpperCase() === want.toUpperCase())?.name)
+              .filter((n): n is string => !!n);
+            const pkCols = validCustom.length ? validCustom : cols.filter((c) => c.primaryKey).map((c) => c.name);
+            const orderBy = pkCols.length ? ` ORDER BY ${pkCols.map((n) => quoteIdentifier(n, kind)).join(", ")}` : "";
+            const fetchCap = maxRows + 1;
+            const sql =
+              kind === "mssql"
+                ? `SELECT TOP (${fetchCap}) * FROM ${target}${orderBy}`
+                : kind === "oracle"
+                  ? `SELECT * FROM ${target}${orderBy} FETCH FIRST ${fetchCap} ROWS ONLY`
+                  : `SELECT * FROM ${target}${orderBy} LIMIT ${fetchCap}`;
+            const qid = newQueryId();
+            activeQueries.push({ cid, qid });
+            const res = await execute(cid, sql, { queryId: qid, maxRows: fetchCap, allowMutation: false });
+            const truncated = res.truncated || res.rows.length > maxRows;
+            return { columns: res.columns, rows: truncated ? res.rows.slice(0, maxRows) : res.rows, truncated };
+          };
+          progress.set(`正在读取最多 ${maxRows} 行表数据进行比对…`);
+          const jobs: Promise<void>[] = [];
+          if (connectionId && schema && table) {
+            jobs.push(readRows(connectionId, schema, table).then((r) => { data.sourceRows = r; }));
           }
-        };
-        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, names.length)) }, () => worker()));
-        if (disposed || ticket !== runTicket) return;
-        data.tables = tablesOut.filter(Boolean);
-      }
+          if (needsTargetTable) {
+            const tCid = targetConnId(), tSchema = targetSchema(), tTable = targetTable();
+            jobs.push(readRows(tCid, tSchema, tTable).then((r) => { data.targetRows = r; }));
+          }
+          await Promise.all(jobs);
+          if (disposed || ticket !== runTicket) return;
+        }
 
-      if (needsQueryContext) {
-        const snap = props.invocation.queryContext;
-        const qt = untracked(queryTab);
-        const rawSql = snap?.sql ?? props.invocation.sql ?? (qt ? untracked(activeQuerySql) || qt.run?.sql || "" : "");
-        const rawDialect = snap?.dialect ?? connectionKindOf(connectionId ?? qt?.connectionId ?? null);
-        const rawResult = snap !== undefined ? snap?.result ?? null : qt?.run?.result ?? null;
-        data.queryContext = {
-          sql: rawSql,
-          dialect: rawDialect,
-          result: rawResult
-            ? {
-                columns: rawResult.columns,
-                rows: rawResult.rows.slice(0, 2000),
-                rowsAffected: rawResult.rowsAffected,
-                elapsedMs: rawResult.elapsedMs,
-              }
-            : null,
-        };
+        if (needsSchemaMeta && connectionId && schema) {
+          await loadSchemaObjects(connectionId, schema);
+          if (disposed || ticket !== runTicket) return;
+          const objs = schemaObjects()[`${connectionId}/${schema}`];
+          const names = objs?.state === "ready" ? objs.value.tables : [];
+          const tablesOut: { schema: string; name: string; columns: unknown[]; details: unknown }[] = [];
+          let done = 0;
+          const CONCURRENCY = 6;
+          let idx = 0;
+          const worker = async () => {
+            while (!disposed && ticket === runTicket) {
+              const i = idx++;
+              if (i >= names.length) break;
+              const name = names[i];
+              await Promise.all([ensureColumns(connectionId, schema, name), ensureDetails(connectionId, schema, name)]);
+              done++;
+              if (!disposed && ticket === runTicket) progress.set(`正在读取表结构 ${done} / ${names.length}…`);
+              const cols = cachedColumns(connectionId, schema, name);
+              const det = cachedDetails(connectionId, schema, name);
+              tablesOut[i] = {
+                schema,
+                name,
+                columns: cols?.state === "ready" ? cols.value : [],
+                details: det?.state === "ready" ? det.value : null,
+              };
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, names.length)) }, () => worker()));
+          if (disposed || ticket !== runTicket) return;
+          data.tables = tablesOut.filter(Boolean);
+        }
+
+        if (needsQueryContext) {
+          const snap = props.invocation.queryContext;
+          const qt = untracked(queryTab);
+          const rawSql = snap?.sql ?? props.invocation.sql ?? (qt ? untracked(activeQuerySql) || qt.run?.sql || "" : "");
+          const rawDialect = snap?.dialect ?? connectionKindOf(connectionId ?? qt?.connectionId ?? null);
+          const rawResult = snap !== undefined ? snap?.result ?? null : qt?.run?.result ?? null;
+          data.queryContext = {
+            sql: rawSql,
+            dialect: rawDialect,
+            result: rawResult
+              ? {
+                  columns: rawResult.columns,
+                  rows: rawResult.rows.slice(0, 2000),
+                  totalRows: rawResult.totalRows ?? rawResult.rows.length,
+                  rowsAffected: rawResult.rowsAffected,
+                  elapsedMs: rawResult.elapsedMs,
+                }
+              : null,
+          };
+        }
+
+        cachedInputKey = inputKey;
+        cachedInputData = data;
       }
 
       progress.set(`正在运行扩展「${extension.name}」…`);
@@ -242,7 +302,8 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
     }
   }
 
-  // Re-run automatically when options or target table change.
+  // Re-run automatically when options or target table change (debounce rapid text typing, run first mount immediately).
+  let mounted = false;
   effect(() => {
     options();
     if (needsTargetTable) {
@@ -251,7 +312,19 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
       targetTable();
     }
     untracked(() => {
-      void gatherAndRun();
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      if (!mounted) {
+        mounted = true;
+        void gatherAndRun();
+      } else {
+        debounceTimer = setTimeout(() => {
+          debounceTimer = null;
+          if (!disposed) void gatherAndRun();
+        }, 250);
+      }
     });
   });
 
