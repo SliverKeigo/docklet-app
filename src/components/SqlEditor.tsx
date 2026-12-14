@@ -349,11 +349,33 @@ export function SqlEditor() {
     );
   });
 
+  // Keep <Editor> uncontrolled while typing so fast keystrokes never race with
+  // NSH 0.9's controlled-value echo queue (`UNECHOED_LIMIT = 64`), and push
+  // external SQL updates (tab switch, snippets, history, open file) via `setValue`.
+  const initialSql = untracked(activeQuerySql);
+  let lastEditorSql = initialSql;
+  let mountedEditor: EditorRef | undefined;
+  effect(() => {
+    const next = activeQuerySql();
+    if (next === lastEditorSql || !mountedEditor) return;
+    lastEditorSql = next;
+    mountedEditor.setValue(next);
+  });
+
   return (
     <View class="flex-1 bg-background">
       {findOpen() ? <SqlFindBar active={isActiveQuery} /> : null}
       <Editor
-        ref={(ref) => (editor = ref)}
+        ref={(ref) => {
+          editor = ref;
+          mountedEditor = ref;
+          if (!ref) return;
+          const current = untracked(activeQuerySql);
+          if (current !== lastEditorSql) {
+            lastEditorSql = current;
+            ref.setValue(current);
+          }
+        }}
         class="flex-1 bg-background"
         accessibilityLabel="SQL 编辑器"
         language="sql"
@@ -386,12 +408,15 @@ export function SqlEditor() {
           matchingBracket: "border border-input rounded-sm",
           placeholder: "text-muted-foreground",
         }}
-        value={activeQuerySql()}
+        defaultValue={initialSql}
         onFocus={() => sqlEditorFocused.set(true)}
         onBlur={() => sqlEditorFocused.set(false)}
         onSearchChange={({ result }) => searchResult.set(result)}
         onFindWithSelection={({ query }) => openSqlFind(false, query)}
-        onChange={({ value }) => setActiveSql(value)}
+        onChange={({ value }) => {
+          lastEditorSql = value;
+          setActiveSql(value);
+        }}
       onSelectionChange={({ selections }) => {
         const primary = selections[selections.length - 1];
         if (!primary) return;

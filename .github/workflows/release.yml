@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 env:
-  NSH_VERSION: v0.8.1
+  NSH_VERSION: v0.9.0
   # Shrink packaged release binaries ~30-40% (opt-level=z, thin LTO, strip symbols).
   CARGO_PROFILE_RELEASE_OPT_LEVEL: z
   CARGO_PROFILE_RELEASE_LTO: thin

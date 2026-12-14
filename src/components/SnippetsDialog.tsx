@@ -1,6 +1,6 @@
 // Reusable SQL snippets stored in local docklet.db: search, save current
 // editor SQL, edit, insert into active tab, or open in a new query tab.
-import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Editor } from "nsh/base";
 import { highlight } from "../sql/highlight";
 import { copyText } from "../state/commands";
@@ -182,7 +182,7 @@ export function SnippetsDialog() {
                 lineHeight={20}
                 lineNumbers
                 classes={{ gutter: "pl-2 pr-2 bg-muted/40", lineNumber: "text-muted-foreground", content: "pl-1 pt-1 font-mono" }}
-                value={draftSql()}
+                defaultValue={untracked(draftSql)}
                 onChange={({ value }) => draftSql.set(value)}
               />
             </View>

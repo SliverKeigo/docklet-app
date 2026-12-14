@@ -1,8 +1,8 @@
 // A cell's whole value (double click, or Return on a selected cell): long
 // text, JSON and multi-line values the grid cuts to one line. Detects JSON
 // automatically for pretty-printing, minifying and syntax validation.
-import { computed, keymap, signal, Text, View } from "nsh";
-import { Editor } from "nsh/base";
+import { computed, keymap, signal, Text, untracked, View } from "nsh";
+import { Editor, type EditorRef } from "nsh/base";
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { copyText } from "../state/commands";
 import { cellText } from "../state/gridText";
@@ -144,6 +144,11 @@ function ValueEditor(props: {
   const initialJson = start ? inspectJson(start) : { looksJson: false, valid: false };
   const draft = signal(initialJson.valid && initialJson.pretty ? initialJson.pretty : (start ?? ""));
   const isNull = signal(start === null);
+  let valueEditor: EditorRef | undefined;
+  const applyExternalDraft = (next: string) => {
+    draft.set(next);
+    valueEditor?.setValue(next);
+  };
   const jsonInfo = computed(() => (isNull() ? { looksJson: false, valid: false } : inspectJson(draft())));
   const typed = (): Typed => (isNull() ? null : draft());
   const error = () => props.validate?.(typed()) ?? null;
@@ -189,14 +194,14 @@ function ValueEditor(props: {
               variant="ghost"
               size="sm"
               disabled={!jsonInfo().valid}
-              onPress={() => jsonInfo().pretty && draft.set(jsonInfo().pretty!)}
+              onPress={() => jsonInfo().pretty && applyExternalDraft(jsonInfo().pretty!)}
             />
             <Button
               label="压缩 JSON"
               variant="ghost"
               size="sm"
               disabled={!jsonInfo().valid}
-              onPress={() => jsonInfo().compact && draft.set(jsonInfo().compact!)}
+              onPress={() => jsonInfo().compact && applyExternalDraft(jsonInfo().compact!)}
             />
           </View>
         ) : null}
@@ -204,6 +209,7 @@ function ValueEditor(props: {
           <Empty title="NULL" detail="取消勾选「设为 NULL」后可输入值" />
         ) : (
           <Editor
+            ref={(ref) => (valueEditor = ref)}
             class="flex-1 bg-background border-t border-border"
             accessibilityLabel="值"
             softWrap
@@ -213,7 +219,7 @@ function ValueEditor(props: {
             fontSize={appearance().editorFontSize}
             lineHeight={editorLineHeightPx()}
             classes={{ content: "px-4 pt-2 font-mono", selection: "bg-signal/25" }}
-            value={draft()}
+            defaultValue={untracked(draft)}
             onChange={({ value }) => draft.set(value)}
           />
         )}
