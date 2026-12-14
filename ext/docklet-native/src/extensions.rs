@@ -143,6 +143,11 @@ impl ExtensionInfo {
     fn command(&self) -> Command {
         let mut cmd = Command::new(self.executable());
         cmd.current_dir(&self.dir);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
         for spec in &self.manifest.settings {
             if let Some(val) = self.values.get(&spec.key).map(|v| v.trim()).filter(|v| !v.is_empty()) {
                 cmd.env(&spec.env, drivers::expand_home(val));
@@ -176,7 +181,7 @@ pub fn scan(dir: &Path, states: &HashMap<String, DriverState>) -> Vec<ExtensionI
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.') && entry.path().is_dir())
         .filter_map(|entry| {
             let manifest = read_manifest(&entry.path()).ok()?;
             let state = states.get(&manifest.id).cloned().unwrap_or_default();
@@ -243,21 +248,14 @@ pub fn install_into(source: &Path, dir: &Path) -> Result<ExtensionManifest, Data
     }
     let mut rnd = [0u8; 4];
     let _ = getrandom::fill(&mut rnd);
-    let stage = dir.join(format!(".stage-{}-{:02x}{:02x}{:02x}{:02x}", manifest.id, rnd[0], rnd[1], rnd[2], rnd[3]));
+    let suffix = format!("{:02x}{:02x}{:02x}{:02x}", rnd[0], rnd[1], rnd[2], rnd[3]);
+    let stage = dir.join(format!(".stage-{}-{suffix}", manifest.id));
+    let backup = dir.join(format!(".backup-{}-{suffix}", manifest.id));
     if let Err(e) = copy_dir(source, &stage) {
         let _ = fs::remove_dir_all(&stage);
         return Err(internal(format!("安装扩展失败：{e}")));
     }
-    if target.exists() {
-        if let Err(e) = fs::remove_dir_all(&target) {
-            let _ = fs::remove_dir_all(&stage);
-            return Err(internal(format!("无法替换已安装的扩展：{e}")));
-        }
-    }
-    if let Err(e) = fs::rename(&stage, &target) {
-        let _ = fs::remove_dir_all(&stage);
-        return Err(internal(format!("无法完成扩展安装：{e}")));
-    }
+    drivers::swap_staged_dir(&stage, &target, &backup, "扩展")?;
     Ok(manifest)
 }
 
@@ -270,6 +268,26 @@ pub fn uninstall_from(id: &str, dir: &Path) -> Result<(), DatabaseError> {
         fs::remove_dir_all(&target).map_err(|e| internal(format!("无法删除扩展目录：{e}")))?;
     }
     Ok(())
+}
+
+fn read_stderr_capped(mut reader: impl Read, limit: usize) -> String {
+    let mut captured = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let remaining = limit.saturating_sub(captured.len());
+                if remaining > 0 {
+                    captured.extend_from_slice(&chunk[..n.min(remaining)]);
+                }
+                // Keep draining past `limit` to EOF so the child never receives SIGPIPE.
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&captured).into_owned()
 }
 
 /// Executes an installed, enabled extension one-shot with `request_json` on stdin and returns its JSON stdout.
@@ -305,11 +323,7 @@ pub fn invoke_in(id: &str, request_json: &str, dir: &Path, states: &HashMap<Stri
         stdout_pipe.take((MAX_EXT_OUTPUT + 1) as u64).read_to_end(&mut buf)?;
         Ok(buf)
     });
-    let err_reader = std::thread::spawn(move || -> String {
-        let mut s = String::new();
-        let _ = stderr_pipe.take(64 * 1024).read_to_string(&mut s);
-        s
-    });
+    let err_reader = std::thread::spawn(move || -> String { read_stderr_capped(stderr_pipe, 64 * 1024) });
 
     let start = Instant::now();
     let status = loop {
@@ -501,6 +515,92 @@ mod tests {
 
         uninstall_from("echo-tool", &store).unwrap();
         assert!(scan(&store, &HashMap::new()).is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scan_ignores_hidden_staging_download_and_backup_dirs() {
+        let base = std::env::temp_dir().join(format!("docklet-ext-hidden-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let make = |dir: &Path| {
+            fs::create_dir_all(dir).unwrap();
+            let manifest = format!(
+                r#"{{"id":"demo","name":"Demo","version":"0.1.0","apiVersion":"{EXT_API_VERSION}","executable":"run"}}"#
+            );
+            fs::write(dir.join("manifest.json"), manifest).unwrap();
+            fs::write(executable_in(dir, "run"), "").unwrap();
+        };
+        make(&base.join("demo"));
+        for hidden in [".stage-demo-aabbccdd", ".download-demo-11223344", ".backup-demo-deadbeef"] {
+            make(&base.join(hidden));
+        }
+
+        let list = scan(&base, &HashMap::new());
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].manifest.id, "demo");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn read_stderr_capped_handles_non_utf8_and_drains_over_64k() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"err-prefix-");
+        raw.extend_from_slice(&[0xFF, 0xFE]);
+        raw.extend_from_slice(b"-middle-");
+        raw.resize(128 * 1024, b'A');
+        let mut cursor = std::io::Cursor::new(raw);
+        let decoded = read_stderr_capped(&mut cursor, 64 * 1024);
+        assert!(decoded.starts_with("err-prefix-\u{FFFD}\u{FFFD}-middle-"));
+        assert!(decoded.len() >= 64 * 1024);
+        // Entire input must be drained to EOF (no unread trailing bytes).
+        assert_eq!(cursor.position() as usize, 128 * 1024);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invoke_drains_large_stderr_without_sigpipe_and_decodes_non_utf8_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("docklet-ext-stderr-{}", std::process::id()));
+        let store = base.join("extensions");
+        let _ = fs::remove_dir_all(&base);
+
+        // 1. Noisy stderr (> 100 KiB with invalid UTF-8 bytes) + valid JSON stdout succeeds without SIGPIPE.
+        let noisy = store.join("noisy");
+        fs::create_dir_all(&noisy).unwrap();
+        fs::write(
+            noisy.join("manifest.json"),
+            format!(r#"{{"id":"noisy","name":"Noisy","version":"0.1.0","apiVersion":"{EXT_API_VERSION}","executable":"run.sh"}}"#),
+        )
+        .unwrap();
+        let run_noisy = noisy.join("run.sh");
+        fs::write(
+            &run_noisy,
+            "#!/bin/sh\nprintf '\\377\\376' >&2\ndd if=/dev/zero bs=1024 count=100 2>/dev/null | tr '\\000' 'x' >&2\nprintf '{\"ok\":true}'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&run_noisy, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let out = invoke_in("noisy", "{}", &store, &HashMap::new()).unwrap();
+        assert_eq!(out, r#"{"ok":true}"#);
+
+        // 2. Non-UTF-8 stderr on non-zero exit preserves readable error message via lossy decoding.
+        let bad = store.join("bad-utf8");
+        fs::create_dir_all(&bad).unwrap();
+        fs::write(
+            bad.join("manifest.json"),
+            format!(r#"{{"id":"bad-utf8","name":"BadUtf8","version":"0.1.0","apiVersion":"{EXT_API_VERSION}","executable":"run.sh"}}"#),
+        )
+        .unwrap();
+        let run_bad = bad.join("run.sh");
+        fs::write(&run_bad, "#!/bin/sh\nprintf 'boom:\\377\\376:tail\\n' >&2\nexit 1\n").unwrap();
+        fs::set_permissions(&run_bad, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = invoke_in("bad-utf8", "{}", &store, &HashMap::new()).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("boom:") && msg.contains(":tail"), "unexpected stderr msg: {msg}");
+
         let _ = fs::remove_dir_all(&base);
     }
 }

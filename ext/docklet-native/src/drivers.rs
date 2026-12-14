@@ -71,6 +71,11 @@ impl DriverInfo {
     pub fn command(&self) -> Command {
         let mut command = Command::new(self.executable());
         command.current_dir(&self.dir);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
         for spec in &self.manifest.settings {
             if let Some(value) = self.values.get(&spec.key).map(|v| v.trim()).filter(|v| !v.is_empty()) {
                 command.env(&spec.env, expand_home(value));
@@ -131,7 +136,7 @@ pub fn scan(dir: &Path, states: &HashMap<String, DriverState>) -> Vec<DriverInfo
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.') && entry.path().is_dir())
         .filter_map(|entry| {
             let manifest = read_manifest(&entry.path()).ok()?;
             let state = states.get(&manifest.id).cloned().unwrap_or_default();
@@ -185,6 +190,29 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Atomically swaps `stage` into `target`, preserving any existing `target` via `backup`
+/// so a failed swap rolls back cleanly instead of leaving the installation deleted.
+pub(crate) fn swap_staged_dir(stage: &Path, target: &Path, backup: &Path, label: &str) -> Result<(), DatabaseError> {
+    let had_target = target.exists();
+    if had_target {
+        if let Err(e) = fs::rename(target, backup) {
+            let _ = fs::remove_dir_all(stage);
+            return Err(internal(format!("无法替换已安装的{label}：{e}")));
+        }
+    }
+    if let Err(e) = fs::rename(stage, target) {
+        let _ = fs::remove_dir_all(stage);
+        if had_target {
+            let _ = fs::rename(backup, target);
+        }
+        return Err(internal(format!("无法完成{label}安装：{e}")));
+    }
+    if had_target {
+        let _ = fs::remove_dir_all(backup);
+    }
+    Ok(())
+}
+
 /// Copies the driver in `source` into `dir` atomically via staging, safe even if `source == target`.
 pub fn install_into(source: &Path, dir: &Path) -> Result<Manifest, DatabaseError> {
     let manifest = read_manifest(source).map_err(internal)?;
@@ -202,21 +230,14 @@ pub fn install_into(source: &Path, dir: &Path) -> Result<Manifest, DatabaseError
     }
     let mut rnd = [0u8; 4];
     let _ = getrandom::fill(&mut rnd);
-    let stage = dir.join(format!(".stage-{}-{:02x}{:02x}{:02x}{:02x}", manifest.id, rnd[0], rnd[1], rnd[2], rnd[3]));
+    let suffix = format!("{:02x}{:02x}{:02x}{:02x}", rnd[0], rnd[1], rnd[2], rnd[3]);
+    let stage = dir.join(format!(".stage-{}-{suffix}", manifest.id));
+    let backup = dir.join(format!(".backup-{}-{suffix}", manifest.id));
     if let Err(e) = copy_dir(source, &stage) {
         let _ = fs::remove_dir_all(&stage);
         return Err(internal(format!("安装失败：{e}")));
     }
-    if target.exists() {
-        if let Err(e) = fs::remove_dir_all(&target) {
-            let _ = fs::remove_dir_all(&stage);
-            return Err(internal(format!("无法替换已安装的驱动：{e}")));
-        }
-    }
-    if let Err(e) = fs::rename(&stage, &target) {
-        let _ = fs::remove_dir_all(&stage);
-        return Err(internal(format!("无法完成驱动安装：{e}")));
-    }
+    swap_staged_dir(&stage, &target, &backup, "驱动")?;
     Ok(manifest)
 }
 
@@ -306,5 +327,52 @@ mod tests {
         let broken = driver(&source, "nobin", "oracle", API_VERSION, false);
         assert!(install_into(&broken, &root).is_err());
         assert!(uninstall_from("../source", &root).is_err());
+    }
+
+    #[test]
+    fn scan_ignores_hidden_staging_download_and_backup_dirs() {
+        let root = temp("hidden");
+        driver(&root, "oracle", "oracle", API_VERSION, true);
+        // Hidden temp dirs containing valid manifests must never show up as duplicate drivers.
+        for hidden in [".stage-oracle-01020304", ".download-oracle-01020304", ".backup-oracle-01020304"] {
+            let d = root.join(hidden);
+            fs::create_dir_all(&d).unwrap();
+            let manifest = format!(
+                r#"{{"id":"oracle","kind":"oracle","name":"oracle","version":"1.0.0","apiVersion":"{API_VERSION}","executable":"run"}}"#
+            );
+            fs::write(d.join("manifest.json"), manifest).unwrap();
+            fs::write(executable_in(&d, "run"), "").unwrap();
+        }
+        let list = scan(&root, &HashMap::new());
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].manifest.id, "oracle");
+        assert_eq!(list[0].status, Status::Ready);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn swap_staged_dir_replaces_and_rolls_back_on_failure() {
+        let root = temp("swap-rollback");
+        let target = root.join("oracle");
+        let stage_ok = root.join(".stage-oracle-ok");
+        let backup = root.join(".backup-oracle-1");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("ver.txt"), b"v1").unwrap();
+        fs::create_dir_all(&stage_ok).unwrap();
+        fs::write(stage_ok.join("ver.txt"), b"v2").unwrap();
+
+        // Successful swap replaces target and removes backup.
+        swap_staged_dir(&stage_ok, &target, &backup, "驱动").unwrap();
+        assert_eq!(fs::read(target.join("ver.txt")).unwrap(), b"v2");
+        assert!(!backup.exists());
+        assert!(!stage_ok.exists());
+
+        // Failed swap (missing stage) must roll back backup -> target intact.
+        let missing_stage = root.join(".stage-oracle-missing");
+        let backup2 = root.join(".backup-oracle-2");
+        assert!(swap_staged_dir(&missing_stage, &target, &backup2, "驱动").is_err());
+        assert_eq!(fs::read(target.join("ver.txt")).unwrap(), b"v2");
+        assert!(!backup2.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

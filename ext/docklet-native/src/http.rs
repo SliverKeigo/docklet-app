@@ -20,10 +20,20 @@ const PREF_HTTP_PROXY: &str = "httpProxy";
 
 /// Builds a `ureq::Agent` honoring manual Docklet proxy preference, env vars, and OS system proxy.
 pub fn agent(connect_timeout_secs: u64, total_timeout_secs: u64, user_agent: Option<&str>) -> ureq::Agent {
+    agent_with_proxy(connect_timeout_secs, total_timeout_secs, user_agent, resolve_proxy())
+}
+
+fn agent_with_proxy(
+    connect_timeout_secs: u64,
+    total_timeout_secs: u64,
+    user_agent: Option<&str>,
+    proxy: Option<ureq::Proxy>,
+) -> ureq::Agent {
     let mut cfg = ureq::Agent::config_builder()
+        .https_only(true)
         .timeout_connect(Some(Duration::from_secs(connect_timeout_secs)))
         .timeout_global(Some(Duration::from_secs(total_timeout_secs)))
-        .proxy(resolve_proxy());
+        .proxy(proxy);
     if let Some(ua) = user_agent {
         cfg = cfg.user_agent(ua);
     }
@@ -120,7 +130,7 @@ pub(crate) fn parse_macos_scutil_proxy(output: &str) -> Option<String> {
     // macOS Secure Web Proxy uses HTTP CONNECT (`http://host:port`).
     pick("HTTPSEnable", "HTTPSProxy", "HTTPSPort", "http")
         .or_else(|| pick("HTTPEnable", "HTTPProxy", "HTTPPort", "http"))
-        .or_else(|| pick("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5"))
+        .or_else(|| pick("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5h"))
 }
 
 /// Parses `reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"` output.
@@ -160,7 +170,7 @@ pub(crate) fn parse_windows_reg_proxy(output: &str) -> Option<String> {
         return Some(if a.contains("://") { a.clone() } else { format!("http://{a}") });
     }
     if let Some(a) = pairs.get("socks") {
-        return Some(if a.contains("://") { a.clone() } else { format!("socks5://{a}") });
+        return Some(if a.contains("://") { a.clone() } else { format!("socks5h://{a}") });
     }
     None
 }
@@ -193,8 +203,8 @@ mod tests {
   SOCKSPort : 1080
   SOCKSProxy : 127.0.0.1
 }";
-        assert_eq!(parse_macos_scutil_proxy(socks_only).as_deref(), Some("socks5://127.0.0.1:1080"));
-        assert!(ureq::Proxy::new("socks5://127.0.0.1:1080").is_ok());
+        assert_eq!(parse_macos_scutil_proxy(socks_only).as_deref(), Some("socks5h://127.0.0.1:1080"));
+        assert!(ureq::Proxy::new("socks5h://127.0.0.1:1080").is_ok());
 
         assert_eq!(parse_macos_scutil_proxy("<dictionary> {\n  HTTPEnable : 0\n}"), None);
     }
@@ -213,10 +223,23 @@ mod tests {
 ";
         assert_eq!(parse_windows_reg_proxy(per_proto).as_deref(), Some("http://127.0.0.1:7890"));
 
+        let socks_only = "\
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    socks=127.0.0.1:1080
+";
+        assert_eq!(parse_windows_reg_proxy(socks_only).as_deref(), Some("socks5h://127.0.0.1:1080"));
+
         let disabled = "\
     ProxyEnable    REG_DWORD    0x0
     ProxyServer    REG_SZ    127.0.0.1:7890
 ";
         assert_eq!(parse_windows_reg_proxy(disabled), None);
+    }
+
+    #[test]
+    fn agent_enforces_https_only() {
+        let client = agent_with_proxy(1, 1, None, None);
+        let err = client.get("http://127.0.0.1:1/test").call().unwrap_err();
+        assert!(matches!(err, ureq::Error::RequireHttpsOnly(_)), "expected RequireHttpsOnly, got: {err:?}");
     }
 }

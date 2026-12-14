@@ -273,6 +273,30 @@ impl Database {
     }
 }
 
+fn write_backup_file(path: &Path, json: &str, restrict_mode: bool) -> Result<(), DatabaseError> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if restrict_mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = restrict_mode;
+    use std::io::Write as _;
+    let mut f = opts
+        .open(path)
+        .map_err(|e| DatabaseError::Internal { message: format!("无法写入备份文件：{e}") })?;
+    #[cfg(unix)]
+    if restrict_mode {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| DatabaseError::Internal { message: format!("无法设置备份文件权限：{e}") })?;
+    }
+    f.write_all(json.as_bytes())
+        .map_err(|e| DatabaseError::Internal { message: format!("无法写入备份文件：{e}") })
+}
+
 #[module]
 pub struct Vault;
 
@@ -353,22 +377,7 @@ impl Vault {
         };
         off_thread(move || {
             let (json, count) = vault::export_backup_json(include_passwords, &passphrase).map_err(error_json)?;
-            let write_res: Result<(), DatabaseError> = (|| {
-                let mut opts = std::fs::OpenOptions::new();
-                opts.write(true).create(true).truncate(true);
-                #[cfg(unix)]
-                if include_passwords {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    opts.mode(0o600);
-                }
-                use std::io::Write as _;
-                let mut f = opts
-                    .open(&path)
-                    .map_err(|e| DatabaseError::Internal { message: format!("无法写入备份文件：{e}") })?;
-                f.write_all(json.as_bytes())
-                    .map_err(|e| DatabaseError::Internal { message: format!("无法写入备份文件：{e}") })
-            })();
-            write_res.map_err(error_json)?;
+            write_backup_file(&path, &json, include_passwords).map_err(error_json)?;
             reply(Ok::<_, DatabaseError>(serde_json::json!({
                 "path": path.to_string_lossy(),
                 "name": file_name(&path),
@@ -719,7 +728,14 @@ impl Drivers {
     pub async fn install(source: String) -> Result<String, String> {
         off_thread(move || {
             let source = PathBuf::from(drivers::expand_home(source.trim()));
-            drivers::install_into(&source, &drivers::drivers_dir().map_err(error_json)?).map_err(error_json)?;
+            let dir = drivers::drivers_dir().map_err(error_json)?;
+            if let Ok(manifest) = drivers::read_manifest(&source) {
+                REGISTRY.unload_kind(manifest.kind);
+            }
+            if let Err(err) = drivers::install_into(&source, &dir) {
+                let _ = reload_drivers();
+                return reply::<Vec<drivers::DriverInfo>>(Err(err));
+            }
             reply(reload_drivers())
         })
         .await
@@ -743,7 +759,12 @@ impl Drivers {
         off_thread(move || {
             let entry = catalog::find(&id)
                 .ok_or_else(|| error_json(DatabaseError::Internal { message: format!("驱动目录里没有 {id}") }))?;
-            catalog::install(&entry, &drivers::drivers_dir().map_err(error_json)?).map_err(error_json)?;
+            let dir = drivers::drivers_dir().map_err(error_json)?;
+            REGISTRY.unload_kind(entry.kind);
+            if let Err(err) = catalog::install(&entry, &dir) {
+                let _ = reload_drivers();
+                return reply::<Vec<drivers::DriverInfo>>(Err(err));
+            }
             reply(reload_drivers())
         })
         .await
@@ -751,7 +772,16 @@ impl Drivers {
 
     pub async fn uninstall(id: String) -> Result<String, String> {
         off_thread(move || {
-            drivers::uninstall_from(&id, &drivers::drivers_dir().map_err(error_json)?).map_err(error_json)?;
+            let dir = drivers::drivers_dir().map_err(error_json)?;
+            if drivers::is_safe_id(&id) {
+                if let Ok(manifest) = drivers::read_manifest(&dir.join(&id)) {
+                    REGISTRY.unload_kind(manifest.kind);
+                }
+            }
+            if let Err(err) = drivers::uninstall_from(&id, &dir) {
+                let _ = reload_drivers();
+                return reply::<Vec<drivers::DriverInfo>>(Err(err));
+            }
             vault::delete_driver_state(&id).map_err(error_json)?;
             reply(reload_drivers())
         })
@@ -872,6 +902,21 @@ mod tests {
         let error = parse::<ConnectionConfig>("connection config", "{}").unwrap_err();
         let error: DatabaseError = serde_json::from_str(&error).unwrap();
         assert!(matches!(error, DatabaseError::InvalidConfig { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_backup_file_tightens_existing_file_permissions_to_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("docklet-backup-perm-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(&path, "old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        write_backup_file(&path, "{\"encrypted\":true}", true).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_file(&path);
     }
 }
 

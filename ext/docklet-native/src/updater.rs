@@ -6,11 +6,13 @@
 //! (macOS `.app` bundle), wait-for-exit installer launch (Windows setup), or falls
 //! back to opening the verified installer. Never downloads or restarts unprompted.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use docklet_driver_api::DatabaseError;
 use serde::{Deserialize, Serialize};
@@ -25,6 +27,75 @@ const MAX_UPDATE_BYTES: u64 = 512 << 20;
 static DL_RECEIVED: AtomicU64 = AtomicU64::new(0);
 static DL_TOTAL: AtomicU64 = AtomicU64::new(0);
 static DL_ACTIVE: AtomicBool = AtomicBool::new(false);
+static VERIFIED_DOWNLOADS: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Default::default);
+
+pub(crate) fn record_verified_download(canonical_path: PathBuf, sha256: String) {
+    VERIFIED_DOWNLOADS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(canonical_path, sha256.to_ascii_lowercase());
+}
+
+fn clear_verified_download(canonical_path: &Path) {
+    VERIFIED_DOWNLOADS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(canonical_path);
+}
+
+fn sha256_file(path: &Path) -> Result<String, DatabaseError> {
+    let mut file = fs::File::open(path).map_err(|e| internal(format!("无法读取安装包进行校验：{e}")))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| internal(format!("读取安装包失败：{e}")))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Re-hashes `target` on disk against the SHA-256 recorded during verified download.
+/// Returns `Ok(true)` if verified and intact, `Ok(false)` if no recorded hash exists
+/// (caller must fall back to manual open), or `Err` if the file was modified after download.
+pub(crate) fn verify_recorded_hash(target: &Path) -> Result<bool, DatabaseError> {
+    let expected = VERIFIED_DOWNLOADS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(target)
+        .cloned();
+    let Some(expected) = expected else {
+        return Ok(false);
+    };
+    let actual = sha256_file(target)?;
+    if !actual.eq_ignore_ascii_case(&expected) {
+        return Err(internal("安装包文件已发生变化（SHA-256 校验不匹配），已取消自动安装，请重新下载"));
+    }
+    Ok(true)
+}
+
+/// Strips Windows `\\?\` / `\\?\UNC\` verbatim path prefixes produced by `fs::canonicalize`,
+/// which legacy Windows tools (`explorer.exe`, `msiexec.exe`, setup installers) reject.
+#[allow(dead_code)]
+pub(crate) fn strip_windows_verbatim_str(raw: &str) -> String {
+    if raw.get(..8).is_some_and(|p| p.eq_ignore_ascii_case(r"\\?\UNC\")) {
+        format!(r"\\{}", &raw[8..])
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
+#[cfg(windows)]
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    match path.to_str() {
+        Some(s) => PathBuf::from(strip_windows_verbatim_str(s)),
+        None => path.to_path_buf(),
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,9 +222,11 @@ pub fn check(current_version: &str) -> Result<UpdateCheckResult, DatabaseError> 
     let asset = pick_asset(&release.assets, preferred_suffixes());
     let mut sha256 = None;
     if let (Some(chosen), Some(sums_asset)) = (asset, release.assets.iter().find(|a| a.name == "SHA256SUMS.txt")) {
-        if let Ok(mut sums_resp) = agent.get(&sums_asset.browser_download_url).call() {
-            if let Ok(sums_text) = sums_resp.body_mut().read_to_string() {
-                sha256 = parse_sha256_sums(&sums_text, &chosen.name);
+        if sums_asset.browser_download_url.starts_with("https://") {
+            if let Ok(mut sums_resp) = agent.get(&sums_asset.browser_download_url).call() {
+                if let Ok(sums_text) = sums_resp.body_mut().read_to_string() {
+                    sha256 = parse_sha256_sums(&sums_text, &chosen.name);
+                }
             }
         }
     }
@@ -247,22 +320,30 @@ pub fn download(url: &str, file_name: &str, expected_sha256: Option<&str>) -> Re
         file.flush().map_err(|e| internal(format!("写入磁盘失败：{e}")))?;
         drop(file);
 
-        let verified = if let Some(expected) = expected_sha256.filter(|s| !s.trim().is_empty()) {
+        let verified_sha256 = if let Some(expected) = expected_sha256.filter(|s| !s.trim().is_empty()) {
             let actual: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
             if !actual.eq_ignore_ascii_case(expected.trim()) {
                 return Err(internal("下载文件 SHA-256 校验失败，已自动清理损坏文件"));
             }
-            true
+            Some(actual)
         } else {
-            false
+            None
         };
+        let verified = verified_sha256.is_some();
 
         if dest.exists() {
             let _ = fs::remove_file(&dest);
         }
         fs::rename(&partial, &dest).map_err(|e| internal(format!("无法保存更新包：{e}")))?;
 
-        let install_mode = detect_install_mode(&dest).to_string();
+        let canonical = fs::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
+        if let Some(hash) = verified_sha256 {
+            record_verified_download(canonical, hash);
+        } else {
+            clear_verified_download(&canonical);
+        }
+
+        let install_mode = choose_install_mode(&dest, verified).to_string();
         Ok(DownloadedUpdate {
             path: dest.to_string_lossy().into_owned(),
             file_name: safe_name.to_string(),
@@ -339,6 +420,13 @@ fn writable_current_macos_bundle() -> Option<PathBuf> {
     if is_dir_writable(parent) { Some(bundle) } else { None }
 }
 
+pub(crate) fn choose_install_mode(path: &Path, verified: bool) -> &'static str {
+    if !verified {
+        return "open_manual";
+    }
+    detect_install_mode(path)
+}
+
 fn detect_install_mode(path: &Path) -> &'static str {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     #[cfg(target_os = "macos")]
@@ -378,30 +466,31 @@ i=0
 while is_alive "$PID"; do
   i=$((i + 1))
   if [ "$i" -ge 100 ]; then
-    rm -rf "$STAGE" 2>/dev/null || true
+    rm -rf -- "$STAGE" 2>/dev/null || true
     exit 1
   fi
   sleep 0.2
 done
 sleep 0.3
 BACKUP="${DEST}.docklet-old.$$"
-rm -rf "$BACKUP" 2>/dev/null || true
+rm -rf -- "$BACKUP" 2>/dev/null || true
 if [ -e "$DEST" ]; then
-  if ! mv "$DEST" "$BACKUP"; then
-    rm -rf "$STAGE" 2>/dev/null || true
+  if ! mv -- "$DEST" "$BACKUP"; then
+    rm -rf -- "$STAGE" 2>/dev/null || true
     if [ -z "${DOCKLET_SKIP_RELAUNCH:-}" ]; then open "$DEST" >/dev/null 2>&1 || true; fi
     exit 1
   fi
 fi
-if mv "$SRC" "$DEST"; then
-  rm -rf "$BACKUP" "$STAGE" "$PKG" 2>/dev/null || true
+if mv -- "$SRC" "$DEST"; then
+  rm -rf -- "$BACKUP" "$STAGE" "$PKG" 2>/dev/null || true
   /usr/bin/xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
   if [ -z "${DOCKLET_SKIP_RELAUNCH:-}" ]; then open "$DEST" >/dev/null 2>&1 || true; fi
 else
   if [ -e "$BACKUP" ]; then
-    mv "$BACKUP" "$DEST" 2>/dev/null || true
+    rm -rf -- "$DEST" 2>/dev/null || true
+    mv -- "$BACKUP" "$DEST" 2>/dev/null || true
   fi
-  rm -rf "$STAGE" 2>/dev/null || true
+  rm -rf -- "$STAGE" 2>/dev/null || true
   if [ -z "${DOCKLET_SKIP_RELAUNCH:-}" ]; then open "$DEST" >/dev/null 2>&1 || true; fi
   exit 1
 fi
@@ -514,17 +603,23 @@ fn spawn_macos_swap(pid: u32, dest: &Path, src: &Path, stage: &Path, pkg: &Path)
 /// - Otherwise (dev mode, read-only volume, portable `.zip`): opens the installer manually and returns `mode = "opened"`.
 pub fn install_update(path: &str) -> Result<InstallOutcome, DatabaseError> {
     let updates_dir = vault::data_dir()?.join("updates");
-    let target = validated_installer_path(path, &updates_dir)?;
+    install_update_in(path, &updates_dir)
+}
+
+pub(crate) fn install_update_in(path: &str, updates_dir: &Path) -> Result<InstallOutcome, DatabaseError> {
+    let target = validated_installer_path(path, updates_dir)?;
+    let can_auto_install = verify_recorded_hash(&target)?;
     let ext = target.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
 
     #[cfg(target_os = "macos")]
     {
-        if matches!(ext.as_str(), "zip" | "dmg") {
+        if can_auto_install && matches!(ext.as_str(), "zip" | "dmg") {
             if let Some(current_app) = writable_current_macos_bundle() {
+                let stage_parent = current_app.parent().unwrap_or(updates_dir);
                 let mut rnd = [0u8; 4];
                 let _ = getrandom::fill(&mut rnd);
-                let staging = updates_dir.join(format!(
-                    "staging-{}-{:02x}{:02x}{:02x}{:02x}",
+                let staging = stage_parent.join(format!(
+                    ".docklet-update-staging-{}-{:02x}{:02x}{:02x}{:02x}",
                     std::process::id(),
                     rnd[0],
                     rnd[1],
@@ -556,16 +651,19 @@ pub fn install_update(path: &str) -> Result<InstallOutcome, DatabaseError> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        if ext == "exe" || ext == "msi" {
+        let launch_target = strip_verbatim_prefix(&target);
+        if can_auto_install && (ext == "exe" || ext == "msi") {
             let ps_script = r#"
 $pidToWait = [int]$env:DOCKLET_UPDATE_PID
+$exited = $false
 for ($i = 0; $i -lt 100; $i++) {
-  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }
+  if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { $exited = $true; break }
   Start-Sleep -Milliseconds 200
 }
+if (-not $exited) { exit 1 }
 Start-Sleep -Milliseconds 300
 if ($env:DOCKLET_UPDATE_KIND -eq 'msi') {
-  Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', $env:DOCKLET_UPDATE_INSTALLER
+  Start-Process -FilePath 'msiexec.exe' -ArgumentList "/i `"$env:DOCKLET_UPDATE_INSTALLER`""
 } else {
   Start-Process -FilePath $env:DOCKLET_UPDATE_INSTALLER
 }
@@ -573,7 +671,7 @@ if ($env:DOCKLET_UPDATE_KIND -eq 'msi') {
             Command::new("powershell.exe")
                 .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script])
                 .env("DOCKLET_UPDATE_PID", std::process::id().to_string())
-                .env("DOCKLET_UPDATE_INSTALLER", &target)
+                .env("DOCKLET_UPDATE_INSTALLER", &launch_target)
                 .env("DOCKLET_UPDATE_KIND", &ext)
                 .creation_flags(CREATE_NO_WINDOW)
                 .stdin(Stdio::null())
@@ -587,7 +685,7 @@ if ($env:DOCKLET_UPDATE_KIND -eq 'msi') {
             });
         }
         Command::new("explorer")
-            .arg(format!("/select,{}", target.display()))
+            .arg(format!("/select,{}", launch_target.display()))
             .spawn()
             .map_err(|e| internal(format!("无法打开安装包所在目录：{e}")))?;
         Ok(InstallOutcome {
@@ -598,7 +696,7 @@ if ($env:DOCKLET_UPDATE_KIND -eq 'msi') {
 
     #[cfg(all(not(target_os = "macos"), not(windows)))]
     {
-        let _ = ext;
+        let _ = (ext, can_auto_install);
         Command::new("xdg-open")
             .arg(&target)
             .spawn()
@@ -771,5 +869,64 @@ mod tests {
         );
         assert!(!stage2.exists(), "staging2 should be cleaned up even on failure");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn strip_windows_verbatim_prefix_handles_drive_unc_and_normal_paths() {
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\C:\Users\Alice\AppData\Roaming\Docklet\updates\Docklet.exe"),
+            r"C:\Users\Alice\AppData\Roaming\Docklet\updates\Docklet.exe"
+        );
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\UNC\fileserver\share\Docklet 0.3.5.msi"),
+            r"\\fileserver\share\Docklet 0.3.5.msi"
+        );
+        assert_eq!(
+            strip_windows_verbatim_str(r"\\?\unc\server\share\pkg.exe"),
+            r"\\server\share\pkg.exe"
+        );
+        assert_eq!(strip_windows_verbatim_str(r"C:\normal\path.exe"), r"C:\normal\path.exe");
+        assert_eq!(strip_windows_verbatim_str("/Applications/Docklet.app"), "/Applications/Docklet.app");
+        assert_eq!(strip_windows_verbatim_str("中文路径"), "中文路径");
+    }
+
+    #[test]
+    fn unverified_download_forces_open_manual_install_mode() {
+        for name in [
+            "Docklet-0.3.5-macos-arm64.zip",
+            "Docklet-0.3.5-macos-arm64.dmg",
+            "Docklet-0.3.5-windows-x64-setup.exe",
+            "Docklet-0.3.5-windows-x64.msi",
+        ] {
+            assert_eq!(choose_install_mode(Path::new(name), false), "open_manual");
+        }
+    }
+
+    #[test]
+    fn install_update_rejects_toctou_tampering_and_falls_back_when_unrecorded() {
+        let dir = std::env::temp_dir().join(format!("docklet-toctou-test-{}", std::process::id()));
+        let updates = dir.join("updates");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&updates).unwrap();
+
+        let pkg = updates.join("Docklet-0.3.5-macos-arm64.zip");
+        fs::write(&pkg, b"authentic-package-bytes").unwrap();
+        let canonical = fs::canonicalize(&pkg).unwrap();
+        let expected_hash = vault::hex_sha256(b"authentic-package-bytes");
+        record_verified_download(canonical.clone(), expected_hash);
+
+        // Unmodified file passes verification.
+        assert_eq!(verify_recorded_hash(&canonical).unwrap(), true);
+
+        // Tamper with the file on disk after download -> install_update_in MUST reject it.
+        fs::write(&pkg, b"tampered-package-bytes").unwrap();
+        let err = install_update_in(pkg.to_str().unwrap(), &updates).unwrap_err();
+        assert!(err.to_string().contains("SHA-256"), "expected SHA-256 mismatch error, got: {err}");
+
+        // Unrecorded file returns Ok(false) so auto-install is disabled (manual fallback only).
+        clear_verified_download(&canonical);
+        assert_eq!(verify_recorded_hash(&canonical).unwrap(), false);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

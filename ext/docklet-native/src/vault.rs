@@ -69,6 +69,28 @@ struct ConnectionMeta {
     tunnel: Option<SshTunnelConfig>,
 }
 
+fn zeroize_bytes(buf: &mut [u8]) {
+    for b in buf.iter_mut() {
+        // SAFETY: `b` is a valid, aligned, exclusively borrowed byte.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+fn zeroize_string(s: &mut String) {
+    // SAFETY: writing ASCII NUL bytes (`0x00`) preserves valid UTF-8.
+    unsafe { zeroize_bytes(s.as_bytes_mut()) };
+    s.clear();
+}
+
+struct KeyMaterial([u8; 32]);
+
+impl Drop for KeyMaterial {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.0);
+    }
+}
+
 pub(crate) fn internal(message: impl Into<String>) -> DatabaseError {
     DatabaseError::Internal { message: message.into() }
 }
@@ -148,6 +170,11 @@ pub(crate) fn data_dir() -> Result<PathBuf, DatabaseError> {
 fn open_connection(dir: &Path) -> Result<Connection, DatabaseError> {
     fs::create_dir_all(dir)
         .map_err(|e| internal(format!("cannot create {}: {e}", dir.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
     let path = dir.join("docklet.db");
     if !path.exists() {
         let mut options = fs::OpenOptions::new();
@@ -240,18 +267,47 @@ pub(crate) fn with_db<T>(work: impl FnOnce(&Connection, &Path) -> Result<T, Data
 
 const KEY_FILE: &str = "docklet.key";
 
+/// Publishes a newly written temp key file at `path` without overwriting a concurrent creator.
+/// Returns `true` if this call won the race via `hard_link`.
+fn publish_key_file(tmp: &Path, path: &Path) -> bool {
+    match fs::hard_link(tmp, path) {
+        Ok(()) => {
+            let _ = fs::remove_file(tmp);
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(tmp);
+            false
+        }
+        Err(_) => {
+            // Fall back to rename only when `hard_link` is unsupported on the filesystem.
+            let _ = fs::rename(tmp, path);
+            let _ = fs::remove_file(tmp);
+            false
+        }
+    }
+}
+
 /// Reads or atomically creates the 32-byte owner-only AES-256-GCM key (race-free).
-fn key(dir: &Path) -> Result<aes_gcm::Key<aes_gcm::Aes256Gcm>, DatabaseError> {
+fn key(dir: &Path) -> Result<KeyMaterial, DatabaseError> {
     let path = dir.join(KEY_FILE);
     match fs::read(&path) {
-        Ok(bytes) if bytes.len() == 32 => return Ok(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&bytes)),
-        Ok(_) => return Err(internal(format!("{} is damaged: the saved passwords cannot be read", path.display()))),
+        Ok(mut bytes) if bytes.len() == 32 => {
+            let mut raw = [0u8; 32];
+            raw.copy_from_slice(&bytes);
+            zeroize_bytes(&mut bytes);
+            return Ok(KeyMaterial(raw));
+        }
+        Ok(mut bytes) => {
+            zeroize_bytes(&mut bytes);
+            return Err(internal(format!("{} is damaged: the saved passwords cannot be read", path.display())));
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(internal(format!("cannot read {}: {e}", path.display()))),
     }
-    let mut bytes = [0u8; 32];
+    let mut bytes = KeyMaterial([0u8; 32]);
     let mut suffix = [0u8; 6];
-    getrandom::fill(&mut bytes).map_err(|e| internal(format!("no randomness for a key: {e}")))?;
+    getrandom::fill(&mut bytes.0).map_err(|e| internal(format!("no randomness for a key: {e}")))?;
     let _ = getrandom::fill(&mut suffix);
     let tmp = dir.join(format!(
         ".{KEY_FILE}.{}",
@@ -265,31 +321,32 @@ fn key(dir: &Path) -> Result<aes_gcm::Key<aes_gcm::Aes256Gcm>, DatabaseError> {
         options.mode(0o600);
     }
     let write_res = options.open(&tmp).and_then(|mut f| {
-        f.write_all(&bytes)?;
+        f.write_all(&bytes.0)?;
         f.sync_all()
     });
     if let Err(e) = write_res {
         let _ = fs::remove_file(&tmp);
         return Err(internal(format!("cannot create {}: {e}", path.display())));
     }
-    // Atomic link avoids clobbering a concurrent creator; fall back to rename if hard_link unsupported.
-    if fs::hard_link(&tmp, &path).is_ok() {
-        let _ = fs::remove_file(&tmp);
-        return Ok(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&bytes));
+    if publish_key_file(&tmp, &path) {
+        return Ok(bytes);
     }
-    let _ = fs::rename(&tmp, &path);
-    let _ = fs::remove_file(&tmp);
-    let final_bytes = fs::read(&path)
+    drop(bytes);
+    let mut final_bytes = fs::read(&path)
         .map_err(|e| internal(format!("cannot read {}: {e}", path.display())))?;
     if final_bytes.len() != 32 {
+        zeroize_bytes(&mut final_bytes);
         return Err(internal(format!("{} is damaged: the saved passwords cannot be read", path.display())));
     }
-    Ok(*aes_gcm::Key::<aes_gcm::Aes256Gcm>::from_slice(&final_bytes))
+    let mut raw = [0u8; 32];
+    raw.copy_from_slice(&final_bytes);
+    zeroize_bytes(&mut final_bytes);
+    Ok(KeyMaterial(raw))
 }
 
-fn encrypt(dir: &Path, password: &str) -> Result<(Vec<u8>, Vec<u8>), DatabaseError> {
+fn encrypt_with_key(key_mat: &KeyMaterial, password: &str) -> Result<(Vec<u8>, Vec<u8>), DatabaseError> {
     use aes_gcm::aead::{Aead, KeyInit};
-    let cipher = aes_gcm::Aes256Gcm::new(&key(dir)?);
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(&key_mat.0).expect("32-byte key");
     let mut nonce = [0u8; 12];
     getrandom::fill(&mut nonce).map_err(|e| internal(format!("no randomness for a nonce: {e}")))?;
     let ciphertext = cipher
@@ -298,16 +355,29 @@ fn encrypt(dir: &Path, password: &str) -> Result<(Vec<u8>, Vec<u8>), DatabaseErr
     Ok((nonce.to_vec(), ciphertext))
 }
 
+fn encrypt(dir: &Path, password: &str) -> Result<(Vec<u8>, Vec<u8>), DatabaseError> {
+    let key_mat = key(dir)?;
+    encrypt_with_key(&key_mat, password)
+}
+
 fn decrypt(dir: &Path, nonce: &[u8], ciphertext: &[u8]) -> Result<Secret, DatabaseError> {
     use aes_gcm::aead::{Aead, KeyInit};
-    let cipher = aes_gcm::Aes256Gcm::new(&key(dir)?);
+    let key_mat = key(dir)?;
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(&key_mat.0).expect("32-byte key");
     if nonce.len() != 12 {
         return Err(internal("a saved password is damaged"));
     }
     let plain = cipher
         .decrypt(aes_gcm::Nonce::from_slice(nonce), ciphertext)
         .map_err(|_| internal("a saved password cannot be decrypted (docklet.key was replaced?): enter it again"))?;
-    String::from_utf8(plain).map(Secret::new).map_err(|_| internal("a saved password is damaged"))
+    match String::from_utf8(plain) {
+        Ok(s) => Ok(Secret::new(s)),
+        Err(e) => {
+            let mut raw = e.into_bytes();
+            zeroize_bytes(&mut raw);
+            Err(internal("a saved password is damaged"))
+        }
+    }
 }
 
 fn encrypt_plaintext(db: &Connection, dir: &Path) -> Result<(), DatabaseError> {
@@ -351,8 +421,7 @@ fn import_json(db: &Connection, dir: &Path) -> Result<(), DatabaseError> {
     fs::remove_file(&path).map_err(|e| internal(format!("cannot remove connections.json: {e}")))
 }
 
-fn write_connections(db: &Connection, connections: &[SavedConnection]) -> Result<(), DatabaseError> {
-    let tx = db.unchecked_transaction().map_err(storage)?;
+fn write_connections_in_tx(tx: &rusqlite::Transaction<'_>, connections: &[SavedConnection]) -> Result<(), DatabaseError> {
     tx.execute("DELETE FROM connections", []).map_err(storage)?;
     for (position, connection) in connections.iter().enumerate() {
         let config = serde_json::to_string(&connection.config).expect("config serializes");
@@ -385,6 +454,12 @@ fn write_connections(db: &Connection, connections: &[SavedConnection]) -> Result
         [],
     )
     .map_err(storage)?;
+    Ok(())
+}
+
+fn write_connections(db: &Connection, connections: &[SavedConnection]) -> Result<(), DatabaseError> {
+    let tx = db.unchecked_transaction().map_err(storage)?;
+    write_connections_in_tx(&tx, connections)?;
     tx.commit().map_err(storage)
 }
 
@@ -494,48 +569,50 @@ pub fn connection_tunnel(id: &str) -> Result<Option<SshTunnelConfig>, DatabaseEr
     })
 }
 
+fn load_connections_from_db(db: &Connection) -> Result<Vec<SavedConnection>, DatabaseError> {
+    let mut stmt = db
+        .prepare_cached("SELECT id, name, config, schemas, meta FROM connections ORDER BY position")
+        .map_err(storage)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(storage)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, name, config, schemas, meta) = row.map_err(storage)?;
+        let config = serde_json::from_str(&config)
+            .map_err(|e| internal(format!("connection {id} has an unreadable config: {e}")))?;
+        let schemas = schemas
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(|e| internal(format!("connection {id} has unreadable schemas: {e}")))?;
+        let meta: ConnectionMeta = meta
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        out.push(SavedConnection {
+            id,
+            name,
+            config,
+            schemas,
+            environment: meta.environment,
+            group: meta.group,
+            read_only: meta.read_only,
+            tunnel: meta.tunnel,
+        });
+    }
+    Ok(out)
+}
+
 pub fn load_connections() -> Result<Vec<SavedConnection>, DatabaseError> {
-    with_db(|db, _| {
-        let mut stmt = db
-            .prepare_cached("SELECT id, name, config, schemas, meta FROM connections ORDER BY position")
-            .map_err(storage)?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                ))
-            })
-            .map_err(storage)?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, name, config, schemas, meta) = row.map_err(storage)?;
-            let config = serde_json::from_str(&config)
-                .map_err(|e| internal(format!("connection {id} has an unreadable config: {e}")))?;
-            let schemas = schemas
-                .map(|s| serde_json::from_str(&s))
-                .transpose()
-                .map_err(|e| internal(format!("connection {id} has unreadable schemas: {e}")))?;
-            let meta: ConnectionMeta = meta
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_default();
-            out.push(SavedConnection {
-                id,
-                name,
-                config,
-                schemas,
-                environment: meta.environment,
-                group: meta.group,
-                read_only: meta.read_only,
-                tunnel: meta.tunnel,
-            });
-        }
-        Ok(out)
-    })
+    with_db(|db, _| load_connections_from_db(db))
 }
 
 pub fn save_connections(connections: &[SavedConnection]) -> Result<(), DatabaseError> {
@@ -655,44 +732,61 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, DatabaseError> {
     Ok(out)
 }
 
-/// RFC 2104 HMAC-SHA256 using `sha2::Sha256`.
-fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut block = [0u8; 64];
-    if key.len() > 64 {
-        block[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for i in 0..64 {
-        ipad[i] ^= block[i];
-        opad[i] ^= block[i];
-    }
-    let mut inner = Sha256::new();
-    inner.update(ipad);
-    inner.update(data);
-    let inner_hash = inner.finalize();
+/// Precomputed RFC 2104 HMAC-SHA256 key states (`inner_init` / `outer_init`) so
+/// PBKDF2 clones the initial states instead of re-hashing the 64-byte pads each round.
+struct HmacSha256Key {
+    inner_init: Sha256,
+    outer_init: Sha256,
+}
 
-    let mut outer = Sha256::new();
-    outer.update(opad);
-    outer.update(inner_hash);
-    outer.finalize().into()
+impl HmacSha256Key {
+    fn new(key: &[u8]) -> Self {
+        let mut block = [0u8; 64];
+        if key.len() > 64 {
+            block[..32].copy_from_slice(&Sha256::digest(key));
+        } else {
+            block[..key.len()].copy_from_slice(key);
+        }
+        let mut ipad = [0x36u8; 64];
+        let mut opad = [0x5cu8; 64];
+        for i in 0..64 {
+            ipad[i] ^= block[i];
+            opad[i] ^= block[i];
+        }
+        let inner_init = Sha256::new().chain_update(ipad);
+        let outer_init = Sha256::new().chain_update(opad);
+        zeroize_bytes(&mut block);
+        zeroize_bytes(&mut ipad);
+        zeroize_bytes(&mut opad);
+        Self { inner_init, outer_init }
+    }
+
+    fn mac(&self, data: &[u8]) -> [u8; 32] {
+        let mut inner = self.inner_init.clone();
+        inner.update(data);
+        let inner_hash = inner.finalize();
+
+        let mut outer = self.outer_init.clone();
+        outer.update(inner_hash);
+        outer.finalize().into()
+    }
 }
 
 /// RFC 2898 PBKDF2-HMAC-SHA256 deriving a 32-byte AES-256 key (single block, i = 1).
 fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let hmac = HmacSha256Key::new(password);
     let mut salt_block = Vec::with_capacity(salt.len() + 4);
     salt_block.extend_from_slice(salt);
     salt_block.extend_from_slice(&1u32.to_be_bytes());
-    let mut u = hmac_sha256(password, &salt_block);
+    let mut u = hmac.mac(&salt_block);
     let mut out = u;
     for _ in 1..iterations {
-        u = hmac_sha256(password, &u);
+        u = hmac.mac(&u);
         for (o, b) in out.iter_mut().zip(u.iter()) {
             *o ^= *b;
         }
     }
+    zeroize_bytes(&mut u);
     out
 }
 
@@ -702,6 +796,14 @@ pub(crate) struct BackupPayload {
     pub(crate) connections: Vec<SavedConnection>,
     #[serde(default)]
     pub(crate) passwords: BTreeMap<String, String>,
+}
+
+impl Drop for BackupPayload {
+    fn drop(&mut self) {
+        for pw in self.passwords.values_mut() {
+            zeroize_string(pw);
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -745,26 +847,31 @@ pub struct BackupImportResult {
 
 fn encode_backup(
     connections: Vec<SavedConnection>,
-    passwords: BTreeMap<String, String>,
+    mut passwords: BTreeMap<String, String>,
     include_passwords: bool,
     passphrase: &str,
 ) -> Result<String, DatabaseError> {
     use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
     let file = if include_passwords {
         if passphrase.chars().count() < 6 {
+            for pw in passwords.values_mut() {
+                zeroize_string(pw);
+            }
             return Err(internal("加密导出含密码的备份时，口令长度不能少于 6 位"));
         }
         let mut salt = [0u8; 16];
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut salt).map_err(|e| internal(format!("无法生成随机盐：{e}")))?;
         getrandom::fill(&mut nonce).map_err(|e| internal(format!("无法生成随机 Nonce：{e}")))?;
-        let key_bytes = pbkdf2_hmac_sha256(passphrase.as_bytes(), &salt, PBKDF2_ITERATIONS);
-        let cipher = Aes256Gcm::new_from_slice(&key_bytes).expect("32-byte key");
-        let plaintext = serde_json::to_vec(&BackupPayload { connections, passwords })
+        let key_mat = KeyMaterial(pbkdf2_hmac_sha256(passphrase.as_bytes(), &salt, PBKDF2_ITERATIONS));
+        let cipher = Aes256Gcm::new_from_slice(&key_mat.0).expect("32-byte key");
+        let payload = BackupPayload { connections, passwords };
+        let mut plaintext = serde_json::to_vec(&payload)
             .map_err(|e| internal(format!("序列化备份失败：{e}")))?;
-        let ciphertext = cipher
-            .encrypt(Nonce::from_slice(&nonce), plaintext.as_slice())
-            .map_err(|_| internal("加密备份失败"))?;
+        drop(payload);
+        let enc_res = cipher.encrypt(Nonce::from_slice(&nonce), plaintext.as_slice());
+        zeroize_bytes(&mut plaintext);
+        let ciphertext = enc_res.map_err(|_| internal("加密备份失败"))?;
         BackupFile {
             format: BACKUP_FORMAT.into(),
             version: BACKUP_VERSION,
@@ -777,6 +884,9 @@ fn encode_backup(
             ciphertext: Some(encode_hex(&ciphertext)),
         }
     } else {
+        for pw in passwords.values_mut() {
+            zeroize_string(pw);
+        }
         BackupFile {
             format: BACKUP_FORMAT.into(),
             version: BACKUP_VERSION,
@@ -812,22 +922,31 @@ pub(crate) fn decode_backup(raw: &str, passphrase: &str) -> Result<BackupPayload
     if passphrase.is_empty() {
         return Err(internal("此备份文件已加密，请输入备份口令"));
     }
+    if file.kdf.as_deref() != Some("pbkdf2-hmac-sha256") {
+        return Err(internal("加密备份使用了不支持的密钥派生算法"));
+    }
     let iterations = file.iterations.ok_or_else(|| internal("加密备份缺少迭代次数"))?;
     if !(10_000..=2_000_000).contains(&iterations) {
         return Err(internal("加密备份的密钥派生参数超出安全范围"));
     }
     let salt = decode_hex(file.salt.as_deref().ok_or_else(|| internal("加密备份缺少盐值"))?)?;
+    if salt.len() < 16 {
+        return Err(internal("加密备份的盐值长度不足"));
+    }
     let nonce = decode_hex(file.nonce.as_deref().ok_or_else(|| internal("加密备份缺少 Nonce"))?)?;
     if nonce.len() != 12 {
         return Err(internal("加密备份的 Nonce 长度无效"));
     }
     let ciphertext = decode_hex(file.ciphertext.as_deref().ok_or_else(|| internal("加密备份缺少密文"))?)?;
-    let key_bytes = pbkdf2_hmac_sha256(passphrase.as_bytes(), &salt, iterations);
-    let cipher = Aes256Gcm::new_from_slice(&key_bytes).expect("32-byte key");
-    let plaintext = cipher
+    let key_mat = KeyMaterial(pbkdf2_hmac_sha256(passphrase.as_bytes(), &salt, iterations));
+    let cipher = Aes256Gcm::new_from_slice(&key_mat.0).expect("32-byte key");
+    let mut plaintext = cipher
         .decrypt(Nonce::from_slice(&nonce), ciphertext.as_slice())
         .map_err(|_| internal("备份口令不正确或文件已被篡改"))?;
-    serde_json::from_slice::<BackupPayload>(&plaintext).map_err(|_| internal("解密后的备份内容格式无效"))
+    let decoded = serde_json::from_slice::<BackupPayload>(&plaintext)
+        .map_err(|_| internal("解密后的备份内容格式无效"));
+    zeroize_bytes(&mut plaintext);
+    decoded
 }
 
 fn read_backup_text(path: &Path) -> Result<String, DatabaseError> {
@@ -869,41 +988,74 @@ pub fn inspect_backup(path: &Path) -> Result<BackupPreview, DatabaseError> {
     })
 }
 
-pub fn import_backup_file(path: &Path, passphrase: &str, mode: &str) -> Result<BackupImportResult, DatabaseError> {
-    let raw = read_backup_text(path)?;
-    let payload = decode_backup(&raw, passphrase)?;
-    let incoming = payload.connections;
+fn import_backup_in_db(
+    db: &Connection,
+    dir: &Path,
+    mut payload: BackupPayload,
+    mode: &str,
+) -> Result<BackupImportResult, DatabaseError> {
+    let incoming = std::mem::take(&mut payload.connections);
+    let valid_ids: std::collections::HashSet<&str> = incoming.iter().map(|c| c.id.as_str()).collect();
+    let passwords_to_restore: Vec<(&str, &str)> = payload
+        .passwords
+        .iter()
+        .filter_map(|(k, pw)| {
+            let base_id = k.strip_prefix("ssh:").unwrap_or(k.as_str());
+            valid_ids.contains(base_id).then_some((k.as_str(), pw.as_str()))
+        })
+        .collect();
+
+    // Load `docklet.key` and encrypt every password upfront so any failure aborts
+    // before mutating SQLite; then commit connections + secrets in a single transaction.
+    let encrypted_passwords: Vec<(String, Vec<u8>, Vec<u8>)> = if passwords_to_restore.is_empty() {
+        Vec::new()
+    } else {
+        let key_mat = key(dir)?;
+        let mut out = Vec::with_capacity(passwords_to_restore.len());
+        for (conn_id, pw) in &passwords_to_restore {
+            let (nonce, ciphertext) = encrypt_with_key(&key_mat, pw)?;
+            out.push(((*conn_id).to_owned(), nonce, ciphertext));
+        }
+        out
+    };
+    drop(payload);
+
     let mut imported = 0usize;
     let mut updated = 0usize;
 
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(storage)?;
+
     let merged = if mode == "replace" {
         imported = incoming.len();
-        incoming.clone()
+        incoming
     } else {
-        let mut current = load_connections()?;
-        for item in &incoming {
+        let mut current = load_connections_from_db(&tx)?;
+        for item in incoming {
             if let Some(existing) = current.iter_mut().find(|c| c.id == item.id) {
-                *existing = item.clone();
+                *existing = item;
                 updated += 1;
             } else {
-                current.push(item.clone());
+                current.push(item);
                 imported += 1;
             }
         }
         current
     };
 
-    save_connections(&merged)?;
+    write_connections_in_tx(&tx, &merged)?;
 
-    let valid_ids: std::collections::HashSet<String> = incoming.iter().map(|c| c.id.clone()).collect();
-    let mut passwords_restored = 0usize;
-    for (key, pw) in &payload.passwords {
-        let base_id = key.strip_prefix("ssh:").unwrap_or(key.as_str());
-        if valid_ids.contains(base_id) {
-            set_password(key, &Secret::new(pw.clone()))?;
-            passwords_restored += 1;
-        }
+    let passwords_restored = encrypted_passwords.len();
+    for (conn_id, nonce, ciphertext) in &encrypted_passwords {
+        tx.execute(
+            "INSERT INTO secrets (connection_id, nonce, ciphertext) VALUES (?1, ?2, ?3)
+             ON CONFLICT(connection_id) DO UPDATE SET nonce = excluded.nonce, ciphertext = excluded.ciphertext",
+            params![conn_id, nonce, ciphertext],
+        )
+        .map_err(storage)?;
     }
+
+    tx.commit().map_err(storage)?;
 
     Ok(BackupImportResult {
         imported,
@@ -912,6 +1064,12 @@ pub fn import_backup_file(path: &Path, passphrase: &str, mode: &str) -> Result<B
         passwords_restored,
         connections: merged,
     })
+}
+
+pub fn import_backup_file(path: &Path, passphrase: &str, mode: &str) -> Result<BackupImportResult, DatabaseError> {
+    let raw = read_backup_text(path)?;
+    let payload = decode_backup(&raw, passphrase)?;
+    with_db(|db, dir| import_backup_in_db(db, dir, payload, mode))
 }
 
 #[cfg(test)]
@@ -949,6 +1107,115 @@ mod tests {
             encode_hex(&pbkdf2_hmac_sha256(b"password", b"salt", 4096)),
             "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
         );
+        assert_eq!(
+            encode_hex(&pbkdf2_hmac_sha256(
+                b"passwordPASSWORDpassword",
+                b"saltSALTsaltSALTsaltSALTsaltSALTsalt",
+                4096
+            )),
+            "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1"
+        );
+        // Key > 64 bytes exercises HMAC key pre-hashing branch.
+        let long_key = b"passwordPASSWORDpassword".repeat(4);
+        assert_eq!(
+            encode_hex(&pbkdf2_hmac_sha256(&long_key, b"saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096)),
+            "15eaf92a9dbcd409c20d8efc38b2804b3b502797892487512d5321fb5fc879c6"
+        );
+    }
+
+    #[test]
+    fn decode_backup_rejects_invalid_kdf_and_short_salt() {
+        let conns = vec![connection("c1")];
+        let enc = encode_backup(conns, BTreeMap::new(), true, "valid-pass").unwrap();
+
+        // Unsupported KDF or missing KDF rejected.
+        let mut bad_kdf: BackupFile = serde_json::from_str(&enc).unwrap();
+        bad_kdf.kdf = Some("sha1".into());
+        assert!(decode_backup(&serde_json::to_string(&bad_kdf).unwrap(), "valid-pass").is_err());
+
+        let mut missing_kdf: BackupFile = serde_json::from_str(&enc).unwrap();
+        missing_kdf.kdf = None;
+        assert!(decode_backup(&serde_json::to_string(&missing_kdf).unwrap(), "valid-pass").is_err());
+
+        // Salt shorter than 16 bytes rejected.
+        let mut short_salt: BackupFile = serde_json::from_str(&enc).unwrap();
+        short_salt.salt = Some(encode_hex(&[0x11u8; 15]));
+        assert!(decode_backup(&serde_json::to_string(&short_salt).unwrap(), "valid-pass").is_err());
+    }
+
+    #[test]
+    fn publish_key_file_preserves_existing_key_on_already_exists() {
+        let dir = std::env::temp_dir().join(format!("docklet-key-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let key_path = dir.join(KEY_FILE);
+        let original = [0xAAu8; 32];
+        let racing = [0xBBu8; 32];
+
+        // First publish into missing target wins via hard_link.
+        let tmp1 = dir.join(".docklet.key.first");
+        fs::write(&tmp1, &original).unwrap();
+        assert!(publish_key_file(&tmp1, &key_path));
+        assert!(!tmp1.exists());
+        assert_eq!(fs::read(&key_path).unwrap(), original);
+
+        // Concurrent creator hitting AlreadyExists MUST NOT overwrite existing key via rename!
+        let tmp2 = dir.join(".docklet.key.second");
+        fs::write(&tmp2, &racing).unwrap();
+        assert!(!publish_key_file(&tmp2, &key_path));
+        assert!(!tmp2.exists());
+        assert_eq!(fs::read(&key_path).unwrap(), original);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_backup_replace_rolls_back_on_key_or_sql_failure() {
+        let dir = std::env::temp_dir().join(format!("docklet-backup-atomic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let db = open_connection(&dir).unwrap();
+
+        // Seed an existing connection and encrypted secret.
+        let existing = vec![connection("existing-1")];
+        write_connections(&db, &existing).unwrap();
+        let (nonce, ct) = encrypt(&dir, "existing-secret").unwrap();
+        db.execute(
+            "INSERT INTO secrets (connection_id, nonce, ciphertext) VALUES (?1, ?2, ?3)",
+            params!["existing-1", nonce, ct],
+        )
+        .unwrap();
+
+        // Case 1: Damaged docklet.key causes upfront key(dir) failure -> existing data untouched.
+        let saved_key = fs::read(dir.join(KEY_FILE)).unwrap();
+        fs::write(dir.join(KEY_FILE), b"corrupted").unwrap();
+        let mut pws = BTreeMap::new();
+        pws.insert("new-1".into(), "new-secret".into());
+        let bad_key_payload = BackupPayload { connections: vec![connection("new-1")], passwords: pws };
+        assert!(import_backup_in_db(&db, &dir, bad_key_payload, "replace").is_err());
+        assert_eq!(load_connections_from_db(&db).unwrap(), existing);
+        fs::write(dir.join(KEY_FILE), &saved_key).unwrap();
+        let (n_check, c_check): (Vec<u8>, Vec<u8>) = db
+            .query_row("SELECT nonce, ciphertext FROM secrets WHERE connection_id = 'existing-1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(decrypt(&dir, &n_check, &c_check).unwrap().expose(), "existing-secret");
+
+        // Case 2: Mid-transaction SQL failure (duplicate PK) rolls back DELETE + INSERT atomically.
+        let mut pws2 = BTreeMap::new();
+        pws2.insert("dup".into(), "secret-dup".into());
+        let dup_payload = BackupPayload {
+            connections: vec![connection("dup"), connection("dup")],
+            passwords: pws2,
+        };
+        assert!(import_backup_in_db(&db, &dir, dup_payload, "replace").is_err());
+        assert_eq!(load_connections_from_db(&db).unwrap(), existing);
+        let secret_count: i64 = db
+            .query_row("SELECT COUNT(*) FROM secrets WHERE connection_id = 'existing-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(secret_count, 1);
+
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1093,6 +1360,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(dir_mode & 0o777, 0o700);
             let mode = fs::metadata(dir.join("docklet.db")).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }

@@ -84,6 +84,33 @@ impl DriverRegistry {
         }
     }
 
+    /// Drops the loaded driver process for `kind` and detaches its open connections/tunnels
+    /// so executables can be safely replaced or removed on Windows.
+    pub fn unload_kind(&self, kind: DatabaseKind) {
+        let removed = {
+            self.drivers
+                .write()
+                .expect("driver table poisoned")
+                .remove(&kind)
+        };
+        drop(removed);
+        let mut dropped_ids = Vec::new();
+        self.connections
+            .lock()
+            .expect("connection table poisoned")
+            .retain(|id, k| {
+                if *k == kind {
+                    dropped_ids.push(id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        for id in &dropped_ids {
+            tunnel::detach(id);
+        }
+    }
+
     pub fn kinds(&self) -> Vec<DatabaseKind> {
         let drivers = self.drivers.read().expect("driver table poisoned");
         let mut kinds: Vec<_> = drivers.keys().copied().collect();
@@ -129,9 +156,9 @@ impl DriverRegistry {
     }
 
     pub fn disconnect(&self, connection: &ConnectionId) -> Result<(), DatabaseError> {
-        block_on(self.driver_for(connection)?.disconnect(connection))?;
+        let res = self.driver_for(connection).and_then(|d| block_on(d.disconnect(connection)));
         self.connections.lock().expect("connection table poisoned").remove(connection);
-        Ok(())
+        res
     }
 
     delegate_conn! {
@@ -192,5 +219,30 @@ mod tests {
             registry.connect(config, None),
             Err(DatabaseError::Unsupported { kind: DatabaseKind::Sqlite, .. })
         ));
+    }
+
+    #[test]
+    fn disconnect_removes_connection_even_when_driver_errors() {
+        let registry = DriverRegistry::new();
+        registry.load(&[oracle("0.1.1")]);
+        let id = ConnectionId("oracle-err".into());
+        registry.connections.lock().unwrap().insert(id.clone(), DatabaseKind::Oracle);
+        // `/drivers/oracle/run` does not exist so RemoteDriver::disconnect returns Err,
+        // yet the stale connection entry must still be removed from `connections`.
+        assert!(registry.disconnect(&id).is_err());
+        assert!(!registry.connections.lock().unwrap().contains_key(&id));
+    }
+
+    #[test]
+    fn unload_kind_drops_driver_and_its_connections() {
+        let registry = DriverRegistry::new();
+        registry.load(&[oracle("0.1.1")]);
+        let id = ConnectionId("oracle-1".into());
+        registry.connections.lock().unwrap().insert(id.clone(), DatabaseKind::Oracle);
+        assert_eq!(registry.kinds(), vec![DatabaseKind::Oracle]);
+
+        registry.unload_kind(DatabaseKind::Oracle);
+        assert!(registry.kinds().is_empty());
+        assert!(!registry.connections.lock().unwrap().contains_key(&id));
     }
 }

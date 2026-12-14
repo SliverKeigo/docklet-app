@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use docklet_driver_api::{ConnectionConfig, ConnectionId, DatabaseError, Secret};
@@ -31,17 +31,42 @@ impl Drop for ActiveTunnel {
 }
 
 static TUNNELS: LazyLock<Mutex<HashMap<ConnectionId, ActiveTunnel>>> = LazyLock::new(Default::default);
+static ATEXIT_REGISTERED: Once = Once::new();
 
-pub fn attach(id: ConnectionId, tunnel: ActiveTunnel) {
-    if let Ok(mut map) = TUNNELS.lock() {
-        map.insert(id, tunnel);
+extern "C" fn cleanup_tunnels_on_exit() {
+    match TUNNELS.try_lock() {
+        Ok(mut map) => {
+            map.clear();
+        }
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            poisoned.into_inner().clear();
+        }
+        Err(std::sync::TryLockError::WouldBlock) => {}
     }
 }
 
+fn register_exit_cleanup() {
+    ATEXIT_REGISTERED.call_once(|| {
+        unsafe extern "C" {
+            fn atexit(cb: extern "C" fn()) -> std::ffi::c_int;
+        }
+        // SAFETY: `cleanup_tunnels_on_exit` is a valid `extern "C"` callback that only
+        // uses non-blocking `try_lock` on `TUNNELS` and drops active child processes.
+        unsafe {
+            let _ = atexit(cleanup_tunnels_on_exit);
+        }
+    });
+}
+
+pub fn attach(id: ConnectionId, tunnel: ActiveTunnel) {
+    register_exit_cleanup();
+    let mut map = TUNNELS.lock().unwrap_or_else(|e| e.into_inner());
+    map.insert(id, tunnel);
+}
+
 pub fn detach(id: &ConnectionId) {
-    if let Ok(mut map) = TUNNELS.lock() {
-        map.remove(id);
-    }
+    let mut map = TUNNELS.lock().unwrap_or_else(|e| e.into_inner());
+    map.remove(id);
 }
 
 pub fn rewrite_config(config: &ConnectionConfig, local_port: u16) -> Option<(String, u16, ConnectionConfig)> {
@@ -174,6 +199,11 @@ pub fn open(
     let local_port = pick_local_port()?;
     let forward = format_forward_spec(local_port, target_host, target_port);
     let mut cmd = Command::new("ssh");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
     cmd.args([
         "-N",
         "-T",
@@ -320,5 +350,30 @@ mod tests {
         assert!(validate_tunnel_endpoint(&bad_ws).is_err());
         assert_eq!(format_forward_spec(12345, "::1", 5432), "127.0.0.1:12345:[::1]:5432");
         assert_eq!(format_forward_spec(12345, "db.internal", 5432), "127.0.0.1:12345:db.internal:5432");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_cleanup_drains_tunnels_and_terminates_children() {
+        let child = Command::new("/bin/sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let id = ConnectionId(format!("test-tunnel-cleanup-{pid}"));
+        attach(
+            id.clone(),
+            ActiveTunnel {
+                child,
+                local_port: 0,
+                askpass_script: None,
+            },
+        );
+        assert!(TUNNELS.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id));
+        cleanup_tunnels_on_exit();
+        assert!(!TUNNELS.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id));
     }
 }
