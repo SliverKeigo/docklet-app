@@ -142,11 +142,11 @@ test("in-app updater checks GitHub Releases, downloads with verification, and su
       currentVersion: "0.3.2",
       latestVersion: "0.3.3",
       hasUpdate: true,
-      releaseUrl: "https://github.com/SliverKeigo/docklet-app/releases/tag/v0.3.3",
+      releaseUrl: "https://github.com/docklet-db/docklet-app/releases/tag/v0.3.3",
       notes: "新增左侧可编程对象查看与查询结果固定对比",
       publishedAt: "2026-12-12T10:00:00Z",
       assetName: "Docklet-0.3.3-macos-arm64.zip",
-      downloadUrl: "https://github.com/SliverKeigo/docklet-app/releases/download/v0.3.3/Docklet-0.3.3-macos-arm64.zip",
+      downloadUrl: "https://github.com/docklet-db/docklet-app/releases/download/v0.3.3/Docklet-0.3.3-macos-arm64.zip",
       assetSize: 11 * 1024 * 1024,
       sha256: "a".repeat(64),
     });
@@ -223,11 +223,11 @@ test("in-app updater formats Markdown release notes and turns Full Changelog int
           currentVersion: "0.1.2",
           latestVersion: "0.2.0",
           hasUpdate: true,
-          releaseUrl: "https://github.com/SliverKeigo/docklet-app/releases/tag/v0.2.0",
-          notes: "**Full Changelog**: https://github.com/SliverKeigo/docklet-app/compare/v0.1.2...v0.2.0",
+          releaseUrl: "https://github.com/docklet-db/docklet-app/releases/tag/v0.2.0",
+          notes: "**Full Changelog**: https://github.com/docklet-db/docklet-app/compare/v0.1.2...v0.2.0",
           publishedAt: "2026-12-11T10:00:00Z",
           assetName: "Docklet-0.2.0-macos-arm64.dmg",
-          downloadUrl: "https://github.com/SliverKeigo/docklet-app/releases/download/v0.2.0/Docklet-0.2.0-macos-arm64.dmg",
+          downloadUrl: "https://github.com/docklet-db/docklet-app/releases/download/v0.2.0/Docklet-0.2.0-macos-arm64.dmg",
           assetSize: 11 * 1024 * 1024,
           sha256: "b".repeat(64),
         }),
@@ -242,7 +242,7 @@ test("in-app updater formats Markdown release notes and turns Full Changelog int
   expect(app.texts().some((t) => t.includes("**Full Changelog**"))).toBe(false);
   expect(app.texts()).toContain("v0.1.2 → v0.2.0");
   await app.press("查看完整变更对比");
-  expect(app.openedUrls()).toEqual(["https://github.com/SliverKeigo/docklet-app/compare/v0.1.2...v0.2.0"]);
+  expect(app.openedUrls()).toEqual(["https://github.com/docklet-db/docklet-app/compare/v0.1.2...v0.2.0"]);
 });
 
 test("extensions manager deduplicates catalog + installed, supports search, tabs, category filters, updates and details", async () => {
@@ -265,9 +265,9 @@ test("extensions manager deduplicates catalog + installed, supports search, tabs
     },
   ];
   const catalog = [
-    { id: "er-diagram", name: "ER 关系图", description: "自动排版 ER 关系图", version: "0.2.0", apiVersion: "0.1.0", repository: "SliverKeigo/docklet-ext-er", available: true },
-    { id: "explain-visualizer", name: "执行计划诊断", description: "分析 EXPLAIN 慢查询", version: "0.1.0", apiVersion: "0.1.0", repository: "SliverKeigo/docklet-ext-explain", available: true },
-    { id: "codegen", name: "实体类代码生成", description: "生成 Java / TS / Go 实体类", version: "0.1.0", apiVersion: "0.1.0", repository: "SliverKeigo/docklet-ext-codegen", available: true },
+    { id: "er-diagram", name: "ER 关系图", description: "自动排版 ER 关系图", version: "0.2.0", apiVersion: "0.1.0", repository: "docklet-db/docklet-ext-er", available: true },
+    { id: "explain-visualizer", name: "执行计划诊断", description: "分析 EXPLAIN 慢查询", version: "0.1.0", apiVersion: "0.1.0", repository: "docklet-db/docklet-ext-explain", available: true },
+    { id: "codegen", name: "实体类代码生成", description: "生成 Java / TS / Go 实体类", version: "0.1.0", apiVersion: "0.1.0", repository: "docklet-db/docklet-ext-codegen", available: true },
   ];
   const modules = withDrivers(
     {
@@ -334,7 +334,7 @@ test("extensions manager deduplicates catalog + installed, supports search, tabs
   await app.press("ER 关系图 扩展详情");
   expect(app.texts()).toContain("模式右键 · 查看 ER 关系图");
   await app.press("查看 GitHub 仓库");
-  expect(app.openedUrls()).toContain("https://github.com/SliverKeigo/docklet-ext-er");
+  expect(app.openedUrls()).toContain("https://github.com/docklet-db/docklet-ext-er");
 
   // Update clears the 可更新 badge.
   await app.press("更新 ER 关系图 扩展");
@@ -355,8 +355,8 @@ test("drivers section offers a manual Update All button when 2+ drivers have new
     },
   ];
   const catalog = [
-    { id: "oracle", kind: "oracle", name: "Oracle", description: "Oracle 驱动", version: "0.1.8", apiVersion: "0.1.5", repository: "SliverKeigo/docklet-ext-oracle", available: true },
-    { id: "mysql", kind: "mysql", name: "MySQL", description: "MySQL 驱动", version: "0.1.2", apiVersion: "0.1.5", repository: "SliverKeigo/docklet-ext-mysql", available: true },
+    { id: "oracle", kind: "oracle", name: "Oracle", description: "Oracle 驱动", version: "0.1.8", apiVersion: "0.1.5", repository: "docklet-db/docklet-ext-oracle", available: true },
+    { id: "mysql", kind: "mysql", name: "MySQL", description: "MySQL 驱动", version: "0.1.2", apiVersion: "0.1.5", repository: "docklet-db/docklet-ext-mysql", available: true },
   ];
   const modules = {
     ...withDrivers(vault, installedDrivers),

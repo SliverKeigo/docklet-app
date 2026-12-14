@@ -6,7 +6,7 @@
 
 跨平台桌面数据库客户端，支持 Oracle、PostgreSQL、MySQL / MariaDB、SQL Server 与 SQLite。
 
-前端基于 [NSH](https://nsh.dev)（TSX + Tailwind），原生桥接层基于 Rust（`ext/docklet-native`），各数据库驱动以独立进程方式运行并通过 [docklet-driver-api](https://github.com/SliverKeigo/docklet-driver-api) 协议通信。
+前端基于 [NSH](https://nsh.dev)（TSX + Tailwind），原生桥接层基于 Rust（`ext/docklet-native`），各数据库驱动以独立进程方式运行并通过 [docklet-driver-api](https://github.com/docklet-db/docklet-driver-api) 协议通信。
 
 ## 核心功能
 
@@ -22,25 +22,25 @@
 
 | 仓库 | 类型 | 说明 |
 | --- | --- | --- |
-| [docklet-driver-api](https://github.com/SliverKeigo/docklet-driver-api) | 协议 | 驱动 IPC 协议与共享类型定义 |
-| [docklet-ext-oracle](https://github.com/SliverKeigo/docklet-ext-oracle) | 数据库驱动 | Oracle 驱动（纯 Go `go-ora`，无需 Instant Client） |
-| [docklet-ext-postgres](https://github.com/SliverKeigo/docklet-ext-postgres) | 数据库驱动 | PostgreSQL 驱动（纯 Rust，无需 `libpq`） |
-| [docklet-ext-mysql](https://github.com/SliverKeigo/docklet-ext-mysql) | 数据库驱动 | MySQL / MariaDB 驱动（纯 Rust `rustls`，无需 `libmysqlclient`） |
-| [docklet-ext-mssql](https://github.com/SliverKeigo/docklet-ext-mssql) | 数据库驱动 | Microsoft SQL Server 驱动（纯 Go `go-mssqldb`，无需 ODBC / FreeTDS） |
-| [docklet-ext-sqlite](https://github.com/SliverKeigo/docklet-ext-sqlite) | 数据库驱动 | SQLite 驱动（纯 Rust，内置 SQLite 3） |
-| [docklet-ext-er](https://github.com/SliverKeigo/docklet-ext-er) | 可选功能扩展 | 交互式自动排版 ER 关系图（Sugiyama 排版 + 高清 PNG / SVG / Markdown / Mermaid 导出） |
-| [docklet-ext-schema-diff](https://github.com/SliverKeigo/docklet-ext-schema-diff) | 可选功能扩展 | 表结构对比与五方言迁移 SQL 生成 |
-| [docklet-ext-data-diff](https://github.com/SliverKeigo/docklet-ext-data-diff) | 可选功能扩展 | 跨库/跨模式表数据逐行比对与五方言 `INSERT` / `UPDATE` / `DELETE` 同步 SQL 生成 |
-| [docklet-ext-explain](https://github.com/SliverKeigo/docklet-ext-explain) | 可选功能扩展 | 可视化执行计划树、成本/耗时占比与全表扫描风险诊断（Oracle / PG / MySQL / SQL Server / SQLite） |
-| [docklet-ext-sql-lint](https://github.com/SliverKeigo/docklet-ext-sql-lint) | 可选功能扩展 | 五方言 SQL 静态安全与性能审查（无 WHERE 删改、索引失效、金额用浮点、缺主键建表、Oracle IN 1000 项限制等） |
-| [docklet-ext-chart](https://github.com/SliverKeigo/docklet-ext-chart) | 可选功能扩展 | 查询结果一键可视化图表（柱状/横向条形/折线/环形占比图 + 高清 PNG / 矢量 SVG / 离线 HTML 报表导出） |
-| [docklet-ext-doc](https://github.com/SliverKeigo/docklet-ext-doc) | 可选功能扩展 | 全模式数据字典导出（Markdown 与带目录搜索的离线单文件 HTML） |
-| [docklet-ext-mock-data](https://github.com/SliverKeigo/docklet-ext-mock-data) | 可选功能扩展 | 确定性五方言智慧测试数据批量 `INSERT` SQL 生成器 |
-| [docklet-ext-codegen](https://github.com/SliverKeigo/docklet-ext-codegen) | 可选功能扩展 | 表结构一键生成 Java (MyBatis-Plus / JPA)、TypeScript / Zod、Go、Rust、Python Pydantic 实体类 |
+| [docklet-driver-api](https://github.com/docklet-db/docklet-driver-api) | 协议 | 驱动 IPC 协议与共享类型定义 |
+| [docklet-ext-oracle](https://github.com/docklet-db/docklet-ext-oracle) | 数据库驱动 | Oracle 驱动（纯 Go `go-ora`，无需 Instant Client） |
+| [docklet-ext-postgres](https://github.com/docklet-db/docklet-ext-postgres) | 数据库驱动 | PostgreSQL 驱动（纯 Rust，无需 `libpq`） |
+| [docklet-ext-mysql](https://github.com/docklet-db/docklet-ext-mysql) | 数据库驱动 | MySQL / MariaDB 驱动（纯 Rust `rustls`，无需 `libmysqlclient`） |
+| [docklet-ext-mssql](https://github.com/docklet-db/docklet-ext-mssql) | 数据库驱动 | Microsoft SQL Server 驱动（纯 Go `go-mssqldb`，无需 ODBC / FreeTDS） |
+| [docklet-ext-sqlite](https://github.com/docklet-db/docklet-ext-sqlite) | 数据库驱动 | SQLite 驱动（纯 Rust，内置 SQLite 3） |
+| [docklet-ext-er](https://github.com/docklet-db/docklet-ext-er) | 可选功能扩展 | 交互式自动排版 ER 关系图（Sugiyama 排版 + 高清 PNG / SVG / Markdown / Mermaid 导出） |
+| [docklet-ext-schema-diff](https://github.com/docklet-db/docklet-ext-schema-diff) | 可选功能扩展 | 表结构对比与五方言迁移 SQL 生成 |
+| [docklet-ext-data-diff](https://github.com/docklet-db/docklet-ext-data-diff) | 可选功能扩展 | 跨库/跨模式表数据逐行比对与五方言 `INSERT` / `UPDATE` / `DELETE` 同步 SQL 生成 |
+| [docklet-ext-explain](https://github.com/docklet-db/docklet-ext-explain) | 可选功能扩展 | 可视化执行计划树、成本/耗时占比与全表扫描风险诊断（Oracle / PG / MySQL / SQL Server / SQLite） |
+| [docklet-ext-sql-lint](https://github.com/docklet-db/docklet-ext-sql-lint) | 可选功能扩展 | 五方言 SQL 静态安全与性能审查（无 WHERE 删改、索引失效、金额用浮点、缺主键建表、Oracle IN 1000 项限制等） |
+| [docklet-ext-chart](https://github.com/docklet-db/docklet-ext-chart) | 可选功能扩展 | 查询结果一键可视化图表（柱状/横向条形/折线/环形占比图 + 高清 PNG / 矢量 SVG / 离线 HTML 报表导出） |
+| [docklet-ext-doc](https://github.com/docklet-db/docklet-ext-doc) | 可选功能扩展 | 全模式数据字典导出（Markdown 与带目录搜索的离线单文件 HTML） |
+| [docklet-ext-mock-data](https://github.com/docklet-db/docklet-ext-mock-data) | 可选功能扩展 | 确定性五方言智慧测试数据批量 `INSERT` SQL 生成器 |
+| [docklet-ext-codegen](https://github.com/docklet-db/docklet-ext-codegen) | 可选功能扩展 | 表结构一键生成 Java (MyBatis-Plus / JPA)、TypeScript / Zod、Go、Rust、Python Pydantic 实体类 |
 
 ## 下载与发布
 
-前往 [GitHub Releases](https://github.com/SliverKeigo/docklet-app/releases) 下载，或在应用内「设置 → 更新」手动检查并下载新版本。
+前往 [GitHub Releases](https://github.com/docklet-db/docklet-app/releases) 下载，或在应用内「设置 → 更新」手动检查并下载新版本。
 
 推送 `v*` 标签（如 `git tag -a v0.3.5 -m "Release v0.3.5" && git push origin v0.3.5`）或在 GitHub Actions 手动触发 **Release** 工作流，即可自动构建并发布以下平台的安装包与 `SHA256SUMS.txt`：
 

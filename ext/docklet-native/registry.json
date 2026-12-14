@@ -1,7 +1,7 @@
 {
   "drivers": [
     {
-      "repository": "SliverKeigo/docklet-ext-oracle",
+      "repository": "docklet-db/docklet-ext-oracle",
       "id": "oracle",
       "kind": "oracle",
       "name": "Oracle",
@@ -10,29 +10,29 @@
       "apiVersion": "0.1.2",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-darwin-arm64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-darwin-arm64.tar.gz",
           "sha256": "1db050539ce5c58e5337240f6e69694321efc926b634e999ec5a901e63cc350d",
           "size": 4852559
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-darwin-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-darwin-x64.tar.gz",
           "sha256": "614ee006bca86eabb05f0c005ab75276b8c92e5871378f6dedff9f3611143d10",
           "size": 4979570
         },
         "windows-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-windows-arm64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-windows-arm64.tar.gz",
           "sha256": "a6bb9cea32b3a951dbd77725f3f1b9d5b84b7bfc7e35cbb2ff88468af19d0d04",
           "size": 4688861
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-windows-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-windows-x64.tar.gz",
           "sha256": "e454ffb98cb90152cc1af04a779806df627481fc8aebb4e333c2d669d775c110",
           "size": 5002811
         }
       }
     },
     {
-      "repository": "SliverKeigo/docklet-ext-postgres",
+      "repository": "docklet-db/docklet-ext-postgres",
       "id": "postgres",
       "kind": "postgres",
       "name": "PostgreSQL",
@@ -41,29 +41,29 @@
       "apiVersion": "0.1.4",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-darwin-arm64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-darwin-arm64.tar.gz",
           "sha256": "5ba3c1df9cefd2feb39cbf85093e5793646676656b37026f74974b87b9ea36ee",
           "size": 986572
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-darwin-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-darwin-x64.tar.gz",
           "sha256": "86c529e5cb143b745f2fe9eab9ec4fc73620365f72368573d5c6f35fa2c7cc22",
           "size": 1016211
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-linux-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-linux-x64.tar.gz",
           "sha256": "969fa66f904d0cbaf77a4f29cbfa26ef8c0fb1f80a17907563bdf685e596d16b",
           "size": 1078432
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-windows-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-windows-x64.tar.gz",
           "sha256": "a3f2509a8f1913d6d325917bbd9513f9f26b8c79a01ebc3d5679a1ca272158d0",
           "size": 911208
         }
       }
     },
     {
-      "repository": "SliverKeigo/docklet-ext-mysql",
+      "repository": "docklet-db/docklet-ext-mysql",
       "id": "mysql",
       "kind": "mysql",
       "name": "MySQL",
@@ -72,29 +72,29 @@
       "apiVersion": "0.1.4",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-darwin-arm64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-darwin-arm64.tar.gz",
           "sha256": "c87d5e88ba61169d2ffb422970eae53c802fe01cd2c76bf56ade8ac699be33ac",
           "size": 2807879
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-darwin-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-darwin-x64.tar.gz",
           "sha256": "f12f2d490c4e23fdd29bd68c648e3dfe0a72b2820187b96b98d9c21cc27cd369",
           "size": 3008365
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-linux-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-linux-x64.tar.gz",
           "sha256": "d39235d853c709ed0344be4b7716036955f8e7a9312218735c8988c9fc0c4a34",
           "size": 3106348
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-windows-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-windows-x64.tar.gz",
           "sha256": "d27302838cba16c73e8fa4d7563751d310dabfcb43ee65c324daf06caa9c1d5f",
           "size": 2670504
         }
       }
     },
     {
-      "repository": "SliverKeigo/docklet-ext-mssql",
+      "repository": "docklet-db/docklet-ext-mssql",
       "id": "mssql",
       "kind": "mssql",
       "name": "SQL Server",
@@ -103,34 +103,34 @@
       "apiVersion": "0.1.5",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-darwin-arm64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-darwin-arm64.tar.gz",
           "sha256": "64ce14b2b11bad9d812752bdf2ca991462788343178631d424c6156927e273f0",
           "size": 2543829
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-darwin-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-darwin-x64.tar.gz",
           "sha256": "68f0f81ff4594e95c8716566454f6fdbc30235139b3376729ea970b58083b2e5",
           "size": 2732538
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-linux-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-linux-x64.tar.gz",
           "sha256": "155fb3495b77224c7ba1768417905d263b7a5cf46850f4e000604918298ba9f2",
           "size": 2702082
         },
         "windows-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-windows-arm64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-windows-arm64.tar.gz",
           "sha256": "58ebf957c9b7f649f62357d7b37ace01b7376e48469930c714c64091e4c13c99",
           "size": 2488043
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-windows-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-windows-x64.tar.gz",
           "sha256": "a6c66219bced7fdcef012b4cb74573c186697cccef6849d3db1c9b4d0adeb998",
           "size": 2764844
         }
       }
     },
     {
-      "repository": "SliverKeigo/docklet-ext-sqlite",
+      "repository": "docklet-db/docklet-ext-sqlite",
       "id": "sqlite",
       "kind": "sqlite",
       "name": "SQLite",
@@ -139,22 +139,22 @@
       "apiVersion": "0.1.4",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-darwin-arm64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-darwin-arm64.tar.gz",
           "sha256": "0e8c8b0e4aa2b871765e8f384fd1de1ae90b660e6ba367e97bd7b86ddaa54be5",
           "size": 1363115
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-darwin-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-darwin-x64.tar.gz",
           "sha256": "81ec940f57b287cf308fac95405ccba9f81d259f2b319adef26209d3dd456429",
           "size": 1429177
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-linux-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-linux-x64.tar.gz",
           "sha256": "5c1a6d8ce52eea449fc79e33d068ca757ccdd7522bf480c765bed9212a5b79c5",
           "size": 1574216
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-windows-x64.tar.gz",
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-windows-x64.tar.gz",
           "sha256": "6ae6f84aca7807c095d1b6827e399095a80980262cdaa6772788b79ce9db8c9b",
           "size": 1252882
         }

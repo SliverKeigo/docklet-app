@@ -176,7 +176,7 @@ test("Settings → Extensions shows optional catalog cleanly when no extensions 
           name: "ER 关系图",
           version: "0.1.0",
           description: "自动排版 ER 关系图，支持 PNG / SVG / Markdown 导出",
-          repository: "SliverKeigo/docklet-ext-er",
+          repository: "docklet-db/docklet-ext-er",
           available: false,
         },
         {
@@ -184,7 +184,7 @@ test("Settings → Extensions shows optional catalog cleanly when no extensions 
           name: "表结构对比",
           version: "0.1.0",
           description: "跨表/跨库对比列与索引差异并生成迁移 SQL",
-          repository: "SliverKeigo/docklet-ext-schema-diff",
+          repository: "docklet-db/docklet-ext-schema-diff",
           available: false,
         },
       ]),

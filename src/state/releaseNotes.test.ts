@@ -3,22 +3,22 @@ import { parseReleaseNotes } from "./releaseNotes";
 
 test("extracts GitHub Full Changelog line into compareUrl without leaving raw markdown", () => {
   const parsed = parseReleaseNotes(
-    "**Full Changelog**: https://github.com/SliverKeigo/docklet-app/compare/v0.1.2...v0.2.0",
+    "**Full Changelog**: https://github.com/docklet-db/docklet-app/compare/v0.1.2...v0.2.0",
   );
   expect(parsed.blocks).toEqual([]);
-  expect(parsed.compareUrl).toBe("https://github.com/SliverKeigo/docklet-app/compare/v0.1.2...v0.2.0");
+  expect(parsed.compareUrl).toBe("https://github.com/docklet-db/docklet-app/compare/v0.1.2...v0.2.0");
   expect(parsed.compareRange).toBe("v0.1.2 → v0.2.0");
 });
 
 test("parses headings, bullets, inline markdown, PR links, and trailing Full Changelog", () => {
   const md = [
     "## What's Changed",
-    "- **SQL 绑定参数**：支持 `:id` / `$1` / `?` 自动弹窗填值 by @SliverKeigo in https://github.com/SliverKeigo/docklet-app/pull/18",
-    "* 新增 [docklet-ext-explain](https://github.com/SliverKeigo/docklet-ext-explain) 执行计划可视化扩展",
+    "- **SQL 绑定参数**：支持 `:id` / `$1` / `?` 自动弹窗填值 by @SliverKeigo in https://github.com/docklet-db/docklet-app/pull/18",
+    "* 新增 [docklet-ext-explain](https://github.com/docklet-db/docklet-ext-explain) 执行计划可视化扩展",
     "### 问题修复",
     "1. 修复 `CreateTableDialog` 输入丢焦点问题",
     "",
-    "**Full Changelog**: https://github.com/SliverKeigo/docklet-app/compare/v0.2.0...v0.3.0",
+    "**Full Changelog**: https://github.com/docklet-db/docklet-app/compare/v0.2.0...v0.3.0",
   ].join("\n");
 
   const parsed = parseReleaseNotes(md);
@@ -29,7 +29,7 @@ test("parses headings, bullets, inline markdown, PR links, and trailing Full Cha
     { kind: "heading", text: "问题修复" },
     { kind: "bullet", text: "修复 CreateTableDialog 输入丢焦点问题" },
   ]);
-  expect(parsed.compareUrl).toBe("https://github.com/SliverKeigo/docklet-app/compare/v0.2.0...v0.3.0");
+  expect(parsed.compareUrl).toBe("https://github.com/docklet-db/docklet-app/compare/v0.2.0...v0.3.0");
   expect(parsed.compareRange).toBe("v0.2.0 → v0.3.0");
 });
 

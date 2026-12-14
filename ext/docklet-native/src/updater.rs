@@ -1,4 +1,4 @@
-//! Manual in-app updater backed by GitHub Releases (`SliverKeigo/docklet-app`).
+//! Manual in-app updater backed by GitHub Releases (`docklet-db/docklet-app`).
 //!
 //! Checks `releases/latest` on user request, selects the matching macOS/Windows
 //! package, downloads with progress + SHA-256 verification against `SHA256SUMS.txt`,
@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::vault::{self, internal};
 
-const REPO: &str = "SliverKeigo/docklet-app";
+const REPO: &str = "docklet-db/docklet-app";
 const USER_AGENT: &str = "Docklet-Updater/1.0";
 const MAX_UPDATE_BYTES: u64 = 512 << 20;
 

@@ -96,7 +96,7 @@ export function withDrivers(modules: object, installed: DriverInfo[] = [oracleDr
     "Drivers.install": () => answer(),
     "Drivers.catalog": () =>
       JSON.stringify([
-        { id: "oracle", kind: "oracle", name: "Oracle", description: "Oracle Database 12c 及以上", version: "0.2.0", apiVersion: "0.1.0", repository: "SliverKeigo/docklet-ext-oracle", available: true },
+        { id: "oracle", kind: "oracle", name: "Oracle", description: "Oracle Database 12c 及以上", version: "0.2.0", apiVersion: "0.1.0", repository: "docklet-db/docklet-ext-oracle", available: true },
       ]),
     // The download: the catalog's Oracle driver, replacing any installed.
     "Drivers.installFromCatalog": (id: string) => {

@@ -758,7 +758,7 @@ function UpdateSection() {
             label="打开发布页"
             variant="ghost"
             size="sm"
-            onPress={() => void openUrl(result()?.releaseUrl ?? "https://github.com/SliverKeigo/docklet-app/releases")}
+            onPress={() => void openUrl(result()?.releaseUrl ?? "https://github.com/docklet-db/docklet-app/releases")}
           />
         </SettingRow>
       </Group>
