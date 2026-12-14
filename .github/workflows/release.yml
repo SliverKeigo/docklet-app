@@ -3,6 +3,13 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    # Warm refs/heads/main caches whenever Rust/NSH dependencies or workflow change
+    # so every subsequent v* release tag inherits warm caches instead of cold-building.
+    branches: ["main"]
+    paths:
+      - "ext/docklet-native/Cargo.toml"
+      - "ext/docklet-native/Cargo.lock"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -13,14 +20,22 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 env:
   NSH_VERSION: v0.9.0
-  # Shrink packaged release binaries ~30-40% (opt-level=z, thin LTO, strip symbols).
+  # Disable incremental compilation in CI: faster single-shot builds and avoids multi-GB cache bloat.
+  CARGO_INCREMENTAL: "0"
+  # Shrink packaged release binaries ~30-40% while using thin LTO (3-5x faster link than fat LTO).
   CARGO_PROFILE_RELEASE_OPT_LEVEL: z
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
   CARGO_PROFILE_RELEASE_STRIP: symbols
   CARGO_PROFILE_RELEASE_PANIC: abort
+  # Override NSH's generated [profile.runner] (`lto = "fat"`) with thin LTO for fast linking.
+  CARGO_PROFILE_RUNNER_LTO: thin
 
 jobs:
   test:
@@ -31,10 +46,19 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo & NSH target
+        uses: actions/cache@v4
         with:
-          workspaces: ext/docklet-native
-          key: test-macos
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ext/docklet-native/target
+            target
+          key: cargo-test-macos-${{ env.NSH_VERSION }}-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
+          restore-keys: |
+            cargo-test-macos-${{ env.NSH_VERSION }}-
+            cargo-test-macos-
 
       - name: Install NSH
         run: |
@@ -45,6 +69,13 @@ jobs:
         run: |
           nsh -v check
           nsh -v test
+
+      - name: Prune un-reusable build artifacts before cache save
+        if: always()
+        run: |
+          rm -rf target/*/incremental target/*/*/incremental ext/docklet-native/target/*/incremental
+          rm -rf target/debug/nsh-app-docklet-native-* target/describe/nsh-app-docklet-native-*
+          find target ext/docklet-native/target -name "*.dSYM" -exec rm -rf {} + 2>/dev/null || true
 
   build-macos:
     name: macOS (${{ matrix.arch }})
@@ -64,10 +95,19 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo & NSH target
+        uses: actions/cache@v4
         with:
-          workspaces: ext/docklet-native
-          key: macos-${{ matrix.arch }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ext/docklet-native/target
+            target
+          key: cargo-macos-${{ matrix.arch }}-${{ env.NSH_VERSION }}-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
+          restore-keys: |
+            cargo-macos-${{ matrix.arch }}-${{ env.NSH_VERSION }}-
+            cargo-macos-${{ matrix.arch }}-
 
       - name: Install NSH
         run: |
@@ -101,27 +141,37 @@ jobs:
             exit 1
           fi
 
-          # Zip preserves macOS bundle structure and ad-hoc signature.
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "packages/Docklet-${VERSION}-macos-${{ matrix.arch }}.zip"
+          if [[ "$GITHUB_REF" == refs/tags/v* || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            # Zip preserves macOS bundle structure and ad-hoc signature.
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "packages/Docklet-${VERSION}-macos-${{ matrix.arch }}.zip"
 
-          # DMG with Applications symlink for drag-and-drop install.
-          DMG_STAGE="dist/dmg-${{ matrix.arch }}"
-          mkdir -p "$DMG_STAGE"
-          cp -R "$APP_PATH" "$DMG_STAGE/"
-          ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create \
-            -volname "Docklet ${VERSION}" \
-            -srcfolder "$DMG_STAGE" \
-            -ov \
-            -format UDZO \
-            "packages/Docklet-${VERSION}-macos-${{ matrix.arch }}.dmg"
+            # DMG with Applications symlink for drag-and-drop install.
+            DMG_STAGE="dist/dmg-${{ matrix.arch }}"
+            mkdir -p "$DMG_STAGE"
+            cp -R "$APP_PATH" "$DMG_STAGE/"
+            ln -s /Applications "$DMG_STAGE/Applications"
+            hdiutil create \
+              -volname "Docklet ${VERSION}" \
+              -srcfolder "$DMG_STAGE" \
+              -ov \
+              -format UDZO \
+              "packages/Docklet-${VERSION}-macos-${{ matrix.arch }}.dmg"
 
-          ls -lh packages/
+            ls -lh packages/
+          fi
 
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: docklet-macos-${{ matrix.arch }}
           path: packages/*
+
+      - name: Prune un-reusable build artifacts before cache save
+        if: always()
+        run: |
+          rm -rf target/*/incremental target/*/*/incremental ext/docklet-native/target/*/incremental
+          find target -maxdepth 3 -type f -name "nsh-app-docklet-native-*" -delete 2>/dev/null || true
+          find target ext/docklet-native/target -name "*.dSYM" -exec rm -rf {} + 2>/dev/null || true
 
   build-windows:
     name: Windows (x64)
@@ -133,10 +183,19 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo & NSH target
+        uses: actions/cache@v4
         with:
-          workspaces: ext/docklet-native
-          key: windows-x64
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ext/docklet-native/target
+            target
+          key: cargo-windows-x64-${{ env.NSH_VERSION }}-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
+          restore-keys: |
+            cargo-windows-x64-${{ env.NSH_VERSION }}-
+            cargo-windows-x64-
 
       - name: Install NSH
         shell: pwsh
@@ -167,33 +226,43 @@ jobs:
             --app-version $version `
             -o $outDir
 
-          $targetExe = "packages\Docklet-$version-windows-x64-setup.exe"
-          $existingExe = Get-ChildItem -Path $outDir -Filter '*-setup.exe' | Select-Object -First 1
-          if (-not $existingExe) {
-            $existingExe = Get-ChildItem -Path $outDir -Filter '*.exe' | Select-Object -First 1
-          }
-          if ($existingExe) {
-            Copy-Item $existingExe.FullName $targetExe
-          } else {
-            Write-Error "Windows setup .exe installer not found under $outDir"
-            Get-ChildItem -Path $outDir -Recurse | Format-Table FullName, Length
-            exit 1
-          }
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -or $env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            $targetExe = "packages\Docklet-$version-windows-x64-setup.exe"
+            $existingExe = Get-ChildItem -Path $outDir -Filter '*-setup.exe' | Select-Object -First 1
+            if (-not $existingExe) {
+              $existingExe = Get-ChildItem -Path $outDir -Filter '*.exe' | Select-Object -First 1
+            }
+            if ($existingExe) {
+              Copy-Item $existingExe.FullName $targetExe
+            } else {
+              Write-Error "Windows setup .exe installer not found under $outDir"
+              Get-ChildItem -Path $outDir -Recurse | Format-Table FullName, Length
+              exit 1
+            }
 
-          $targetZip = "packages\Docklet-$version-windows-x64.zip"
-          $existingZip = Get-ChildItem -Path $outDir -Filter '*.zip' | Select-Object -First 1
-          if ($existingZip) {
-            Copy-Item $existingZip.FullName $targetZip
-          } else {
-            Compress-Archive -Path "$outDir\*" -DestinationPath $targetZip -Force
-          }
+            $targetZip = "packages\Docklet-$version-windows-x64.zip"
+            $existingZip = Get-ChildItem -Path $outDir -Filter '*.zip' | Select-Object -First 1
+            if ($existingZip) {
+              Copy-Item $existingZip.FullName $targetZip
+            } else {
+              Compress-Archive -Path "$outDir\*" -DestinationPath $targetZip -Force
+            }
 
-          Get-ChildItem packages | Format-Table Name, Length
+            Get-ChildItem packages | Format-Table Name, Length
+          }
 
       - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: docklet-windows-x64
           path: packages/*
+
+      - name: Prune un-reusable build artifacts before cache save
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path target, ext/docklet-native/target -Recurse -Directory -Filter incremental -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -Path target -Recurse -File -Filter '*.pdb' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
   release:
     name: Publish GitHub Release
