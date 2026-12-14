@@ -35,28 +35,28 @@
       "id": "schema-diff",
       "name": "表结构对比 (Schema Diff)",
       "description": "跨库或跨模式对比两张表的列与索引差异，并生成 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 迁移 SQL",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.1/docklet-ext-schema-diff-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "156374b94ba503fdb3ca56693c3ce8ed061d36967f8421d74c91535d4054c091",
-          "size": 215199
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.2/docklet-ext-schema-diff-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "d18be8b6963fcd1e5dc4ce7ac9a5096e87aed7cc0ff85d1100864a6b2dc4ca72",
+          "size": 216064
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.1/docklet-ext-schema-diff-0.1.1-darwin-x64.tar.gz",
-          "sha256": "02aef063134b11fea49d9ff6bc20e94e9e8f0a65c82d3201df0656ef80f43ec6",
-          "size": 226591
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.2/docklet-ext-schema-diff-0.1.2-darwin-x64.tar.gz",
+          "sha256": "eb0bcaf3064553bfb16d5d11e6aa0467f001ce5f4d2b5ec57bf1383f1e1c59e8",
+          "size": 227923
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.1/docklet-ext-schema-diff-0.1.1-linux-x64.tar.gz",
-          "sha256": "cb1d2306ea777560723b0980636677e5e920c02ee8131311cc191acd0d0b3c51",
-          "size": 234829
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.2/docklet-ext-schema-diff-0.1.2-linux-x64.tar.gz",
+          "sha256": "6adeb63eb4b3ef2c7ac3389bed01303d2ddf7bb166b736368a975225bee95db7",
+          "size": 236005
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.1/docklet-ext-schema-diff-0.1.1-windows-x64.tar.gz",
-          "sha256": "13752cdf7a4f575e9026579f9d9f8b1d48385db008cd6e1ff171f32ef4be98e6",
-          "size": 135985
+          "url": "https://github.com/SliverKeigo/docklet-ext-schema-diff/releases/download/v0.1.2/docklet-ext-schema-diff-0.1.2-windows-x64.tar.gz",
+          "sha256": "e91b9f622d7bc412bc77e21bb6464980a394c3cf5e2240d26301855749c7b841",
+          "size": 137229
         }
       }
     },
@@ -125,28 +125,28 @@
       "id": "mock-data",
       "name": "测试数据生成器 (Mock Data)",
       "description": "根据表结构和字段语义（ID / 邮箱 / 手机 / 姓名 / 金额 / 日期 / JSON 等）按方言安全生成批量 INSERT 测试 SQL",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.1/docklet-ext-mock-data-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "d5c9203665d007bb269a48bdc4d36643e6a8cff3320cb53bb926b4f1f8a3af04",
-          "size": 207815
+          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.2/docklet-ext-mock-data-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "17f84b59ce01363864aee0f71e272f5185d6847e900df3fae74a9b130fdddb54",
+          "size": 208498
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.1/docklet-ext-mock-data-0.1.1-darwin-x64.tar.gz",
-          "sha256": "6f5a2a066a0e05133bcdf8c6ae9a3521671bb0f7023d0d57d39e653109db5381",
-          "size": 217778
+          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.2/docklet-ext-mock-data-0.1.2-darwin-x64.tar.gz",
+          "sha256": "69ee8bdfb78198c202e6d9346798f36db53a828d3fa3e021d278a7a5b299f5bf",
+          "size": 218389
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.1/docklet-ext-mock-data-0.1.1-linux-x64.tar.gz",
-          "sha256": "f74390dbcec3d93b4dc23074d0fd2e31cbcec38f21b403792e3fdd2ea59c34f0",
-          "size": 222194
+          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.2/docklet-ext-mock-data-0.1.2-linux-x64.tar.gz",
+          "sha256": "e750be2277e3acc51f1b52b17818b9d3b0c60ff32fafc53a5310b9bc6f321c64",
+          "size": 222996
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.1/docklet-ext-mock-data-0.1.1-windows-x64.tar.gz",
-          "sha256": "6755f9b91cd59c40a025c1ff6eb22dcf1ee71f58f56d6f3371fecb3598fa0148",
-          "size": 127250
+          "url": "https://github.com/SliverKeigo/docklet-ext-mock-data/releases/download/v0.1.2/docklet-ext-mock-data-0.1.2-windows-x64.tar.gz",
+          "sha256": "eed24713336cadb9cd5429e78aeccf84c8c87045fdc5601b358cf12a1d7e6d8c",
+          "size": 127997
         }
       }
     },
@@ -185,28 +185,28 @@
       "id": "sql-lint",
       "name": "SQL 安全与性能审查 (SQL Lint)",
       "description": "离线静态审查 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 的 SQL 安全性、索引性能隐患与建表规范，并生成审计报告",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.0/docklet-ext-sql-lint-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "306250e3c8e0fe0262e1cc5de89d13baf482d9a1bbdd3a018770adcafe6027ee",
-          "size": 211299
+          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.1/docklet-ext-sql-lint-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "99d8df0450a045a566dacd7baebef54ebc4c6a350cf8e8be0d40926128de1d0b",
+          "size": 213762
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.0/docklet-ext-sql-lint-0.1.0-darwin-x64.tar.gz",
-          "sha256": "7b2288417045360e90d47a6f688d5d5535b75550716b2401fd94b609bddb0b6e",
-          "size": 221552
+          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.1/docklet-ext-sql-lint-0.1.1-darwin-x64.tar.gz",
+          "sha256": "ca1df52ab12daf3ec979fc8af6cdf8e7f71a51b6f62dcf94a733d1c2a8cbd8fb",
+          "size": 224312
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.0/docklet-ext-sql-lint-0.1.0-linux-x64.tar.gz",
-          "sha256": "deb5461aca1c11a539e78cb58e7be4b6e896def7f9bfbf887102311e121be35a",
-          "size": 225757
+          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.1/docklet-ext-sql-lint-0.1.1-linux-x64.tar.gz",
+          "sha256": "d333f362d0f7cac3f722a2f2b8c0c8eaf7ee6ec31d928fa5b07871498d777a61",
+          "size": 228866
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.0/docklet-ext-sql-lint-0.1.0-windows-x64.tar.gz",
-          "sha256": "21c93afacb3ad1abaaf03e7d236f4cce836a2f734368caa4a2de817cc2ff8e93",
-          "size": 131588
+          "url": "https://github.com/SliverKeigo/docklet-ext-sql-lint/releases/download/v0.1.1/docklet-ext-sql-lint-0.1.1-windows-x64.tar.gz",
+          "sha256": "0f23c159228e9cb454f6bc8b71b93c9454d07569324c6e55cfc221032f19c355",
+          "size": 134246
         }
       }
     },
@@ -215,28 +215,28 @@
       "id": "query-chart",
       "name": "查询结果图表可视化 (Chart)",
       "description": "一键将 SQL 查询结果自动转换为柱状图、横向条形图、折线图或环形占比图，支持交互预览与高清 PNG / 矢量 SVG / 离线 HTML 报表导出",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.0/docklet-ext-chart-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "6095ad2c5d5670b4875b503451e6aaf4e3ec2328990ca53fc0219ec495d4abd5",
-          "size": 231242
+          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.1/docklet-ext-chart-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "25f9481a672dd41330b7c9b731fc3e039454014f9396e6addb95245d30b876a5",
+          "size": 232720
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.0/docklet-ext-chart-0.1.0-darwin-x64.tar.gz",
-          "sha256": "c473292edf52c63ed203bd596409728866715eb488c0cc624611d08b4e2afb5d",
-          "size": 242270
+          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.1/docklet-ext-chart-0.1.1-darwin-x64.tar.gz",
+          "sha256": "dada1c6d37fbbdbdae8cdde12e7957481327817c77257a4c09de5c83800f8cf4",
+          "size": 243453
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.0/docklet-ext-chart-0.1.0-linux-x64.tar.gz",
-          "sha256": "b9650f968b4d48a999b536088601a3d65909ce42b68bc729b6541fc25c83a4b4",
-          "size": 247322
+          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.1/docklet-ext-chart-0.1.1-linux-x64.tar.gz",
+          "sha256": "abaa1457a917facd633e156fc84464f25972efa51be3bf23fb5bacb0d1542248",
+          "size": 248949
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.0/docklet-ext-chart-0.1.0-windows-x64.tar.gz",
-          "sha256": "571161aeccb61e3a131b477720707f317e2dda68e943a4e680ceb823d52f2287",
-          "size": 152226
+          "url": "https://github.com/SliverKeigo/docklet-ext-chart/releases/download/v0.1.1/docklet-ext-chart-0.1.1-windows-x64.tar.gz",
+          "sha256": "41f73e425de2071bcfeb7b9fc6ea53c3f37433a9cb66231f57ce0dce5669f377",
+          "size": 153361
         }
       }
     },
@@ -245,28 +245,28 @@
       "id": "data-diff",
       "name": "表数据对比与同步 (Data Diff)",
       "description": "跨库或跨模式按主键逐行比对两张表的实际数据差异，并生成 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 同步 INSERT / UPDATE / DELETE SQL",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.0/docklet-ext-data-diff-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "a09d15e0dd2f832e4985cb0e1287321fd84754d05664998451748da3a5fb65fa",
-          "size": 241119
+          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.1/docklet-ext-data-diff-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "a0cc8f7a1496800df0242e031b394ebe67484519a64f62bd687a1a6d1112950f",
+          "size": 243189
         },
         "darwin-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.0/docklet-ext-data-diff-0.1.0-darwin-x64.tar.gz",
-          "sha256": "203b9ba73184aa8beaccfbc64b69d107ae6218bd6a601c93fed5b5668e722831",
-          "size": 251603
+          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.1/docklet-ext-data-diff-0.1.1-darwin-x64.tar.gz",
+          "sha256": "dec4dda46a57871aa17eaaee95b9a9f507ca52a15dc379edb90f6c07611fc8d3",
+          "size": 253693
         },
         "linux-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.0/docklet-ext-data-diff-0.1.0-linux-x64.tar.gz",
-          "sha256": "3efd8c17f16fae2139d28a93b05da55cbd8cb61b9f07753df9307a16d56c9e5f",
-          "size": 260455
+          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.1/docklet-ext-data-diff-0.1.1-linux-x64.tar.gz",
+          "sha256": "d23327ad2393e3bd782a1edae82df0a161137f49e98c1fa2077c697bd79ff87f",
+          "size": 262943
         },
         "windows-x64": {
-          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.0/docklet-ext-data-diff-0.1.0-windows-x64.tar.gz",
-          "sha256": "03c0e8cab6b923755a45eede41f038bf69292da4f771dd010cf61b8a07641e54",
-          "size": 160864
+          "url": "https://github.com/SliverKeigo/docklet-ext-data-diff/releases/download/v0.1.1/docklet-ext-data-diff-0.1.1-windows-x64.tar.gz",
+          "sha256": "902a341e1383e51b9dc79af2abf9ee41ccf4285ccc00a14ae029d8eb5c214e7c",
+          "size": 163057
         }
       }
     }
