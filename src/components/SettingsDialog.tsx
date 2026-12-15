@@ -623,7 +623,7 @@ function AppearanceSection() {
 const formatBytes = sizeText;
 
 function UpdateSection() {
-  const currentVersion = appInfo().version ?? "0.3.7";
+  const currentVersion = appInfo().version ?? "0.3.8";
   const checking = updateChecking;
   const result = updateResult;
   const checkError = updateCheckError;
