@@ -28,12 +28,14 @@ env:
   NSH_VERSION: v0.9.0
   # Disable incremental compilation in CI: faster single-shot builds and avoids multi-GB cache bloat.
   CARGO_INCREMENTAL: "0"
-  # Shrink packaged release binaries ~30-40% while using thin LTO (3-5x faster link than fat LTO).
+  # Shrink packaged release binaries while using thin LTO (3-5x faster link than fat LTO).
+  # IMPORTANT: Never set CARGO_PROFILE_RELEASE_PANIC=abort (or RUNNER_PANIC=abort):
+  # nsh-core relies on std::panic::resume_unwind(DisposedRun) + catch_unwind during normal
+  # <Tree>/<List> row disposal, so panic=abort turns normal UI updates into SIGABRT crashes.
   CARGO_PROFILE_RELEASE_OPT_LEVEL: z
   CARGO_PROFILE_RELEASE_LTO: thin
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
   CARGO_PROFILE_RELEASE_STRIP: symbols
-  CARGO_PROFILE_RELEASE_PANIC: abort
   # Override NSH's generated [profile.runner] (`lto = "fat"`) with thin LTO for fast linking.
   CARGO_PROFILE_RUNNER_LTO: thin
 
@@ -55,8 +57,9 @@ jobs:
             ~/.cargo/git/db
             ext/docklet-native/target
             target
-          key: cargo-test-macos-${{ env.NSH_VERSION }}-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
+          key: cargo-test-macos-${{ env.NSH_VERSION }}-unwind-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
           restore-keys: |
+            cargo-test-macos-${{ env.NSH_VERSION }}-unwind-
             cargo-test-macos-${{ env.NSH_VERSION }}-
             cargo-test-macos-
 
@@ -104,8 +107,9 @@ jobs:
             ~/.cargo/git/db
             ext/docklet-native/target
             target
-          key: cargo-macos-${{ matrix.arch }}-${{ env.NSH_VERSION }}-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
+          key: cargo-macos-${{ matrix.arch }}-${{ env.NSH_VERSION }}-unwind-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
           restore-keys: |
+            cargo-macos-${{ matrix.arch }}-${{ env.NSH_VERSION }}-unwind-
             cargo-macos-${{ matrix.arch }}-${{ env.NSH_VERSION }}-
             cargo-macos-${{ matrix.arch }}-
 
@@ -192,8 +196,9 @@ jobs:
             ~/.cargo/git/db
             ext/docklet-native/target
             target
-          key: cargo-windows-x64-${{ env.NSH_VERSION }}-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
+          key: cargo-windows-x64-${{ env.NSH_VERSION }}-unwind-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
           restore-keys: |
+            cargo-windows-x64-${{ env.NSH_VERSION }}-unwind-
             cargo-windows-x64-${{ env.NSH_VERSION }}-
             cargo-windows-x64-
 
