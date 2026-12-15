@@ -6,28 +6,38 @@
       "kind": "oracle",
       "name": "Oracle",
       "description": "Oracle Database 10.2 至 23ai（纯 Go 实现，无需 Oracle Instant Client）",
-      "version": "0.1.8",
-      "apiVersion": "0.1.2",
+      "version": "0.1.9",
+      "apiVersion": "0.1.6",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-darwin-arm64.tar.gz",
-          "sha256": "1db050539ce5c58e5337240f6e69694321efc926b634e999ec5a901e63cc350d",
-          "size": 4852559
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.9/docklet-driver-oracle-0.1.9-darwin-arm64.tar.gz",
+          "sha256": "2a11c2b65d940fd9a372a3d71d108c7f259a2cb236d1a50a7bb2bdb1ca46f21e",
+          "size": 4859423
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-darwin-x64.tar.gz",
-          "sha256": "614ee006bca86eabb05f0c005ab75276b8c92e5871378f6dedff9f3611143d10",
-          "size": 4979570
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.9/docklet-driver-oracle-0.1.9-darwin-x64.tar.gz",
+          "sha256": "2e41c8c27983d8f090c71f4a1050ba11730616b94ba3d21d0e7609310011f95b",
+          "size": 4989124
+        },
+        "linux-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.9/docklet-driver-oracle-0.1.9-linux-arm64.tar.gz",
+          "sha256": "39649e6cd162dc9a90e7dfcaf3575074f3e46de57d8b89db2a6985cee5b462a9",
+          "size": 4658640
+        },
+        "linux-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.9/docklet-driver-oracle-0.1.9-linux-x64.tar.gz",
+          "sha256": "06b00be611680c278b8e95e2df8d7a88e0e42affe26c61c6d205a7c111caf23c",
+          "size": 4941233
         },
         "windows-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-windows-arm64.tar.gz",
-          "sha256": "a6bb9cea32b3a951dbd77725f3f1b9d5b84b7bfc7e35cbb2ff88468af19d0d04",
-          "size": 4688861
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.9/docklet-driver-oracle-0.1.9-windows-arm64.tar.gz",
+          "sha256": "092d0367071b73bae81e0b30db9754129e42e0ae84e8dd739a967ee1a4b15032",
+          "size": 4697693
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.8/docklet-driver-oracle-0.1.8-windows-x64.tar.gz",
-          "sha256": "e454ffb98cb90152cc1af04a779806df627481fc8aebb4e333c2d669d775c110",
-          "size": 5002811
+          "url": "https://github.com/docklet-db/docklet-ext-oracle/releases/download/v0.1.9/docklet-driver-oracle-0.1.9-windows-x64.tar.gz",
+          "sha256": "88df18e1bbef8e8f53618b99f6e651fe374317b9ee4a1ee2165545cb5159c111",
+          "size": 5011775
         }
       }
     },
@@ -36,29 +46,34 @@
       "id": "postgres",
       "kind": "postgres",
       "name": "PostgreSQL",
-      "description": "PostgreSQL 10 至 17（纯 Rust 实现，无需 libpq 客户端）",
-      "version": "0.1.2",
-      "apiVersion": "0.1.4",
+      "description": "PostgreSQL 10 至 17（纯 Rust 实现，支持 TLS 1.3，无需 libpq 客户端）",
+      "version": "0.1.3",
+      "apiVersion": "0.1.6",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-darwin-arm64.tar.gz",
-          "sha256": "5ba3c1df9cefd2feb39cbf85093e5793646676656b37026f74974b87b9ea36ee",
-          "size": 986572
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.3/docklet-driver-postgres-0.1.3-darwin-arm64.tar.gz",
+          "sha256": "7bf0073bbe81df692753fc6976cdb0885f6cdf3c6f516e02f390a63aab2d23ad",
+          "size": 1746417
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-darwin-x64.tar.gz",
-          "sha256": "86c529e5cb143b745f2fe9eab9ec4fc73620365f72368573d5c6f35fa2c7cc22",
-          "size": 1016211
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.3/docklet-driver-postgres-0.1.3-darwin-x64.tar.gz",
+          "sha256": "6505973716e52fc0bacac49b392426e589ba1d4cb40b9598fb848a38df9b4596",
+          "size": 1847473
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-linux-x64.tar.gz",
-          "sha256": "969fa66f904d0cbaf77a4f29cbfa26ef8c0fb1f80a17907563bdf685e596d16b",
-          "size": 1078432
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.3/docklet-driver-postgres-0.1.3-linux-x64.tar.gz",
+          "sha256": "4a4c1f996024068b729fd5ed9101f022a7c6d923f2a8467e0baa128e9a62a3da",
+          "size": 1930623
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.3/docklet-driver-postgres-0.1.3-windows-arm64.tar.gz",
+          "sha256": "3e5a125abb77478ae3fd070578e6c9573b5fa4190651d4ec35ad94c70b3c4a71",
+          "size": 1564136
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.2/docklet-driver-postgres-0.1.2-windows-x64.tar.gz",
-          "sha256": "a3f2509a8f1913d6d325917bbd9513f9f26b8c79a01ebc3d5679a1ca272158d0",
-          "size": 911208
+          "url": "https://github.com/docklet-db/docklet-ext-postgres/releases/download/v0.1.3/docklet-driver-postgres-0.1.3-windows-x64.tar.gz",
+          "sha256": "9bd97b79c8fe212fdedc0e915de3ca50f3894d69ce70a8751ea3c340238d9cf5",
+          "size": 1684096
         }
       }
     },
@@ -104,33 +119,38 @@
       "kind": "mssql",
       "name": "SQL Server",
       "description": "Microsoft SQL Server 2012 至 2022 与 Azure SQL（纯 Go 实现，无需 ODBC / FreeTDS）",
-      "version": "0.1.1",
-      "apiVersion": "0.1.5",
+      "version": "0.1.2",
+      "apiVersion": "0.1.6",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "64ce14b2b11bad9d812752bdf2ca991462788343178631d424c6156927e273f0",
-          "size": 2543829
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.2/docklet-driver-mssql-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "fee04dc9cfeeee9710007d3de3fc047f3c09ccbe1287e753620d1b9a1f5311bf",
+          "size": 2554668
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-darwin-x64.tar.gz",
-          "sha256": "68f0f81ff4594e95c8716566454f6fdbc30235139b3376729ea970b58083b2e5",
-          "size": 2732538
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.2/docklet-driver-mssql-0.1.2-darwin-x64.tar.gz",
+          "sha256": "773e952346efeee791f73f7bf0181686b8c412aacef4b62230100e002174d9b4",
+          "size": 2745259
+        },
+        "linux-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.2/docklet-driver-mssql-0.1.2-linux-arm64.tar.gz",
+          "sha256": "6a1abf906aa4eb3c279ff681a834f32d50d5ac324080731f06a1dd203b25516f",
+          "size": 2468431
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-linux-x64.tar.gz",
-          "sha256": "155fb3495b77224c7ba1768417905d263b7a5cf46850f4e000604918298ba9f2",
-          "size": 2702082
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.2/docklet-driver-mssql-0.1.2-linux-x64.tar.gz",
+          "sha256": "c0c2729afcf7ed2c31d1ae0fa938daf4a8cfc1bf3d7e3048dfb07c97dd5779e7",
+          "size": 2712196
         },
         "windows-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-windows-arm64.tar.gz",
-          "sha256": "58ebf957c9b7f649f62357d7b37ace01b7376e48469930c714c64091e4c13c99",
-          "size": 2488043
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.2/docklet-driver-mssql-0.1.2-windows-arm64.tar.gz",
+          "sha256": "f8d84b1da745ed0d82c12465a24d1cc84eef7cdfdcce4748a774b479bb92693d",
+          "size": 2502622
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.1/docklet-driver-mssql-0.1.1-windows-x64.tar.gz",
-          "sha256": "a6c66219bced7fdcef012b4cb74573c186697cccef6849d3db1c9b4d0adeb998",
-          "size": 2764844
+          "url": "https://github.com/docklet-db/docklet-ext-mssql/releases/download/v0.1.2/docklet-driver-mssql-0.1.2-windows-x64.tar.gz",
+          "sha256": "300e84457a3cd1d18ff73253a1c72c9283cec7d5ae7450c2550939aae54f4a3e",
+          "size": 2778031
         }
       }
     },
@@ -140,28 +160,33 @@
       "kind": "sqlite",
       "name": "SQLite",
       "description": "SQLite 3 本地数据库（内置 SQLite 引擎，无需额外依赖）",
-      "version": "0.1.1",
-      "apiVersion": "0.1.4",
+      "version": "0.1.2",
+      "apiVersion": "0.1.6",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "0e8c8b0e4aa2b871765e8f384fd1de1ae90b660e6ba367e97bd7b86ddaa54be5",
-          "size": 1363115
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.2/docklet-driver-sqlite-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "51cb70b6a456047bbc6a172a7b708782a4ec89932d7bfacd3da3da0009bb8355",
+          "size": 1371222
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-darwin-x64.tar.gz",
-          "sha256": "81ec940f57b287cf308fac95405ccba9f81d259f2b319adef26209d3dd456429",
-          "size": 1429177
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.2/docklet-driver-sqlite-0.1.2-darwin-x64.tar.gz",
+          "sha256": "0064c577d511d3963731466360b29761f29f57ee383a8cb3823461bbf666771d",
+          "size": 1443863
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-linux-x64.tar.gz",
-          "sha256": "5c1a6d8ce52eea449fc79e33d068ca757ccdd7522bf480c765bed9212a5b79c5",
-          "size": 1574216
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.2/docklet-driver-sqlite-0.1.2-linux-x64.tar.gz",
+          "sha256": "7b4bd70ff97d0e31241d740cb212a2e11363a78dc72ea7277f8de92ef2442c84",
+          "size": 1575874
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.2/docklet-driver-sqlite-0.1.2-windows-arm64.tar.gz",
+          "sha256": "0d606586eefe4414abddb9c750e348799409b0921e24085c9d916c81e0962c14",
+          "size": 1122443
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.1/docklet-driver-sqlite-0.1.1-windows-x64.tar.gz",
-          "sha256": "6ae6f84aca7807c095d1b6827e399095a80980262cdaa6772788b79ce9db8c9b",
-          "size": 1252882
+          "url": "https://github.com/docklet-db/docklet-ext-sqlite/releases/download/v0.1.2/docklet-driver-sqlite-0.1.2-windows-x64.tar.gz",
+          "sha256": "1617aee89e650cf1e3f606036032326e21e7c1dbb90493210f5ad2b982d5fa0d",
+          "size": 1275852
         }
       }
     }
