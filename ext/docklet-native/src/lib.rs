@@ -20,7 +20,7 @@ mod vault;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use docklet_driver_api::{ConnectionConfig, ConnectionId, DatabaseError, QueryId, QueryRequest, Secret};
+use docklet_driver_api::{ConnectionConfig, ConnectionId, DatabaseError, DatabaseKind, QueryId, QueryRequest, Secret};
 use nsh_core::file_dialog::{FileFilter, OpenDialog, SaveDialog};
 use nsh_core::prelude::*;
 use serde::Serialize;
@@ -139,6 +139,30 @@ fn connect_with_tunnel(
 #[module]
 pub struct Database;
 
+fn resolve_test_secrets(
+    kind: DatabaseKind,
+    password: Option<String>,
+    tunnel_enabled: bool,
+    ssh_password: Option<String>,
+    saved_id: Option<&str>,
+) -> Result<(Option<Secret>, Option<Secret>), DatabaseError> {
+    let secret = match password {
+        Some(p) => Some(Secret::new(p)),
+        None => match saved_id {
+            Some(id) if kind != DatabaseKind::Sqlite => vault::get_password(id)?,
+            _ => None,
+        },
+    };
+    let ssh_secret = match ssh_password {
+        Some(p) => Some(Secret::new(p)),
+        None => match saved_id {
+            Some(id) if tunnel_enabled => vault::get_password(&format!("ssh:{id}"))?,
+            _ => None,
+        },
+    };
+    Ok((secret, ssh_secret))
+}
+
 #[module]
 impl Database {
     pub fn health() -> String {
@@ -169,12 +193,26 @@ impl Database {
         }).await
     }
 
-    pub async fn test_connection(config: String, password: Option<String>, tunnel: Option<String>, ssh_password: Option<String>) -> Result<String, String> {
+    pub async fn test_connection(
+        config: String,
+        password: Option<String>,
+        tunnel: Option<String>,
+        ssh_password: Option<String>,
+        saved_id: Option<String>,
+    ) -> Result<String, String> {
         off_thread(move || {
             let config: ConnectionConfig = parse("connection config", &config)?;
             let tunnel_cfg = parse_tunnel(tunnel)?;
-            let (effective, _active_tunnel) = prepare_tunnel(config, tunnel_cfg.as_ref(), ssh_password.map(Secret::new).as_ref())?;
-            reply(REGISTRY.test_connection(effective, password.map(Secret::new)))
+            let (secret, ssh_secret) = resolve_test_secrets(
+                config.kind(),
+                password,
+                tunnel_cfg.as_ref().is_some_and(|t| t.enabled),
+                ssh_password,
+                saved_id.as_deref(),
+            )
+            .map_err(error_json)?;
+            let (effective, _active_tunnel) = prepare_tunnel(config, tunnel_cfg.as_ref(), ssh_secret.as_ref())?;
+            reply(REGISTRY.test_connection(effective, secret))
         }).await
     }
 
@@ -1156,5 +1194,42 @@ mod property_tests {
             assert_eq!(parsed.len(), ce - cs);
         }
         results::release(qid);
+    }
+
+    #[test]
+    fn test_connection_reuses_saved_db_and_ssh_passwords_when_omitted() {
+        let _g = vault::TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("docklet-test-conn-secrets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: serialized by `vault::TEST_GUARD`.
+        unsafe { std::env::set_var("DOCKLET_DATA_DIR", &dir) };
+
+        vault::set_password("conn-1", &Secret::new("saved-db-pw")).unwrap();
+        vault::set_password("ssh:conn-1", &Secret::new("saved-ssh-pw")).unwrap();
+
+        // Blank password while editing reuses saved DB & SSH secrets.
+        let (db, ssh) = resolve_test_secrets(DatabaseKind::Mysql, None, true, None, Some("conn-1")).unwrap();
+        assert_eq!(db.as_ref().map(Secret::expose), Some("saved-db-pw"));
+        assert_eq!(ssh.as_ref().map(Secret::expose), Some("saved-ssh-pw"));
+
+        // Explicit typed password overrides saved secret.
+        let (db, ssh) = resolve_test_secrets(
+            DatabaseKind::Mysql,
+            Some("typed-db-pw".into()),
+            true,
+            Some("typed-ssh-pw".into()),
+            Some("conn-1"),
+        )
+        .unwrap();
+        assert_eq!(db.as_ref().map(Secret::expose), Some("typed-db-pw"));
+        assert_eq!(ssh.as_ref().map(Secret::expose), Some("typed-ssh-pw"));
+
+        // SQLite never loads DB password; disabled tunnel never loads SSH password.
+        let (db, ssh) = resolve_test_secrets(DatabaseKind::Sqlite, None, false, None, Some("conn-1")).unwrap();
+        assert!(db.is_none());
+        assert!(ssh.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

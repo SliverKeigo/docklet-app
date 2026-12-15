@@ -2,7 +2,7 @@
 import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Button } from "../ui/Button";
 import { Notice, Panel } from "../ui/surface";
-import { CheckField, Divider, Row, Segmented, TextField } from "../ui/form";
+import { CheckField, Divider, PasswordField, Row, Segmented, TextField } from "../ui/form";
 import type { ConnectionEnvironment, SavedConnection, SshTunnelConfig } from "../types/app";
 import { KIND_LABELS } from "../types/app";
 import type { ConnectionConfig, DatabaseKind, OracleConnectBy, SslMode } from "../types/database";
@@ -208,8 +208,10 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     test.set({ kind: "testing" });
     try {
       requireDriver(kind());
-      const pwd = kind() === "sqlite" ? null : password() || (kind() === "mysql" ? "" : null);
-      const summary = await native.testConnection(config(), pwd, tunnel(), sshPassword() || null);
+      const savedId = props.editing?.id ?? null;
+      const pwd = kind() === "sqlite" ? null : password() ? password() : savedId ? null : kind() === "mysql" ? "" : null;
+      const sshPwd = sshPassword() ? sshPassword() : null;
+      const summary = await native.testConnection(config(), pwd, tunnel(), sshPwd, savedId);
       test.set({ kind: "ok", text: summary.serverVersion ?? "连接成功" });
     } catch (error) {
       test.set({ kind: "error", text: error instanceof NativeError ? describeError(error.error) : error instanceof Error ? error.message : String(error) });
@@ -291,7 +293,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         </>
       }
     >
-      <Scroll class="max-h-[420px]">
+      <Scroll class="max-h-[380px]">
         <View class="gap-3 px-5 pt-1 pb-4">
           {!props.editing ? (
             <Row
@@ -402,8 +404,8 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
               <Row label="用户名" error={shown("user")}>
                 <TextField label="用户名" value={user()} invalid={!!shown("user")} onChange={(v) => user.set(v)} />
               </Row>
-              <Row label="密码" hint={remember() ? (saved() ? "已保存密码；留空则保持不变" : "加密保存在本机的 Docklet 数据文件中") : "不保存：每次连接时询问"}>
-                <TextField label="密码" value={password()} placeholder={saved() && remember() ? "••••••••（已保存）" : undefined} masked onChange={(v) => password.set(v)} />
+              <Row label="密码" hint={remember() ? (saved() ? "已保存密码；留空则沿用已保存密码（测试连接同样生效）" : "加密保存在本机的 Docklet 数据文件中") : "不保存：每次连接时询问"}>
+                <PasswordField label="密码" value={password()} placeholder={saved() && remember() ? "••••••••（已保存）" : undefined} onChange={(v) => password.set(v)} />
               </Row>
               <Row label=""><CheckField label="记住密码" checked={remember()} onChange={(on) => remember.set(on)} /></Row>
             </>
@@ -472,9 +474,9 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
                   ) : null}
                   <Row
                     label={sshAuth() === "key" ? "私钥口令" : "SSH 密码"}
-                    hint={sshSaved() ? "已加密保存；留空则保持不变" : sshAuth() === "key" ? "无口令私钥可留空" : "加密保存在本机 Docklet 数据文件中"}
+                    hint={sshSaved() ? "已加密保存；留空则沿用已保存密码" : sshAuth() === "key" ? "无口令私钥可留空" : "加密保存在本机 Docklet 数据文件中"}
                   >
-                    <TextField label={sshAuth() === "key" ? "SSH 私钥口令" : "SSH 密码"} value={sshPassword()} placeholder={sshSaved() ? "••••••••（已保存）" : undefined} masked onChange={(v) => sshPassword.set(v)} />
+                    <PasswordField label={sshAuth() === "key" ? "SSH 私钥口令" : "SSH 密码"} value={sshPassword()} placeholder={sshSaved() ? "••••••••（已保存）" : undefined} onChange={(v) => sshPassword.set(v)} />
                   </Row>
                 </>
               ) : null}
@@ -482,13 +484,15 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
           </>
         ) : null}
 
-        {saveError() ? <View class="px-5 pb-4"><Notice tone="danger" text={saveError()!} /></View> : null}
-        {test().kind !== "idle" ? (
-          <View class="px-5 pb-4">
-            <Notice tone={test().kind === "ok" ? "success" : test().kind === "error" ? "danger" : "neutral"} text={testNotice()} />
-          </View>
-        ) : null}
       </Scroll>
+      {saveError() || test().kind !== "idle" ? (
+        <View class="gap-2 px-5 py-3 border-t border-border bg-popover">
+          {saveError() ? <Notice tone="danger" text={saveError()!} /> : null}
+          {test().kind !== "idle" ? (
+            <Notice tone={test().kind === "ok" ? "success" : test().kind === "error" ? "danger" : "neutral"} text={testNotice()} />
+          ) : null}
+        </View>
+      ) : null}
     </Panel>
   );
 }

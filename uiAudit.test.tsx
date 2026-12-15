@@ -586,3 +586,47 @@ test("ColumnManager popover supports non-closing multi-toggle, search batch acti
   expect(app.texts()).toContain("FIRST_NAME");
   expect(app.texts()).not.toContain("📌 SALARY");
 });
+
+test("ConnectionDialog pins test result above footer without scrolling, reuses saved password when editing, and warns on edge whitespace", async () => {
+  const testCalls: { config: any; password: unknown; savedId: unknown }[] = [];
+  const base = sampleDatabase() as Stubs;
+  const stubs: Stubs = {
+    ...base,
+    "Vault.hasPassword": () => "true",
+    "Database.testConnection": (configJson: string, password: unknown, _tunnel: unknown, _sshPassword: unknown, savedId: unknown) => {
+      testCalls.push({ config: JSON.parse(configJson), password, savedId });
+      return JSON.stringify({ id: "test", kind: "oracle", serverVersion: "Oracle 19c SE2" });
+    },
+  };
+
+  // Use narrow 900x600 viewport to prove the pinned result is immediately visible without scrolling.
+  const app = await open(stubs, { width: 900, height: 600 });
+  await app.rightClick("text:HR >> nth=0");
+  await app.press("编辑连接…");
+
+  // 1. Editing with blank password reuses savedId in native testConnection and shows result immediately in viewport.
+  await app.press("测试连接");
+  expect(testCalls.length).toBe(1);
+  expect(testCalls[0].password == null).toBe(true);
+  expect(testCalls[0].savedId).toBe("c-hr");
+  expect(app.texts()).toContain("连接成功 · Oracle 19c SE2");
+  expectWithinViewport(app.layout("text:连接成功 · Oracle 19c SE2"), 900, 600, "pinnedTestResult@900x600");
+  expectWithinViewport(app.layout("保存"), 900, 600, "ConnectionDialogFooter@900x600");
+
+  // 2. Typing a password with trailing space shows warning without losing focus, trims via 1-click button, and supports Show/Hide toggle.
+  await app.type("密码", "s3cr3t ");
+  expect(app.texts()).toContain("检测到首尾包含空格或换行，可能导致认证失败");
+  await app.press("去除首尾空白");
+  expect(app.texts()).not.toContain("检测到首尾包含空格或换行，可能导致认证失败");
+
+  await app.press("显示密码");
+  expect(app.accessibility("隐藏密码")).not.toBeNull();
+  await app.press("隐藏密码");
+  expect(app.accessibility("显示密码")).not.toBeNull();
+
+  // 3. After typing a new password (trimmed to "s3cr3t"), testConnection sends the new password explicitly.
+  await app.press("测试连接");
+  expect(testCalls.length).toBe(2);
+  expect(testCalls[1].password).toBe("s3cr3t");
+  expect(testCalls[1].savedId).toBe("c-hr");
+});

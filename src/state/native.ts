@@ -32,7 +32,7 @@ export class NativeError extends Error {
 export function describeError(error: DatabaseError): string {
   switch (error.code) {
     case "unsupported": return `${error.kind} 驱动暂不支持：${error.operation}`;
-    case "authenticationFailed": return "认证失败";
+    case "authenticationFailed": return "认证失败：请检查用户名、密码（注意首尾空格）或数据库访问权限";
     case "mutationNotConfirmed": return "该语句会修改数据或结构，需要确认后执行";
     case "unknownConnection": return `连接不存在：${error.connection}`;
     case "unknownQuery": return `查询不存在：${error.query}`;
@@ -78,8 +78,22 @@ export const native = {
   connect: (config: ConnectionConfig, password: string | null, tunnel?: SshTunnelConfig | null, sshPassword?: string | null) =>
     connectCall(Database.connect, config, password, tunnel, sshPassword),
   connectSaved: (config: ConnectionConfig, savedId: string) => call<ConnectionSummary>(Database.connectSaved(JSON.stringify(config), savedId)),
-  testConnection: (config: ConnectionConfig, password: string | null, tunnel?: SshTunnelConfig | null, sshPassword?: string | null) =>
-    connectCall(Database.testConnection, config, password, tunnel, sshPassword),
+  testConnection: (
+    config: ConnectionConfig,
+    password: string | null,
+    tunnel?: SshTunnelConfig | null,
+    sshPassword?: string | null,
+    savedId?: string | null,
+  ) =>
+    call<ConnectionSummary>(
+      Database.testConnection(
+        JSON.stringify(config),
+        password ?? undefined,
+        tunnel?.enabled ? JSON.stringify(tunnel) : undefined,
+        tunnel?.enabled ? (sshPassword ?? undefined) : undefined,
+        savedId ?? undefined,
+      ),
+    ),
   disconnect: (connection: string) => call<null>(Database.disconnect(connection)),
   listSchemas: (connection: string) => call<SchemaInfo[]>(Database.listSchemas(connection)),
   listTables: (connection: string, schema: string) => call<TableInfo[]>(Database.listTables(connection, schema)),

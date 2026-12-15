@@ -1,8 +1,9 @@
 // Form controls: macOS-style rows with the label on the left, text fields,
 // checkboxes, segmented controls, selects and dividers.
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Switch, Button, Checkbox, Input, Select } from "nsh/base";
+import { Button as ActionButton } from "./Button";
 import { Icon } from "./Icon";
 
 const LABEL_WIDTH = 72;
@@ -55,6 +56,64 @@ export function TextField(props: {
       onChange={({ value }) => props.onChange(value)}
       onSubmit={props.onSubmit ? () => props.onSubmit!() : undefined}
     />
+  );
+}
+
+/** True when a password has accidental leading/trailing spaces or newlines (often from copy-paste). */
+export function hasEdgeWhitespace(value: string): boolean {
+  return value.length > 0 && value !== value.trim();
+}
+
+/**
+ * Password input with an explicit Show/Hide toggle and an inline warning + one-click trim
+ * when leading/trailing spaces or newlines are detected (keeping Input mounted to preserve focus).
+ */
+export function PasswordField(props: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  invalid?: boolean;
+  autoFocus?: boolean;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
+}) {
+  const revealed = signal(false);
+  return (
+    <View class="gap-1">
+      <View class="flex-row items-center gap-1.5">
+        <View class="flex-1">
+          <TextField
+            label={props.label}
+            value={props.value}
+            placeholder={props.placeholder}
+            invalid={props.invalid}
+            masked={!revealed()}
+            autoFocus={props.autoFocus}
+            onChange={props.onChange}
+            onSubmit={props.onSubmit}
+          />
+        </View>
+        <ActionButton
+          label={revealed() ? "隐藏" : "显示"}
+          accessibilityLabel={revealed() ? `隐藏${props.label}` : `显示${props.label}`}
+          icon="view"
+          size="sm"
+          variant="ghost"
+          onPress={() => revealed.set(!revealed())}
+        />
+      </View>
+      {hasEdgeWhitespace(props.value) ? (
+        <View class="flex-row items-center gap-2">
+          <Text class="flex-1 text-ui-xs text-warning">检测到首尾包含空格或换行，可能导致认证失败</Text>
+          <ActionButton
+            label="去除首尾空白"
+            size="sm"
+            variant="ghost"
+            onPress={() => props.onChange(props.value.trim())}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
 

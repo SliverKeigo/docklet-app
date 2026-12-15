@@ -7,7 +7,7 @@ import { vault } from "../state/native";
 import { passwordPrompt, status } from "../state/store";
 import type { SavedConnection } from "../types/app";
 import { Button } from "../ui/Button";
-import { CheckField, Row, TextField } from "../ui/form";
+import { CheckField, PasswordField, Row } from "../ui/form";
 import { Panel } from "../ui/surface";
 
 export function PasswordDialog(props: { connection: SavedConnection; message: string | null; done: (connected: boolean) => void }) {
@@ -76,7 +76,7 @@ export function PasswordDialog(props: { connection: SavedConnection; message: st
     >
       <View class="gap-3 px-5 pt-1 pb-4">
         <Row label="密码" error={message()}>
-          <TextField label="密码" value={password()} masked autoFocus invalid={!!message()} onChange={(v) => password.set(v)} />
+          <PasswordField label="密码" value={password()} autoFocus invalid={!!message()} onChange={(v) => password.set(v)} onSubmit={() => void submit()} />
         </Row>
         <Row label="" hint="保存在本机的 Docklet 数据文件中，下次连接不再询问">
           <CheckField label="记住密码" checked={remember()} onChange={(on) => remember.set(on)} />

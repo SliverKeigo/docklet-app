@@ -22,6 +22,9 @@ struct VaultConn {
 
 static VAULT: LazyLock<Mutex<Option<VaultConn>>> = LazyLock::new(|| Mutex::new(None));
 
+#[cfg(test)]
+pub(crate) static TEST_GUARD: Mutex<()> = Mutex::new(());
+
 /// Optional SSH bastion tunnel config (secrets stored under `ssh:<id>`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1272,6 +1275,7 @@ mod tests {
     // One test owns DOCKLET_DATA_DIR: the steps share the directory in order.
     #[test]
     fn connections_and_passwords_round_trip_through_the_database() {
+        let _g = TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("docklet-vault-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
