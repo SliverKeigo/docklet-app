@@ -67,29 +67,34 @@
       "id": "mysql",
       "kind": "mysql",
       "name": "MySQL",
-      "description": "MySQL 5.7 / 8.x 及 MariaDB（纯 Rust 实现，无需 libmysqlclient）",
-      "version": "0.1.2",
-      "apiVersion": "0.1.4",
+      "description": "MySQL 5.7 / 8.x、MariaDB 及 PolarDB（纯 Go 实现，支持 sha256_password / caching_sha2_password）",
+      "version": "0.1.3",
+      "apiVersion": "0.1.6",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-darwin-arm64.tar.gz",
-          "sha256": "c87d5e88ba61169d2ffb422970eae53c802fe01cd2c76bf56ade8ac699be33ac",
-          "size": 2807879
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.3/docklet-driver-mysql-0.1.3-darwin-arm64.tar.gz",
+          "sha256": "2f8cca8ee36a519110bef5b25ccceae990b7e253013d18918997d5436f4a1dd1",
+          "size": 2168326
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-darwin-x64.tar.gz",
-          "sha256": "f12f2d490c4e23fdd29bd68c648e3dfe0a72b2820187b96b98d9c21cc27cd369",
-          "size": 3008365
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.3/docklet-driver-mysql-0.1.3-darwin-x64.tar.gz",
+          "sha256": "96cd5c33f921bec7af6fe9b6ab6075eb16f130335aefcca96bdaabb3b1f740e0",
+          "size": 2345140
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-linux-x64.tar.gz",
-          "sha256": "d39235d853c709ed0344be4b7716036955f8e7a9312218735c8988c9fc0c4a34",
-          "size": 3106348
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.3/docklet-driver-mysql-0.1.3-linux-x64.tar.gz",
+          "sha256": "d34390efa1252344aecb14a3522bdb2004bdc260a583701d3a198b04c6345561",
+          "size": 2311639
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.3/docklet-driver-mysql-0.1.3-windows-arm64.tar.gz",
+          "sha256": "caa9192347240744a4d28410f90f94f2db8d2be97232b26d7515ebc9e5253007",
+          "size": 2112536
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.2/docklet-driver-mysql-0.1.2-windows-x64.tar.gz",
-          "sha256": "d27302838cba16c73e8fa4d7563751d310dabfcb43ee65c324daf06caa9c1d5f",
-          "size": 2670504
+          "url": "https://github.com/docklet-db/docklet-ext-mysql/releases/download/v0.1.3/docklet-driver-mysql-0.1.3-windows-x64.tar.gz",
+          "sha256": "5d6765fb28025bfed2c0739aa1581aa1e485aba47aefdcd594df4f133f49709a",
+          "size": 2364365
         }
       }
     },
