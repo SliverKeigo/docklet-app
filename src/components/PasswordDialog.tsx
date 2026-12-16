@@ -25,7 +25,9 @@ export function PasswordDialog(props: { connection: SavedConnection; message: st
         ? `${config.user}@${config.host}:${config.port}/${config.database}`
         : config.kind === "mysql" || config.kind === "mssql"
           ? `${config.user}@${config.host}:${config.port}${config.database ? `/${config.database}` : ""}`
-          : connection.name;
+          : config.kind === "redis"
+            ? `${config.user ? `${config.user}@` : ""}${config.host}:${config.port}/db${config.database ?? 0}`
+            : connection.name;
 
   function close(connected: boolean) {
     passwordPrompt.set(null);

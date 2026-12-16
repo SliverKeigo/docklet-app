@@ -49,7 +49,7 @@ afterEach(async () => {
 });
 
 function stubOracleNative() {
-  native.health = () => ({ status: "ok", nativeVersion: "0.3.13", driverApiVersion: "0.1.7", drivers: ["oracle"] });
+  native.health = () => ({ status: "ok", nativeVersion: "0.4.0", driverApiVersion: "0.1.7", drivers: ["oracle"] });
   native.setAutoCommit = async () => null;
   native.disconnect = async () => null;
   native.listObjects = async () => [];

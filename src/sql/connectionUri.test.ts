@@ -117,6 +117,36 @@ test("parseConnectionUri parses PostgreSQL, MySQL, Oracle, JDBC, and SQLite URIs
       sslMode: "disable",
     },
   });
+
+  const redisPassOnly = parseConnectionUri("redis://:s3cr3t@127.0.0.1:6379/2");
+  expect(redisPassOnly).toEqual({
+    ok: true,
+    value: {
+      kind: "redis",
+      host: "127.0.0.1",
+      port: 6379,
+      user: undefined,
+      password: "s3cr3t",
+      database: "2",
+      sslMode: undefined,
+    },
+  });
+
+  const redissAcl = parseConnectionUri("rediss://ops:p%40ss@cache.internal:6380/5");
+  expect(redissAcl).toEqual({
+    ok: true,
+    value: {
+      kind: "redis",
+      host: "cache.internal",
+      port: 6380,
+      user: "ops",
+      password: "p@ss",
+      database: "5",
+      sslMode: "require",
+    },
+  });
+
+  expect(parseConnectionUri("redis://localhost/bad").ok).toBe(false);
 });
 
 test("parseConnectionUri rejects unsupported schemes and invalid ports with clear errors", () => {

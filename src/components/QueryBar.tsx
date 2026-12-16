@@ -4,7 +4,7 @@ import { Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
 import { supportsExplainAnalyze } from "../sql/explain";
 import { connect, explainActiveQuery, runActiveQuery, runActiveScript, stopActiveQuery } from "../state/commands";
-import { sessions } from "../state/live";
+import { redisKeyspaces, sessions } from "../state/live";
 import { openSqlFile, saveSqlFile } from "../state/sqlFiles";
 import {
   activeCatalog,
@@ -16,10 +16,12 @@ import {
   fileChanged,
   hasActiveQuerySql,
   isReadOnlyConnection,
+  openRedisDb,
   queryStatements,
   queryTab,
   schemaPicker,
   setTabConnection,
+  updateTab,
 } from "../state/store";
 import { ENVIRONMENT_META } from "../types/app";
 import { Button, IconButton } from "../ui/Button";
@@ -32,15 +34,28 @@ export function QueryBar() {
   const tab = queryTab;
   const connectionId = () => tab()?.connectionId ?? null;
   const connection = () => connectionOf(connectionId());
+  const isRedis = () => connection()?.config.kind === "redis";
+  const currentRedisDb = () => {
+    const t = tab();
+    if (t?.redisDb != null) return t.redisDb;
+    const c = connection();
+    return c?.config.kind === "redis" ? (c.config.database ?? 0) : 0;
+  };
+  const redisDbItems = () => {
+    const cid = connectionId();
+    const ks = cid ? redisKeyspaces()[cid] : undefined;
+    const stats = ks?.state === "ready" && ks.value.length ? ks.value : Array.from({ length: 16 }, (_, i) => ({ db: i, name: `db${i}`, keys: 0 }));
+    return stats.map((s) => ({ value: String(s.db), title: s.keys > 0 ? `${s.name} (${s.keys})` : s.name }));
+  };
   const session = () => (connectionId() ? sessions()[connectionId()!] : undefined);
   const dotTone = () =>
     ({ open: "success", connecting: "warning", error: "danger" } as const)[session()?.state as "open"] ?? "neutral";
   const statements = queryStatements;
   const scopeText = () =>
     editorSelection()
-      ? "将运行选中的 SQL"
+      ? (isRedis() ? "将运行选中的命令" : "将运行选中的 SQL")
       : statements().length > 1
-        ? `共 ${statements().length} 条语句，将运行第 ${activeStatementIndex() + 1} 条`
+        ? `共 ${statements().length} 条${isRedis() ? "命令" : "语句"}，将运行第 ${activeStatementIndex() + 1} 条`
         : "";
 
   return (
@@ -82,38 +97,52 @@ export function QueryBar() {
               disabled={!tab() || !hasActiveQuerySql()}
               onPress={() => void runActiveScript()}
             />
-            <Button
-              label="执行计划"
-              accessibilityLabel="查看执行计划"
-              variant="ghost"
-              size="sm"
-              hint="查看当前 SQL 的执行计划（EXPLAIN）；PostgreSQL/MySQL 可选 EXPLAIN ANALYZE"
-              disabled={!tab() || !hasActiveQuerySql()}
-              onPress={() => {
-                const dialect = connectionKindOf(connectionId());
-                if (supportsExplainAnalyze(dialect)) {
-                  void Menu.popup([
-                    { label: "仅查看执行计划（EXPLAIN）", onSelect: () => void explainActiveQuery(false) },
-                    { label: "实际运行并分析耗时（EXPLAIN ANALYZE）", onSelect: () => void explainActiveQuery(true) },
-                  ]);
-                } else {
-                  void explainActiveQuery(false);
-                }
-              }}
-            />
+            {!isRedis() ? (
+              <Button
+                label="执行计划"
+                accessibilityLabel="查看执行计划"
+                variant="ghost"
+                size="sm"
+                hint="查看当前 SQL 的执行计划（EXPLAIN）；PostgreSQL/MySQL 可选 EXPLAIN ANALYZE"
+                disabled={!tab() || !hasActiveQuerySql()}
+                onPress={() => {
+                  const dialect = connectionKindOf(connectionId());
+                  if (supportsExplainAnalyze(dialect)) {
+                    void Menu.popup([
+                      { label: "仅查看执行计划（EXPLAIN）", onSelect: () => void explainActiveQuery(false) },
+                      { label: "实际运行并分析耗时（EXPLAIN ANALYZE）", onSelect: () => void explainActiveQuery(true) },
+                    ]);
+                  } else {
+                    void explainActiveQuery(false);
+                  }
+                }}
+              />
+            ) : (
+              <Button
+                label="键浏览器"
+                icon="database"
+                variant="ghost"
+                size="sm"
+                hint="打开当前 Redis 逻辑库的可视化键浏览器"
+                disabled={!connectionId() || session()?.state !== "open"}
+                onPress={() => connectionId() && openRedisDb(connectionId()!, currentRedisDb())}
+              />
+            )}
           </View>
         )}
         <ToolbarSeparator />
-        <Button
-          icon="format"
-          label="格式化"
-          accessibilityLabel="格式化 SQL"
-          variant="ghost"
-          size="sm"
-          keys={SHORTCUTS.format}
-          disabled={!tab() || !hasActiveQuerySql()}
-          onPress={formatActiveSql}
-        />
+        {!isRedis() ? (
+          <Button
+            icon="format"
+            label="格式化"
+            accessibilityLabel="格式化 SQL"
+            variant="ghost"
+            size="sm"
+            keys={SHORTCUTS.format}
+            disabled={!tab() || !hasActiveQuerySql()}
+            onPress={formatActiveSql}
+          />
+        ) : null}
         <Button
           icon="folder"
           label="打开"
@@ -184,7 +213,17 @@ export function QueryBar() {
             onPress={() => void connect(connectionId()!)}
           />
         ) : null}
-        {activeCatalog().defaultSchema ? (
+        {isRedis() ? (
+          <View class="w-24 shrink-0">
+            <SelectField
+              label="Redis 逻辑库"
+              compact
+              items={redisDbItems()}
+              value={String(currentRedisDb())}
+              onChange={(v) => tab() && updateTab(tab()!.id, { redisDb: Number(v) })}
+            />
+          </View>
+        ) : activeCatalog().defaultSchema ? (
           <Button
             label={`默认模式 ${activeCatalog().defaultSchema}`}
             accessibilityLabel="选择显示的模式"

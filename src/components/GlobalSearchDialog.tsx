@@ -109,7 +109,9 @@ export function GlobalSearchDialog(props: {
   initialMode?: SearchMode;
   onClose: () => void;
 }) {
-  const openConnections = computed(() => connections().filter((c) => sessions()[c.id]?.state === "open"));
+  const openConnections = computed(() =>
+    connections().filter((c) => c.config.kind !== "redis" && sessions()[c.id]?.state === "open"),
+  );
   const defaultConn = () => {
     const open = openConnections();
     if (props.initialConnectionId && open.some((c) => c.id === props.initialConnectionId)) return props.initialConnectionId;
@@ -422,7 +424,7 @@ export function GlobalSearchDialog(props: {
       footer={<Button label="关闭" onPress={() => { cancelRunning(); props.onClose(); }} />}
     >
       {openConnections().length === 0 ? (
-        <Empty icon="database" title="还没有已连接的数据库" detail="请先在左侧连接至少一个数据库，再使用全局搜索" />
+        <Empty icon="database" title="还没有已连接的关系型数据库" detail="请先在左侧连接至少一个 SQL 数据库再使用全局搜索；Redis 请直接点击左侧 db0 等库进入键浏览器搜索" />
       ) : (
         <View class="flex-1">
           <View class="px-5 py-2.5 gap-2.5 border-t border-b border-border bg-muted/25">

@@ -29,10 +29,12 @@ import {
   objectOfNode,
   openExtension,
   openObject,
+  openRedisDb,
   openRoutine,
   openTable,
   openTableOf,
   pinnedTables,
+  redisDbOfNode,
   routineOfNode,
   selectedNodeId,
   schemaOfNode,
@@ -52,6 +54,7 @@ import { Badge, Dot, Empty } from "../ui/surface";
 
 function iconOf(entry: TreeEntry): IconName {
   if (entry.depth === 0) return "database";
+  if (redisDbOfNode(entry.id) !== null) return "schema";
   if (entry.depth === 1) return "schema";
   if (/\.views$/.test(entry.id)) return "view";
   if (/\.routines\./.test(entry.id)) return "folder";
@@ -120,31 +123,54 @@ function RowMenu(props: { entry: TreeEntry }) {
 
   if (entry.depth === 0 && connectionId) {
     const open = () => sessions()[connectionId]?.state === "open";
-    const connExt = () => (open() ? extensionCommandsFor("connection") : []);
+    const isRedis = connectionKindOf(connectionId) === "redis";
+    const defaultDb = (() => {
+      const cfg = connections().find((c) => c.id === connectionId)?.config;
+      return cfg?.kind === "redis" ? (cfg.database ?? 0) : 0;
+    })();
+    const connExt = () => (open() && !isRedis ? extensionCommandsFor("connection") : []);
     return (
       <>
         {open() ? (
           <>
-            <Item label="在此连接中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId })} />
+            {isRedis ? (
+              <Item label={`打开键浏览器 (db${defaultDb})`} onSelect={() => openRedisDb(connectionId, defaultDb)} />
+            ) : (
+              <Item label="在此连接中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId })} />
+            )}
             {connExt().map(({ extension, command }) => (
               <Item
                 label={command.label}
                 onSelect={() => openExtension({ extension, command, connectionId })}
               />
             ))}
-            <Item label="选择显示的模式…" onSelect={() => schemaPicker.set(connectionId)} />
-            <Item label="刷新" onSelect={() => void refresh(connectionId)} />
+            <Item label={isRedis ? "选择显示的库…" : "选择显示的模式…"} onSelect={() => schemaPicker.set(connectionId)} />
+            <Item label={isRedis ? "刷新键数量" : "刷新"} onSelect={() => void refresh(connectionId)} />
             <Item label="断开连接" onSelect={() => void disconnect(connectionId)} />
           </>
         ) : (
           <Item label="连接" onSelect={() => void connect(connectionId)} />
         )}
         <Separator />
-        <Item label="新建查询" onSelect={() => newQueryTab(undefined, undefined, connectionId)} />
+        <Item
+          label={isRedis ? "打开 Redis 命令终端" : "新建查询"}
+          onSelect={() => newQueryTab(undefined, undefined, connectionId)}
+        />
         <Separator />
         <Item label="编辑连接…" onSelect={() => openEditConnection(connectionId)} />
         <Item label="复制连接" onSelect={() => void duplicateConnection(connectionId)} />
         <Item label="删除连接…" destructive onSelect={() => confirmDeleteConnection(connectionId)} />
+      </>
+    );
+  }
+  const redisDb = redisDbOfNode(entry.id);
+  if (redisDb !== null && connectionId) {
+    return (
+      <>
+        <Item label={`打开键浏览器 (db${redisDb})`} onSelect={() => openRedisDb(connectionId, redisDb)} />
+        <Item label={`在 db${redisDb} 打开命令终端`} onSelect={() => newQueryTab("", `Redis db${redisDb}`, connectionId, redisDb)} />
+        <Separator />
+        <Item label="刷新键数量" onSelect={() => void refresh(connectionId)} />
       </>
     );
   }
@@ -341,6 +367,11 @@ export function Sidebar() {
       }
       return;
     }
+    const redisDb = redisDbOfNode(id);
+    if (redisDb !== null && connectionId) {
+      openRedisDb(connectionId, redisDb);
+      return;
+    }
     if (routineOfNode(id)) {
       openRoutine(id);
       return;
@@ -348,12 +379,16 @@ export function Sidebar() {
     openTable(id, "data");
   }
 
-  // The open table's row is the selected one, so the tree shows where a tab comes from.
+  // The open table's or Redis DB's row is the selected one, so the tree shows where a tab comes from.
   effect(() => {
     const tab = activeTab();
-    if (tab?.kind !== "table" || !tab.object || !tab.connectionId) return;
-    const { schema, name, view } = tab.object;
-    selectNode(`${connectionNodeId(tab.connectionId)}/${schema}.${view ? "view" : "table"}.${name}`);
+    if (!tab?.connectionId) return;
+    if (tab.kind === "table" && tab.object) {
+      const { schema, name, view } = tab.object;
+      selectNode(`${connectionNodeId(tab.connectionId)}/${schema}.${view ? "view" : "table"}.${name}`);
+    } else if (tab.kind === "redis" && tab.redis) {
+      selectNode(`${connectionNodeId(tab.connectionId)}/redis.db.${tab.redis.db}`);
+    }
   });
 
   const renderRow = (entry: TreeEntry) => {
@@ -579,6 +614,9 @@ export function Sidebar() {
               return;
             }
             selectNode(selected);
+            const cid = connectionOfNode(selected);
+            const rdb = redisDbOfNode(selected);
+            if (cid && rdb !== null) openRedisDb(cid, rdb);
           }}
           onAction={({ id }) => onAction(id)}
           renderItem={renderRow}

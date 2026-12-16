@@ -10,8 +10,9 @@ import { type DataEdits, editCount, noEdits } from "../sql/edits";
 import { computeLineStarts, tokenize } from "../sql/highlight";
 import { defaultTableQuery, type Filter, type TableQuery } from "../sql/select";
 import type { Catalog } from "../sql/complete";
+import { redisCommandAt, splitRedisCommands } from "../redis/commands";
 import { offsetOf, splitStatements, statementAt } from "../sql/statements";
-import { cachedColumns, cachedDetails, cancel, schemaRoutineCache, closeSession, defaultSchemaOf, driverRevision, ensureColumns, errorText, loadSchemaObjects, schemaLists, schemaObjects, sessions } from "./live";
+import { cachedColumns, cachedDetails, cancel, schemaRoutineCache, closeSession, defaultSchemaOf, driverRevision, ensureColumns, errorText, loadSchemaObjects, redisKeyspaces, schemaLists, schemaObjects, sessions } from "./live";
 import { extensionDialog, type ExtensionInvocation } from "./extensions";
 import { native, vault } from "./native";
 
@@ -41,15 +42,19 @@ const PROGRAMMABLE_ORDER: ProgrammableKind[] = ["PROCEDURE", "FUNCTION", "PACKAG
 
 export type TablePane = "data" | "columns" | "indexes" | "constraints" | "foreignKeys" | "triggers" | "info" | "ddl";
 
-/** A query editor, one table (`object`), a programmable object source (`routine`), or an optional tool extension tab (`extension`). */
+/** A query editor, one table (`object`), a programmable object source (`routine`), an optional tool extension tab (`extension`), or a Redis key browser (`redis`). */
 export interface QueryTab {
   id: string;
-  kind: "query" | "table" | "extension" | "object";
+  kind: "query" | "table" | "extension" | "object" | "redis";
   object: TableRef | null;
   /** Programmable object tabs (`kind === "object"`): procedure, function, package, sequence, or trigger. */
   routine?: ProgrammableRef;
   /** Optional extension tabs (`display === "tab"`): command invocation payload. */
   extension?: ExtensionInvocation;
+  /** Redis key browser tabs (`kind === "redis"`): logical database index (`0..15`). */
+  redis?: { db: number };
+  /** Redis command console query tabs: target logical database index (`0..15`). */
+  redisDb?: number;
   /** Column changes staged in the structure tab, not yet applied to the database. */
   changes: StructureChange[];
   title: string;
@@ -234,8 +239,14 @@ export const hasActiveQuerySql = computed(() => activeQuerySql().trim().length >
 /** Shared single-pass lexer tokens & line starts for the active SQL tab. */
 export const activeSqlTokens = computed(() => tokenize(activeQuerySql()));
 export const activeSqlLineStarts = computed(() => computeLineStarts(activeQuerySql()));
-/** Parsed statements of the active query tab, reusing `activeSqlTokens`. */
-export const queryStatements = computed(() => splitStatements(activeQuerySql(), activeSqlTokens()));
+/** Parsed statements (or Redis commands) of the active query tab. */
+export const queryStatements = computed(() => {
+  const tab = queryTab();
+  if (tab && connectionKindOf(tab.connectionId) === "redis") {
+    return splitRedisCommands(activeQuerySql());
+  }
+  return splitStatements(activeQuerySql(), activeSqlTokens());
+});
 /** Index of the statement containing the caret (shared by SqlEditor and QueryBar). */
 export const activeStatementIndex = computed(() => {
   const list = queryStatements();
@@ -290,6 +301,12 @@ export function schemaOfTablesNode(nodeId: string): string | null {
   return match ? match[1] : null;
 }
 
+/** The Redis logical database index of a sidebar node (`conn:x/redis.db.0`), else null. */
+export function redisDbOfNode(nodeId: string): number | null {
+  const match = /^conn:[^/]+\/redis\.db\.(\d+)$/.exec(nodeId);
+  return match ? Number(match[1]) : null;
+}
+
 /** A row that says what a folder is waiting for (or, `__schemas`, that schemas are hidden). */
 export const isHintNode = (nodeId: string) => nodeId.endsWith("/__hint") || nodeId.endsWith("/__schemas");
 export const isHiddenSchemasNode = (nodeId: string) => nodeId.endsWith("/__schemas");
@@ -320,8 +337,27 @@ function liveChildren(connection: SavedConnection, query: string): ObjectNode[] 
   if (session.state === "connecting") return hint(base, session.installing ? `正在下载安装 ${session.installing} 驱动…` : "正在连接…");
   if (session.state === "error") return hint(base, `连接失败：${session.message}`);
   const list = schemaLists()[connection.id];
-  if (!list || list.state === "loading") return hint(base, "正在读取模式…");
+  if (!list || list.state === "loading") return hint(base, connection.config.kind === "redis" ? "正在读取数据库…" : "正在读取模式…");
   if (list.state === "error") return hint(base, list.message);
+  if (connection.config.kind === "redis") {
+    const ksLoaded = redisKeyspaces()[connection.id];
+    const stats = ksLoaded?.state === "ready" ? ksLoaded.value : list.value.map((name, idx) => ({ db: Number(name.replace(/^db/i, "")) || idx, name, keys: 0, expires: 0, avgTtl: 0 }));
+    const ownDb = connection.config.database ?? 0;
+    const chosenSet = connection.schemas ? new Set(connection.schemas) : null;
+    const shownStats = chosenSet
+      ? stats.filter((s) => chosenSet.has(s.name))
+      : stats.filter((s) => s.db === ownDb || s.keys > 0);
+    const filtered = shownStats.filter((s) => !query || s.name.toLowerCase().includes(query));
+    const hidden = stats.length - shownStats.length;
+    const more: ObjectNode[] = hidden > 0 ? [{ id: `${base}/__schemas`, label: `另有 ${hidden} 个空库未显示 · 点击选择` }] : [];
+    return [
+      ...filtered.map((s) => ({
+        id: `${base}/redis.db.${s.db}`,
+        label: s.keys > 0 ? `${s.name} (${s.keys} 键)` : s.name,
+      })),
+      ...more,
+    ];
+  }
   const own = defaultSchemaOf(connection);
   const shown = visibleSchemas(connection, list.value);
   // The user's own schema first: it is where their tables are.
@@ -571,15 +607,19 @@ export function updateTab(id: string, change: Partial<QueryTab>) {
   if ("sql" in change || "title" in change || "connectionId" in change || "file" in change) scheduleWorkspaceSave();
 }
 
-export function newQueryTab(sql = "", title?: string, connectionId?: string | null) {
+export function newQueryTab(sql = "", title?: string, connectionId?: string | null, redisDb?: number) {
   const id = `tab-${nextTab}`;
+  const resolvedConn = connectionId !== undefined ? connectionId : selectedConnectionId();
+  const conn = connectionOf(resolvedConn);
+  const defaultRedisDb = conn?.config.kind === "redis" ? (redisDb ?? conn.config.database ?? 0) : undefined;
   const tab: QueryTab = {
     id,
     kind: "query",
     object: null,
     ...tabFields(),
-    title: title ?? `查询 ${nextTab}`,
-    connectionId: connectionId !== undefined ? connectionId : selectedConnectionId(),
+    title: title ?? (conn?.config.kind === "redis" ? `Redis db${defaultRedisDb ?? 0}` : `查询 ${nextTab}`),
+    connectionId: resolvedConn,
+    ...(defaultRedisDb !== undefined ? { redisDb: defaultRedisDb } : {}),
     sql,
   };
   nextTab++;
@@ -587,6 +627,23 @@ export function newQueryTab(sql = "", title?: string, connectionId?: string | nu
   tabs.set([...tabs(), tab]);
   activeTabId.set(id);
   scheduleWorkspaceSave();
+}
+
+/** Opens (or focuses) the dedicated Redis Key Browser tab for `connectionId` and logical database `db`. */
+export function openRedisDb(connectionId: string, db: number) {
+  const existing = tabs().find(
+    (t) => t.kind === "redis" && t.connectionId === connectionId && t.redis?.db === db,
+  );
+  if (existing) {
+    activeTabId.set(existing.id);
+    return;
+  }
+  const id = `tab-${nextTab++}`;
+  tabs.set([
+    ...tabs(),
+    { id, kind: "redis", object: null, redis: { db }, ...tabFields(), title: `db${db}`, connectionId, sql: "" },
+  ]);
+  activeTabId.set(id);
 }
 
 /** Opens a tab that selects from the table or view of `nodeId`. */
@@ -880,7 +937,9 @@ function closeTabsWhere(close: (tab: QueryTab, index: number, list: QueryTab[]) 
 
 export function setTabConnection(tabId: string, connectionId: string) {
   releaseTabResults(tabs().find((t) => t.id === tabId));
-  updateTab(tabId, { connectionId, running: null, run: null, pinnedResults: [] });
+  const conn = connectionOf(connectionId);
+  const redisDb = conn?.config.kind === "redis" ? (conn.config.database ?? 0) : undefined;
+  updateTab(tabId, { connectionId, redisDb, running: null, run: null, pinnedResults: [] });
 }
 
 export function setActiveSql(sql: string) {
@@ -932,14 +991,18 @@ export function catalogOf(connectionId: string | null): Catalog {
  * caret is in. More than one run as a script.
  */
 export function statementsToRun(tab: QueryTab): string[] {
+  const isRedis = connectionKindOf(tab.connectionId) === "redis";
   const selection = editorSelection();
   if (selection) {
     const from = offsetOf(tab.sql, selection.start);
     const to = offsetOf(tab.sql, selection.end);
-    const statements = splitStatements(tab.sql.slice(Math.min(from, to), Math.max(from, to)));
+    const slice = tab.sql.slice(Math.min(from, to), Math.max(from, to));
+    const statements = isRedis ? splitRedisCommands(slice) : splitStatements(slice);
     if (statements.length) return statements.map((s) => s.text);
   }
-  const at = statementAt(tab.sql, offsetOf(tab.sql, cursor()));
+  const at = isRedis
+    ? redisCommandAt(tab.sql, offsetOf(tab.sql, cursor()))
+    : statementAt(tab.sql, offsetOf(tab.sql, cursor()));
   return at ? [at.text] : [];
 }
 

@@ -6,6 +6,7 @@ import { CreateTableDialog } from "../components/CreateTableDialog";
 import { ExtensionDialog, ExtensionTabView } from "../components/ExtensionView";
 import { GlobalSearchDialog } from "../components/GlobalSearchDialog";
 import { ObjectSourceView } from "../components/ObjectSourceView";
+import { RedisBrowser } from "../components/RedisBrowser";
 import { SnippetsDialog } from "../components/SnippetsDialog";
 import { SqlParamsDialog } from "../components/SqlParamsDialog";
 import { MainToolbar, SHORTCUTS } from "../components/MainToolbar";
@@ -49,6 +50,11 @@ const openExtensionTabIds = computed(
 
 const openObjectTabIds = computed(
   () => tabs().filter((t) => t.kind === "object").map((t) => t.id),
+  { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
+);
+
+const openRedisTabIds = computed(
+  () => tabs().filter((t) => t.kind === "redis").map((t) => t.id),
   { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
 );
 
@@ -205,6 +211,11 @@ export function MainScreen() {
                 </View>
               ) : null;
             })}
+            {openRedisTabIds().map((id) => (
+              <View class={activeTabId() === id ? "flex-1" : "hidden"}>
+                <RedisBrowser tabId={id} />
+              </View>
+            ))}
             {noTabs() ? <NoTabs /> : null}
           </View>
         </ResizablePanel>

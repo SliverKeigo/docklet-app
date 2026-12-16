@@ -7,6 +7,7 @@ import type { SchemaObject, TableDetails } from "../types/database";
 import type { ColumnInfo, QueryResult } from "../types/database";
 import { KIND_LABELS } from "../types/app";
 import type { DatabaseKind } from "../types/database";
+import { parseKeyspaceRows, type RedisDbStat } from "../redis/commands";
 import { describeError, native, NativeError } from "./native";
 import { clearTablePageCache } from "./tableData";
 
@@ -50,6 +51,10 @@ export const schemaLists = signal<Record<string, Loaded<string[]>>>({});
 export const schemaObjects = signal<Record<string, Loaded<SchemaObjects>>>({});
 /** By `connection/SCHEMA.TABLE`. */
 export const tableColumnCache = signal<Record<string, Loaded<ColumnInfo[]>>>({});
+/** Redis logical database keyspace stats (`db0..dbN` with key counts), by connection id. */
+export const redisKeyspaces = signal<Record<string, Loaded<RedisDbStat[]>>>({});
+/** Bumped when a Redis connection is manually refreshed so open RedisBrowser tabs re-scan. */
+export const redisRefreshRevision = signal(0);
 
 
 export function errorText(error: unknown): string {
@@ -77,6 +82,8 @@ export function defaultSchemaOf(connection: SavedConnection): string {
       return "dbo";
     case "sqlite":
       return "main";
+    case "redis":
+      return `db${connection.config.database ?? 0}`;
   }
 }
 
@@ -178,13 +185,61 @@ export async function closeSession(connectionId: string) {
   drop(tableDetailsCache, connectionId);
   drop(tableDdlCache, connectionId);
   drop(schemaRoutineCache, connectionId);
+  drop(redisKeyspaces, connectionId);
   clearTablePageCache(connectionId);
   if (nativeId) await native.disconnect(nativeId).catch(() => null);
+}
+
+export async function loadRedisKeyspace(connectionId: string, force = false): Promise<RedisDbStat[]> {
+  const nativeId = openNativeId(connectionId);
+  if (!nativeId) return [];
+  const current = redisKeyspaces()[connectionId];
+  if (!force && current?.state === "ready") return current.value;
+  put(redisKeyspaces, connectionId, { state: "loading" });
+  try {
+    const res = await native.executeQuery(nativeId, {
+      queryId: newQueryId(),
+      sql: "@KEYSPACE",
+      maxRows: 128,
+      allowMutation: false,
+    });
+    if (openNativeId(connectionId) !== nativeId) return [];
+    const stats = parseKeyspaceRows(res);
+    put(redisKeyspaces, connectionId, { state: "ready", value: stats });
+    put(schemaLists, connectionId, { state: "ready", value: stats.map((s) => s.name) });
+    return stats;
+  } catch (error) {
+    if (openNativeId(connectionId) !== nativeId) return [];
+    try {
+      const schemas = (await native.listSchemas(nativeId)).map((s) => s.name);
+      if (openNativeId(connectionId) !== nativeId) return [];
+      const fallback: RedisDbStat[] = schemas.map((name, idx) => ({
+        db: Number(name.replace(/^db/i, "")) || idx,
+        name,
+        keys: 0,
+        expires: 0,
+        avgTtl: 0,
+      }));
+      put(redisKeyspaces, connectionId, { state: "ready", value: fallback });
+      put(schemaLists, connectionId, { state: "ready", value: schemas });
+      return fallback;
+    } catch {
+      put(redisKeyspaces, connectionId, { state: "error", message: errorText(error) });
+      put(schemaLists, connectionId, { state: "error", message: errorText(error) });
+      return [];
+    }
+  }
 }
 
 export async function loadSchemas(connection: SavedConnection, force = false) {
   const nativeId = openNativeId(connection.id);
   if (!nativeId) return;
+  if (connection.config.kind === "redis") {
+    put(schemaLists, connection.id, { state: "loading" });
+    await loadRedisKeyspace(connection.id, force);
+    if (force) redisRefreshRevision.set(redisRefreshRevision() + 1);
+    return;
+  }
   put(schemaLists, connection.id, { state: "loading" });
   try {
     const schemas = (await native.listSchemas(nativeId)).map((s) => s.name);

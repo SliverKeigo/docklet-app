@@ -24,6 +24,7 @@ const DEFAULT_PORT: Record<Exclude<DatabaseKind, "sqlite">, number> = {
   postgres: 5432,
   mysql: 3306,
   mssql: 1433,
+  redis: 6379,
 };
 
 function decode(raw: string): string {
@@ -235,7 +236,7 @@ export function parseConnectionUri(input: string): ParseUriResult {
   const normalized = raw.replace(/^jdbc:/i, "");
   const schemeMatch = normalized.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
   if (!schemeMatch) {
-    return { ok: false, error: "缺少协议前缀，支持 postgres://、mysql://、oracle://、mssql://、sqlserver://、sqlite:// 或 jdbc:..." };
+    return { ok: false, error: "缺少协议前缀，支持 postgres://、mysql://、oracle://、mssql://、sqlite://、redis://、rediss:// 或 jdbc:..." };
   }
 
   const scheme = schemeMatch[1].toLowerCase();
@@ -256,11 +257,16 @@ export function parseConnectionUri(input: string): ParseUriResult {
   }
 
   let kind: Exclude<DatabaseKind, "sqlite">;
+  let sslFallback: SslMode | undefined;
   if (scheme === "postgres" || scheme === "postgresql" || scheme === "pg") kind = "postgres";
   else if (scheme === "mysql" || scheme === "mysql2" || scheme === "mariadb") kind = "mysql";
   else if (scheme === "oracle" || scheme === "oracle+thin" || scheme === "oracledb") kind = "oracle";
   else if (scheme === "mssql" || scheme === "sqlserver") kind = "mssql";
-  else return { ok: false, error: `不支持的数据库协议「${scheme}://」，支持 postgres、mysql、oracle、mssql、sqlite` };
+  else if (scheme === "redis" || scheme === "valkey") kind = "redis";
+  else if (scheme === "rediss" || scheme === "valkeys") {
+    kind = "redis";
+    sslFallback = "require";
+  } else return { ok: false, error: `不支持的数据库协议「${scheme}://」，支持 postgres、mysql、oracle、mssql、sqlite、redis` };
 
   const slashIdx = authorityAndPath.indexOf("/");
   const authority = slashIdx === -1 ? authorityAndPath : authorityAndPath.slice(0, slashIdx);
@@ -271,7 +277,27 @@ export function parseConnectionUri(input: string): ParseUriResult {
 
   const user = auth.user || params["user"] || params["username"] || undefined;
   const password = auth.password !== undefined ? auth.password : params["password"];
-  const sslMode = parseSslMode(params);
+  const sslMode = parseSslMode(params, sslFallback);
+
+  if (kind === "redis") {
+    const rawDb = pathRaw || params["db"] || params["database"] || "0";
+    const dbNum = Number(rawDb.replace(/^db/i, ""));
+    if (!Number.isInteger(dbNum) || dbNum < 0 || dbNum > 65535) {
+      return { ok: false, error: `Redis 数据库编号「${rawDb}」无效，应为 0–65535 的整数` };
+    }
+    return {
+      ok: true,
+      value: {
+        kind: "redis",
+        host: auth.host,
+        port: auth.port ?? DEFAULT_PORT.redis,
+        user,
+        password,
+        database: String(dbNum),
+        sslMode,
+      },
+    };
+  }
 
   if (kind === "oracle") {
     const sidParam = params["sid"];

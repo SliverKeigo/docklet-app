@@ -208,6 +208,9 @@ export function buildStructureSearchSql(
         `) LIMIT ${cap}`,
       ].join("\n");
     }
+
+    case "redis":
+      return null;
   }
 }
 

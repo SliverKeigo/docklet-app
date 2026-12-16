@@ -14,7 +14,7 @@ import { connectionGroups, driverRevision, saveConnection, settingsOpen } from "
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
 type EnvChoice = "none" | ConnectionEnvironment;
-const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306", mssql: "1433" };
+const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306", mssql: "1433", redis: "6379" };
 const validPort = (raw: string) => {
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 && n < 65536;
@@ -74,10 +74,12 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         ? (init.database ?? "")
         : init?.kind === "mssql"
           ? init.database
-          : "postgres",
+          : init?.kind === "redis"
+            ? String(init.database ?? 0)
+            : "postgres",
   );
   const sslMode = signal<SslMode>(init && init.kind !== "sqlite" ? (init.sslMode ?? "disable") : "disable");
-  const user = signal(init && init.kind !== "sqlite" ? init.user : "");
+  const user = signal(init && init.kind !== "sqlite" ? (init.user ?? "") : "");
   const filePath = signal(init?.kind === "sqlite" ? init.path : "");
   const readOnly = signal(Boolean(props.editing?.readOnly) || (init?.kind === "sqlite" && Boolean(init.readOnly)));
   const environment = signal<EnvChoice>(props.editing?.environment ?? "none");
@@ -150,9 +152,10 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     if (next !== "sqlite") {
       const prevDefault = prev !== "sqlite" ? DEFAULT_PORTS[prev] : "";
       if (!port().trim() || port().trim() === prevDefault) port.set(DEFAULT_PORTS[next]);
-      if (next === "postgres" && (!database().trim() || database().trim() === "master")) database.set("postgres");
-      if (next === "mssql" && (!database().trim() || database().trim() === "postgres")) database.set("master");
-      if (next === "mysql" && (database().trim() === "postgres" || database().trim() === "master")) database.set("");
+      if (next === "postgres" && (!database().trim() || database().trim() === "master" || database().trim() === "0")) database.set("postgres");
+      if (next === "mssql" && (!database().trim() || database().trim() === "postgres" || database().trim() === "0")) database.set("master");
+      if (next === "mysql" && (database().trim() === "postgres" || database().trim() === "master" || database().trim() === "0")) database.set("");
+      if (next === "redis" && (!database().trim() || database().trim() === "postgres" || database().trim() === "master")) database.set("0");
     }
   }
 
@@ -165,8 +168,13 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
       host: host().trim() ? null : "请输入主机地址",
       port: validPort(port()) ? null : "端口应为 1–65535",
       serviceName: k === "oracle" && !serviceName().trim() ? (connectBy() === "sid" ? "请输入 SID" : "请输入服务名") : null,
-      database: k === "postgres" && !database().trim() ? "请输入数据库名" : null,
-      user: user().trim() ? null : "请输入用户名",
+      database:
+        k === "postgres" && !database().trim()
+          ? "请输入数据库名"
+          : k === "redis" && database().trim() && (!Number.isInteger(Number(database().trim())) || Number(database().trim()) < 0 || Number(database().trim()) > 65535)
+            ? "数据库编号应为 0–65535 的整数"
+            : null,
+      user: k === "redis" ? null : user().trim() ? null : "请输入用户名",
       sshHost: sshEnabled() && !sshHost().trim() ? "请输入 SSH 跳板机地址" : null,
       sshPort: sshEnabled() && !validPort(sshPort()) ? "SSH 端口应为 1–65535" : null,
       sshUser: sshEnabled() && !sshUser().trim() ? "请输入 SSH 用户名" : null,
@@ -175,6 +183,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   const valid = computed(() => Object.values(errors()).every((e) => e === null));
   const shown = (key: keyof ReturnType<typeof errors>) => (touched() ? errors()[key] : null);
   const suggestedName = () => {
+    if (kind() === "redis") return `Redis ${host().trim() || "localhost"}:${port().trim() || "6379"}`;
     if (kind() !== "sqlite") return `${user().trim() || "user"}@${host().trim() || "host"}`;
     const p = filePath().trim();
     return !p ? "SQLite" : p === ":memory:" ? "SQLite 内存库" : (p.split(/[\\/]/).filter(Boolean).pop() ?? "SQLite");
@@ -183,6 +192,18 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   const config = (): ConnectionConfig => {
     const k = kind();
     if (k === "sqlite") return { kind: "sqlite", path: filePath().trim(), readOnly: readOnly() };
+    if (k === "redis") {
+      const dbNum = database().trim() ? Number(database().trim()) : 0;
+      const u = user().trim();
+      return {
+        kind: "redis",
+        host: host().trim(),
+        port: Number(port()),
+        database: Number.isInteger(dbNum) && dbNum >= 0 ? dbNum : 0,
+        ...(u ? { user: u } : {}),
+        ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }),
+      };
+    }
     const base = { host: host().trim(), port: Number(port()), user: user().trim(), ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }) };
     if (k === "postgres") return { kind: "postgres", ...base, database: database().trim() };
     if (k === "mysql") return { kind: "mysql", ...base, database: database().trim() || null };
@@ -209,7 +230,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     try {
       requireDriver(kind());
       const savedId = props.editing?.id ?? null;
-      const pwd = kind() === "sqlite" ? null : password() ? password() : savedId ? null : kind() === "mysql" ? "" : null;
+      const pwd = kind() === "sqlite" ? null : password() ? password() : savedId ? null : kind() === "mysql" || kind() === "redis" ? "" : null;
       const sshPwd = sshPassword() ? sshPassword() : null;
       const summary = await native.testConnection(config(), pwd, tunnel(), sshPwd, savedId);
       test.set({ kind: "ok", text: summary.serverVersion ?? "连接成功" });
@@ -299,7 +320,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
             <Row
               label="快捷 URI"
               error={uriFeedback() && !uriFeedback()!.ok ? uriFeedback()!.text : null}
-              hint={uriFeedback()?.ok ? uriFeedback()!.text : "可选：粘贴 postgres://、mysql://、oracle://、mssql://、sqlite:// 或 jdbc:... 一键拆填下方字段"}
+              hint={uriFeedback()?.ok ? uriFeedback()!.text : "可选：粘贴 postgres://、mysql://、oracle://、mssql://、sqlite://、redis:// 或 rediss:// 一键拆填下方字段"}
             >
               <View class="flex-row items-center gap-2">
                 <View class="flex-1">
@@ -326,11 +347,11 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
               <Button label="打开设置" variant="secondary" size="sm" onPress={() => settingsOpen.set(true)} />
             </View>
           ) : null}
-          <Row label="类型" hint={drivers().length < 5 ? "未安装驱动的数据库不能选；驱动可在 设置 → 驱动 中管理" : null}>
+          <Row label="类型" hint={drivers().length < 6 ? "未安装驱动的数据库不能选；驱动可在 设置 → 驱动 中管理" : null}>
             <Segmented
               label="数据库类型"
               value={kind()}
-              options={(["oracle", "postgres", "mysql", "mssql", "sqlite"] as DatabaseKind[]).map((k) => ({
+              options={(["oracle", "postgres", "mysql", "mssql", "sqlite", "redis"] as DatabaseKind[]).map((k) => ({
                 value: k,
                 label: KIND_LABELS[k],
                 disabled: (!!props.editing && k !== kind()) || (!drivers().includes(k) && k !== kind()),
@@ -390,6 +411,11 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
                   <TextField label="数据库" value={database()} placeholder="master" onChange={(v) => database.set(v)} />
                 </Row>
               ) : null}
+              {kind() === "redis" ? (
+                <Row label="默认库编号" error={shown("database")} hint="逻辑库编号（0–15，默认 0）；连接后可自由切换其他库">
+                  <TextField label="默认库编号" mono value={database()} placeholder="0" invalid={!!shown("database")} onChange={(v) => database.set(v)} />
+                </Row>
+              ) : null}
               <Row label="SSL / TLS" hint="连接云数据库或公网实例时建议开启强制加密">
                 <Segmented label="SSL 模式" value={sslMode()} options={[{ value: "disable", label: "关闭" }, { value: "prefer", label: "优先加密" }, { value: "require", label: "强制加密" }]} onChange={(v) => sslMode.set(v)} />
               </Row>
@@ -401,10 +427,10 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         <View class="gap-3 px-5 py-4">
           {kind() !== "sqlite" ? (
             <>
-              <Row label="用户名" error={shown("user")}>
-                <TextField label="用户名" value={user()} invalid={!!shown("user")} onChange={(v) => user.set(v)} />
+              <Row label="用户名" error={shown("user")} hint={kind() === "redis" ? "可选：仅 Redis 6+ 启用 ACL 用户名时填写，普通密码认证请留空" : undefined}>
+                <TextField label="用户名" value={user()} placeholder={kind() === "redis" ? "可选（ACL 用户名）" : undefined} invalid={!!shown("user")} onChange={(v) => user.set(v)} />
               </Row>
-              <Row label="密码" hint={remember() ? (saved() ? "已保存密码；留空则沿用已保存密码（测试连接同样生效）" : "加密保存在本机的 Docklet 数据文件中") : "不保存：每次连接时询问"}>
+              <Row label="密码" hint={remember() ? (saved() ? "已保存密码；留空则沿用已保存密码（测试连接同样生效）" : kind() === "redis" ? "无密码的本机 Redis 可留空；填写后将加密保存在本机" : "加密保存在本机的 Docklet 数据文件中") : "不保存：每次连接时询问"}>
                 <PasswordField label="密码" value={password()} placeholder={saved() && remember() ? "••••••••（已保存）" : undefined} onChange={(v) => password.set(v)} />
               </Row>
               <Row label=""><CheckField label="记住密码" checked={remember()} onChange={(on) => remember.set(on)} /></Row>

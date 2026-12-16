@@ -1,12 +1,13 @@
 import { computed, effect, keymap, signal, Text, untracked, View, type InputRef } from "nsh";
 import { Button as BaseButton, Editor, Input, type EditorDecoration, type EditorRef, type EditorSearch, type EditorSearchResult } from "nsh/base";
+import { REDIS_COMPLETIONS } from "../redis/commands";
 import { completions, joinConditionAt, qualifierAt, referencedTables, resolveDefinitionTarget, statementAround } from "../sql/complete";
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { ensureColumns, ensureDetails, ensureRoutines, loadSchemaObjects } from "../state/live";
 import { parseSqlErrorLocation } from "../sql/errorLocation";
 import { highlight, type KnownNames } from "../sql/highlight";
 import { computeCommentEdits, formatSql, positionOf } from "../sql/statements";
-import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, activeTab, catalogOf, cursor, editorSelection, hasOpenModal, openRoutineOf, openTableOf, queryStatements, queryTab, resultCollapsed, resultPane, setActiveSql, status, type ProgrammableKind } from "../state/store";
+import { activeCatalog, activeQuerySql, activeSqlLineStarts, activeSqlTokens, activeStatementIndex, activeTab, catalogOf, connectionKindOf, cursor, editorSelection, hasOpenModal, openRoutineOf, openTableOf, queryStatements, queryTab, resultCollapsed, resultPane, setActiveSql, status, type ProgrammableKind } from "../state/store";
 import { Button, IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 
@@ -382,7 +383,11 @@ export function SqlEditor() {
         highlighting={false}
         search={editorSearch()}
         decorations={decorations()}
-        placeholder="输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘/ 注释，⌘F 查找，⌘⇧F 格式化"
+        placeholder={
+          connectionKindOf(queryTab()?.connectionId) === "redis"
+            ? "输入 Redis 命令（如 GET key、HGETALL user:1、SCAN 0 MATCH * COUNT 50、INFO）：⌘↵ 运行当前行，⇧⌘↵ 顺序运行全部"
+            : "输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘/ 注释，⌘F 查找，⌘⇧F 格式化"
+        }
         fontFamily={appearance().editorFont}
         fontSize={appearance().editorFontSize}
         lineHeight={editorLineHeightPx()}
@@ -427,6 +432,21 @@ export function SqlEditor() {
       onCompletionRequest={async (request) => {
         const tab = queryTab();
         if (!editor || !tab) return;
+        if (connectionKindOf(tab.connectionId) === "redis") {
+          const prefix = tab.sql.slice(0, request.offset).match(/[A-Za-z._-]*$/)?.[0] ?? "";
+          const upper = prefix.toUpperCase();
+          const start = request.offset - prefix.length;
+          const items = REDIS_COMPLETIONS.filter((c) => !upper || c.label.startsWith(upper)).map((c) => ({
+            label: c.label,
+            kind: "keyword" as const,
+            detail: c.detail,
+            insertText: `${c.label} `,
+            replaceStart: start,
+            replaceEnd: request.offset,
+          }));
+          editor.presentCompletions(request.id, items);
+          return;
+        }
         // Lazily load table columns the first time a statement references that table.
         if (tab.connectionId) {
           const connectionId = tab.connectionId;

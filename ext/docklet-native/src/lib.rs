@@ -180,16 +180,19 @@ impl Database {
     pub async fn connect_saved(config: String, saved_id: String) -> Result<String, String> {
         off_thread(move || {
             let config: ConnectionConfig = parse("connection config", &config)?;
-            let secret = vault::get_password(&saved_id)
-                .map_err(error_json)?
-                .ok_or_else(|| error_json(DatabaseError::AuthenticationFailed))?;
+            let stored = vault::get_password(&saved_id).map_err(error_json)?;
+            let secret = match stored {
+                Some(s) => Some(s),
+                None if config.kind() == DatabaseKind::Redis => None,
+                None => return Err(error_json(DatabaseError::AuthenticationFailed)),
+            };
             let tunnel_cfg = vault::connection_tunnel(&saved_id).unwrap_or(None);
             let ssh_secret = if tunnel_cfg.as_ref().is_some_and(|t| t.enabled) {
                 vault::get_password(&format!("ssh:{saved_id}")).map_err(error_json)?
             } else {
                 None
             };
-            connect_with_tunnel(config, Some(secret), tunnel_cfg.as_ref(), ssh_secret.as_ref())
+            connect_with_tunnel(config, secret, tunnel_cfg.as_ref(), ssh_secret.as_ref())
         }).await
     }
 

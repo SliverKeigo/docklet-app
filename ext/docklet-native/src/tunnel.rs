@@ -116,6 +116,17 @@ pub fn rewrite_config(config: &ConnectionConfig, local_port: u16) -> Option<(Str
                 ssl_mode: *ssl_mode,
             },
         )),
+        ConnectionConfig::Redis { host, port, database, user, ssl_mode } => Some((
+            host.clone(),
+            *port,
+            ConnectionConfig::Redis {
+                host: "127.0.0.1".into(),
+                port: local_port,
+                database: *database,
+                user: user.clone(),
+                ssl_mode: *ssl_mode,
+            },
+        )),
         ConnectionConfig::Sqlite { .. } => None,
     }
 }
@@ -337,6 +348,21 @@ mod tests {
             ssl_mode: None,
         };
         assert_eq!(rewrite_config(&ora, 55124).unwrap().0, "ora.internal");
+        let redis = ConnectionConfig::Redis {
+            host: "cache.internal".into(),
+            port: 6379,
+            database: 2,
+            user: Some("ops".into()),
+            ssl_mode: Some(SslMode::Require),
+        };
+        let (rh, rp, r_rewritten) = rewrite_config(&redis, 55126).unwrap();
+        assert_eq!((rh.as_str(), rp), ("cache.internal", 6379));
+        match r_rewritten {
+            ConnectionConfig::Redis { host, port, database, user, ssl_mode } => {
+                assert_eq!((host.as_str(), port, database, user.as_deref(), ssl_mode), ("127.0.0.1", 55126, 2, Some("ops"), Some(SslMode::Require)));
+            }
+            _ => panic!("expected redis"),
+        }
         assert!(rewrite_config(&ConnectionConfig::Sqlite { path: ":memory:".into(), read_only: false }, 55125).is_none());
     }
 

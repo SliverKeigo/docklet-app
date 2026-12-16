@@ -115,4 +115,5 @@ export const KIND_LABELS: Record<DatabaseKind, string> = {
   mysql: "MySQL",
   oracle: "Oracle",
   mssql: "SQL Server",
+  redis: "Redis",
 };

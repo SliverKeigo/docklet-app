@@ -433,3 +433,49 @@ fn fuzz_11k_backup_crypto_manifest_safety_and_csv_invariants() {
         assert!(!name.eq_ignore_ascii_case("history"));
     }
 }
+
+#[test]
+fn real_process_redis_driver_ipc_handshake_and_validation() {
+    let Some(bin) = find_release_bin("docklet-ext-redis", "docklet-driver-redis") else {
+        eprintln!("skipping real_process_redis_driver_ipc_handshake_and_validation: build docklet-ext-redis --release first");
+        return;
+    };
+    let driver_dir = bin.parent().unwrap().to_path_buf();
+    let exe_name = bin.file_name().unwrap().to_string_lossy().to_string();
+    let registry = DriverRegistry::new();
+    let info = DriverInfo {
+        manifest: DriverManifest {
+            id: "redis".into(),
+            kind: DatabaseKind::Redis,
+            name: "Redis".into(),
+            description: "Redis test".into(),
+            version: "0.1.0".into(),
+            api_version: docklet_driver_api::API_VERSION.into(),
+            executable: exe_name,
+            settings: Vec::new(),
+        },
+        dir: driver_dir.to_string_lossy().into_owned(),
+        enabled: true,
+        status: Status::Ready,
+        values: BTreeMap::new(),
+    };
+    registry.load(&[info]);
+    assert_eq!(registry.kinds(), vec![DatabaseKind::Redis]);
+
+    // Real child-process IPC round-trip: DriverRegistry spawns docklet-driver-redis, completes Hello,
+    // and receives a clean InvalidConfig error over NDJSON without panicking or leaking processes.
+    let err = registry
+        .test_connection(
+            ConnectionConfig::Redis {
+                host: "".into(),
+                port: 6379,
+                database: 0,
+                user: None,
+                ssl_mode: None,
+            },
+            None,
+        )
+        .unwrap_err();
+    assert!(matches!(err, docklet_driver_api::DatabaseError::InvalidConfig { .. }), "got {err:?}");
+    registry.unload_kind(DatabaseKind::Redis);
+}

@@ -189,6 +189,42 @@
           "size": 1275852
         }
       }
+    },
+    {
+      "repository": "docklet-db/docklet-ext-redis",
+      "id": "redis",
+      "kind": "redis",
+      "name": "Redis",
+      "description": "Redis 5 至 7 / Valkey（纯 Rust RESP2/RESP3 实现，支持 TLS、ACL 与键浏览）",
+      "version": "0.1.0",
+      "apiVersion": "0.1.7",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-redis/releases/download/v0.1.0/docklet-driver-redis-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "fea8c508f415b519933a59047e5d0d3173f550bf3def16dab0d9f5512ed32d09",
+          "size": 1233467
+        },
+        "darwin-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-redis/releases/download/v0.1.0/docklet-driver-redis-0.1.0-darwin-x64.tar.gz",
+          "sha256": "c9cdca75135c2bd7de5b22bbad241c6ec83cba26ea12dd3efffbc80b90f886fd",
+          "size": 1320498
+        },
+        "linux-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-redis/releases/download/v0.1.0/docklet-driver-redis-0.1.0-linux-x64.tar.gz",
+          "sha256": "174b0ba29dcff29712a5949cd8b8563529170537f9e0a4688197ca24a67e75b0",
+          "size": 1366242
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-redis/releases/download/v0.1.0/docklet-driver-redis-0.1.0-windows-arm64.tar.gz",
+          "sha256": "8600002b137c4988a0dc72d4036079311d919d3194b8789a9aa7c928528cb33a",
+          "size": 1187089
+        },
+        "windows-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-redis/releases/download/v0.1.0/docklet-driver-redis-0.1.0-windows-x64.tar.gz",
+          "sha256": "b8c9cf31d943611ceba0d66658e0da7dff895c224ea12fe2d12e69b3f7a4327f",
+          "size": 1279996
+        }
+      }
     }
   ]
 }

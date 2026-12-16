@@ -1,0 +1,352 @@
+// End-to-end headless UI tests for Redis connections:
+// URI quick-paste, passwordless & password connect, sidebar db key counts,
+// RedisBrowser (SCAN, prefix tree, String/JSON edit with KEEPTTL, Hash CRUD,
+// New Key modal, TTL update, Delete confirmation, read-only guard), and Redis command console.
+import { expect, open as openApp, test } from "nsh/test";
+import { withDrivers } from "./testDrivers";
+import { withPaging } from "./testPaging";
+import type { DriverInfo } from "./src/types/database";
+
+const REDIS_DRIVER: DriverInfo = {
+  id: "redis",
+  kind: "redis",
+  name: "Redis",
+  description: "Redis 5 至 7 / Valkey",
+  version: "0.1.0",
+  apiVersion: "0.1.7",
+  executable: "docklet-driver-redis",
+  settings: [],
+  dir: "/drivers/redis",
+  enabled: true,
+  status: "ready",
+  values: {},
+};
+
+const fail = (error: object) => {
+  throw new Error(JSON.stringify(error));
+};
+
+function redisStubs(opts: { initialConnections?: unknown[]; passwords?: Record<string, string>; log?: string[] } = {}) {
+  let saved: unknown[] = opts.initialConnections ? [...opts.initialConnections] : [];
+  const passwords: Record<string, string> = { ...(opts.passwords ?? {}) };
+  const log = opts.log ?? [];
+
+  type Entry =
+    | { type: "string"; value: string; pttl: number }
+    | { type: "hash"; fields: Record<string, string>; pttl: number }
+    | { type: "list"; items: string[]; pttl: number }
+    | { type: "zset"; items: { member: string; score: string }[]; pttl: number };
+
+  const store: Record<number, Record<string, Entry>> = {
+    0: {
+      "user:1": { type: "string", value: '{"name":"Alice"}', pttl: 60000 },
+      "user:2": { type: "string", value: "bob", pttl: -1 },
+      "order:9": { type: "hash", fields: { status: "paid", total: "128.5" }, pttl: -1 },
+      "rank:daily": { type: "zset", items: [{ member: "alice", score: "99.5" }], pttl: -1 },
+    },
+    2: {
+      "cache:home": { type: "string", value: "ok", pttl: 30000 },
+    },
+  };
+
+  const unquote = (s: string) => s.replace(/^"(.*)"$/, "$1").replace(/\\"/g, '"').replace(/\\n/g, "\n").replace(/\\\\/g, "\\");
+  const splitArgs = (line: string) => {
+    const out: string[] = [];
+    const re = /"((?:\\.|[^"])*)"|(\S+)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(line))) out.push(m[1] !== undefined ? unquote(`"${m[1]}"`) : m[2]);
+    return out;
+  };
+
+  const reply = (queryId: string, columns: { name: string; dataType: string }[], rows: unknown[][]) =>
+    JSON.stringify({ queryId, columns, rows, rowsAffected: null, truncated: false, elapsedMs: 1 });
+
+  const base = withPaging(
+    withDrivers(
+      {
+      "Vault.listConnections": () => JSON.stringify(saved),
+      "Vault.saveConnections": (json: string) => {
+        saved = JSON.parse(json);
+        return "null";
+      },
+      "Vault.setPassword": (id: string, pwd: string) => {
+        passwords[id] = pwd;
+        return "null";
+      },
+      "Vault.hasPassword": (id: string) => JSON.stringify(id in passwords),
+      "Vault.deletePassword": (id: string) => {
+        delete passwords[id];
+        return "null";
+      },
+      "Database.connectSaved": (_cfg: string, id: string) => {
+        if (passwords[id] === "secret" || !(id in passwords)) {
+          return JSON.stringify({ id: "redis-1", kind: "redis", serverVersion: "Redis 7.2.4" });
+        }
+        return fail({ code: "authenticationFailed" });
+      },
+      "Database.connect": () => JSON.stringify({ id: "redis-1", kind: "redis", serverVersion: "Redis 7.2.4" }),
+      "Database.testConnection": () => JSON.stringify({ id: "test", kind: "redis", serverVersion: "Redis 7.2.4" }),
+      "Database.disconnect": () => "null",
+      "Database.listSchemas": () => JSON.stringify(Array.from({ length: 16 }, (_, i) => ({ name: `db${i}` }))),
+      "Database.listTables": () => "[]",
+      "Database.listViews": () => "[]",
+      "Database.executeQuery": (_conn: string, json: string) => {
+        const req = JSON.parse(json) as { queryId: string; sql: string; allowMutation?: boolean };
+        log.push(req.sql);
+        const args = splitArgs(req.sql.trim());
+        const head = (args[0] ?? "").toUpperCase();
+
+        if (head === "@KEYSPACE") {
+          const rows = Array.from({ length: 16 }, (_, i) => {
+            const count = Object.keys(store[i] ?? {}).length;
+            return [
+              { type: "int", value: i },
+              { type: "text", value: `db${i}` },
+              { type: "int", value: count },
+              { type: "int", value: 0 },
+              { type: "int", value: 0 },
+            ];
+          });
+          return reply(
+            req.queryId,
+            [
+              { name: "db", dataType: "INT" },
+              { name: "name", dataType: "TEXT" },
+              { name: "keys", dataType: "INT" },
+              { name: "expires", dataType: "INT" },
+              { name: "avg_ttl", dataType: "INT" },
+            ],
+            rows,
+          );
+        }
+
+        if (head === "@SCAN") {
+          const db = Number(args[1] ?? "0");
+          const pat = args[3] ?? "*";
+          const re = new RegExp(`^${pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+          const dbMap = store[db] ?? {};
+          const rows = Object.entries(dbMap)
+            .filter(([k]) => re.test(k))
+            .map(([k, v]) => [
+              { type: "text", value: "0" },
+              { type: "text", value: k },
+              { type: "text", value: v.type },
+              { type: "int", value: v.pttl },
+            ]);
+          return reply(
+            req.queryId,
+            [
+              { name: "cursor", dataType: "TEXT" },
+              { name: "key", dataType: "TEXT" },
+              { name: "key_type", dataType: "TEXT" },
+              { name: "pttl", dataType: "INT" },
+            ],
+            rows,
+          );
+        }
+
+        if (head === "@INSPECT") {
+          const db = Number(args[1] ?? "0");
+          const key = args[2] ?? "";
+          const entry = (store[db] ?? {})[key];
+          const cols = [
+            { name: "key_type", dataType: "TEXT" },
+            { name: "pttl", dataType: "INT" },
+            { name: "memory_bytes", dataType: "INT" },
+            { name: "length", dataType: "INT" },
+            { name: "field", dataType: "TEXT" },
+            { name: "value", dataType: "TEXT" },
+            { name: "score", dataType: "TEXT" },
+          ];
+          if (!entry) return reply(req.queryId, cols, []);
+          if (entry.type === "string") {
+            return reply(req.queryId, cols, [
+              [
+                { type: "text", value: "string" },
+                { type: "int", value: entry.pttl },
+                { type: "int", value: 96 },
+                { type: "int", value: entry.value.length },
+                { type: "null" },
+                { type: "text", value: entry.value },
+                { type: "null" },
+              ],
+            ]);
+          }
+          if (entry.type === "hash") {
+            const entries = Object.entries(entry.fields);
+            return reply(
+              req.queryId,
+              cols,
+              entries.map(([f, v]) => [
+                { type: "text", value: "hash" },
+                { type: "int", value: entry.pttl },
+                { type: "int", value: 192 },
+                { type: "int", value: entries.length },
+                { type: "text", value: f },
+                { type: "text", value: v },
+                { type: "null" },
+              ]),
+            );
+          }
+          if (entry.type === "zset") {
+            return reply(
+              req.queryId,
+              cols,
+              entry.items.map((it) => [
+                { type: "text", value: "zset" },
+                { type: "int", value: entry.pttl },
+                { type: "int", value: 128 },
+                { type: "int", value: entry.items.length },
+                { type: "null" },
+                { type: "text", value: it.member },
+                { type: "text", value: it.score },
+              ]),
+            );
+          }
+          return reply(req.queryId, cols, []);
+        }
+
+        // Unwrap optional @DB <n> prefix
+        let db = 0;
+        let cmdArgs = args;
+        if (head === "@DB") {
+          db = Number(args[1] ?? "0");
+          cmdArgs = args.slice(2);
+        }
+        const op = (cmdArgs[0] ?? "").toUpperCase();
+        const isMut = ["SET", "DEL", "EXPIRE", "PERSIST", "RENAME", "HSET", "HDEL"].includes(op);
+        if (isMut && !req.allowMutation) return fail({ code: "mutationNotConfirmed" });
+
+        const dbMap = (store[db] ??= {});
+        if (op === "GET") {
+          const e = dbMap[cmdArgs[1] ?? ""];
+          return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[e?.type === "string" ? { type: "text", value: e.value } : { type: "null" }]]);
+        }
+        if (op === "SET") {
+          const k = cmdArgs[1] ?? "";
+          const v = cmdArgs[2] ?? "";
+          const keepTtl = cmdArgs.some((a) => a.toUpperCase() === "KEEPTTL");
+          const prevPttl = keepTtl && dbMap[k] ? dbMap[k].pttl : -1;
+          dbMap[k] = { type: "string", value: v, pttl: prevPttl };
+          return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "text", value: "OK" }]]);
+        }
+        if (op === "HSET") {
+          const k = cmdArgs[1] ?? "";
+          const f = cmdArgs[2] ?? "";
+          const v = cmdArgs[3] ?? "";
+          const cur = dbMap[k];
+          if (cur && cur.type === "hash") cur.fields[f] = v;
+          else dbMap[k] = { type: "hash", fields: { [f]: v }, pttl: -1 };
+          return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "int", value: 1 }]]);
+        }
+        if (op === "EXPIRE") {
+          const e = dbMap[cmdArgs[1] ?? ""];
+          if (e) e.pttl = Number(cmdArgs[2] ?? "0") * 1000;
+          return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "int", value: e ? 1 : 0 }]]);
+        }
+        if (op === "DEL") {
+          const existed = delete dbMap[cmdArgs[1] ?? ""];
+          return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "int", value: existed ? 1 : 0 }]]);
+        }
+        return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "text", value: "PONG" }]]);
+      },
+      },
+      [REDIS_DRIVER],
+    ),
+  );
+  return base;
+}
+
+const open = (modules: object) =>
+  openApp("./App.tsx", { platform: "macos", width: 1280, height: 800, modules: { "docklet-native": modules as never } });
+
+test("Redis end-to-end: URI quick-paste, sidebar DB counts, Key Browser CRUD, prefix tree, and command console", async () => {
+  const log: string[] = [];
+  const app = await open(redisStubs({ log }));
+
+  // 1. Create a Redis connection using URI quick-paste.
+  await app.press("新建连接");
+  await app.type("连接 URI", "redis://:secret@127.0.0.1:6379/0");
+  await app.press("解析填充");
+  expect(app.texts()).toContain("已自动填充 Redis 连接字段（含密码）");
+  await app.press("保存");
+
+  // 2. Connect via sidebar: shows db0 (4 键), db2 (1 键), and hidden empty DBs hint.
+  await app.press("Redis 127.0.0.1:6379");
+  expect(app.texts()).toContain("db0 (4 键)");
+  expect(app.texts()).toContain("db2 (1 键)");
+  expect(app.texts()).toContain("另有 14 个空库未显示 · 点击选择");
+
+  // 3. Open db0 in the dedicated Redis Key Browser.
+  await app.press("db0 (4 键)");
+  expect(app.texts()).toContain("已加载 4 个键");
+  expect(app.texts()).toContain("user:1");
+  expect(app.texts()).toContain("order:9");
+
+  // Toggle prefix tree (`:` grouping): user:1 & user:2 fold under user:*.
+  await app.press("分层");
+  expect(app.texts()).toContain("user:*");
+  await app.press("平铺");
+
+  // Inspect Hash key `order:9` and add a new field.
+  await app.press("Redis 键 order:9");
+  expect(app.texts()).toContain("paid");
+  await app.type("字段名", "note");
+  await app.type("新值或成员", "vip");
+  await app.press("写入字段");
+  expect(app.texts()).toContain("vip");
+  expect(log.some((c) => c.includes('@DB 0 HSET "order:9" "note" "vip"'))).toBe(true);
+
+  // Create a new key via the New Key modal (with TTL).
+  await app.press("新建键");
+  await app.type("新键名", "session:new");
+  await app.type("初始值", "ready");
+  await app.type("过期秒数", "600");
+  await app.press("创建并写入");
+  expect(app.texts()).toContain("session:new");
+  expect(log.some((c) => c.includes('@DB 0 SET "session:new" "ready"'))).toBe(true);
+  expect(log.some((c) => c.includes('@DB 0 EXPIRE "session:new" 600'))).toBe(true);
+
+  // Delete `session:new` via confirmation dialog.
+  app.onDialog(() => "确认执行");
+  await app.press("删除键");
+  expect(log.some((c) => c.includes('@DB 0 DEL "session:new"'))).toBe(true);
+
+  // 4. Open Redis command console from RedisBrowser and run a native Redis command.
+  await app.press("命令终端");
+  expect(app.texts()).toContain("键浏览器");
+  await app.type("SQL 编辑器", "GET user:2");
+  await app.press("运行");
+  expect(app.texts()).toContain("bob");
+  expect(log.some((c) => c === "@DB 0 GET user:2")).toBe(true);
+});
+
+test("read-only Redis connection disables write controls in Key Browser and blocks console mutations", async () => {
+  const log: string[] = [];
+  const app = await open(
+    redisStubs({
+      log,
+      initialConnections: [
+        {
+          id: "c-ro-redis",
+          name: "生产缓存",
+          environment: "prod",
+          readOnly: true,
+          config: { kind: "redis", host: "10.0.0.8", port: 6379, database: 0 },
+        },
+      ],
+    }),
+  );
+
+  await app.press("生产缓存");
+  await app.press("db0 (4 键)");
+  expect(app.texts()).toContain("只读保护已开启：当前仅可浏览键值，禁止修改、重命名与删除。");
+  expect(app.enabled("新建键")).toBe(false);
+  expect(app.enabled("删除键")).toBe(false);
+
+  // Console mutation must be blocked by read-only protection.
+  await app.press("命令终端");
+  await app.type("SQL 编辑器", "SET foo bar");
+  await app.press("运行");
+  expect(app.texts()).toContain("当前连接已开启「只读保护」，已拦截写入或结构修改操作");
+});
