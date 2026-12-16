@@ -283,19 +283,67 @@ test("Redis end-to-end: URI quick-paste, sidebar DB counts, Key Browser CRUD, pr
   expect(app.texts()).toContain("user:1");
   expect(app.texts()).toContain("order:9");
 
+  // Verify every top toolbar control in RedisBrowser shares the exact same height & vertical centerline.
+  const barLayouts = ["选择 Redis 库", "扫描", "按类型筛选", "平铺", "新建键", "命令终端", "刷新键列表与库统计"]
+    .map((sel) => ({ sel, box: app.layout(sel) }));
+  for (const { box } of barLayouts) {
+    expect(box).not.toBeNull();
+  }
+  const refCenter = barLayouts[0].box!.y + barLayouts[0].box!.height / 2;
+  for (const { sel, box } of barLayouts) {
+    const center = box!.y + box!.height / 2;
+    expect(Math.abs(center - refCenter)).toBeLessThanOrEqual(1);
+    if (sel !== "平铺") {
+      expect(Math.abs(box!.height - barLayouts[0].box!.height)).toBeLessThanOrEqual(1);
+    }
+  }
+
   // Toggle prefix tree (`:` grouping): user:1 & user:2 fold under user:*.
   await app.press("分层");
   expect(app.texts()).toContain("user:*");
   await app.press("平铺");
 
-  // Inspect Hash key `order:9` and add a new field.
+  // Inspect Hash key `order:9`, verify header & inline-form geometry alignment, and add a new field.
   await app.press("Redis 键 order:9");
   expect(app.texts()).toContain("paid");
+  const headerControls = ["复制键名", "重新读取当前键", "修改 TTL", "重命名", "删除键"].map((sel) => ({ sel, box: app.layout(sel) }));
+  const headerRefY = headerControls[0].box!.y + headerControls[0].box!.height / 2;
+  for (const { box } of headerControls) {
+    expect(box).not.toBeNull();
+    expect(Math.abs(box!.y + box!.height / 2 - headerRefY)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box!.height - headerControls[0].box!.height)).toBeLessThanOrEqual(1);
+  }
+  const formControls = ["字段名", "新值或成员", "写入字段"].map((sel) => ({ sel, box: app.layout(sel) }));
+  const formRefY = formControls[0].box!.y + formControls[0].box!.height / 2;
+  for (const { box } of formControls) {
+    expect(box).not.toBeNull();
+    expect(Math.abs(box!.y + box!.height / 2 - formRefY)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box!.height - formControls[0].box!.height)).toBeLessThanOrEqual(1);
+  }
+
+  // Filtering items inside one key resets automatically when switching to another key.
+  await app.type("筛选当前键内部项", "paid");
+  expect(app.texts()).toContain("共 1 项");
+  await app.press("Redis 键 rank:daily");
+  expect(app.texts()).toContain("alice");
+  expect(app.texts()).toContain("共 1 项");
+  await app.press("Redis 键 order:9");
+  expect(app.texts()).toContain("共 2 项");
+
   await app.type("字段名", "note");
   await app.type("新值或成员", "vip");
   await app.press("写入字段");
   expect(app.texts()).toContain("vip");
   expect(log.some((c) => c.includes('@DB 0 HSET "order:9" "note" "vip"'))).toBe(true);
+
+  // Clicking hidden empty DBs hint opens Redis-specific logical DB picker (not SQL schema wording).
+  await app.press("另有 14 个空库未显示 · 点击选择");
+  expect(app.texts()).toContain("选择显示的逻辑库");
+  expect(app.texts()).toContain("默认库");
+  expect(app.texts()).toContain("4 键");
+  expect(app.texts()).toContain("只选非空库");
+  expect(app.texts()).not.toContain("当前用户");
+  await app.press("取消");
 
   // Create a new key via the New Key modal (with TTL).
   await app.press("新建键");
@@ -346,7 +394,41 @@ test("read-only Redis connection disables write controls in Key Browser and bloc
 
   // Console mutation must be blocked by read-only protection.
   await app.press("命令终端");
+  expect(app.texts()).toContain("键浏览器");
   await app.type("SQL 编辑器", "SET foo bar");
   await app.press("运行");
   expect(app.texts()).toContain("当前连接已开启「只读保护」，已拦截写入或结构修改操作");
+});
+
+test("RedisBrowser top toolbar and key header fit without clipping at narrow 900x600 viewport", async () => {
+  const app = await openApp("./App.tsx", {
+    platform: "macos",
+    width: 900,
+    height: 600,
+    modules: {
+      "docklet-native": redisStubs({
+        initialConnections: [
+          {
+            id: "c-narrow-redis",
+            name: "本机 Redis",
+            config: { kind: "redis", host: "127.0.0.1", port: 6379, database: 0 },
+          },
+        ],
+      }) as never,
+    },
+  });
+
+  await app.press("本机 Redis");
+  await app.press("db0 (4 键)");
+  expect(app.texts()).toContain("已加载 4 个键");
+
+  const topControls = ["选择 Redis 库", "扫描", "按类型筛选", "平铺", "新建键", "命令终端", "刷新键列表与库统计"];
+  const boxes = topControls.map((sel) => ({ sel, box: app.layout(sel) }));
+  const refCenter = boxes[0].box!.y + boxes[0].box!.height / 2;
+  for (const { box } of boxes) {
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThan(10);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(900);
+    expect(Math.abs(box!.y + box!.height / 2 - refCenter)).toBeLessThanOrEqual(1);
+  }
 });

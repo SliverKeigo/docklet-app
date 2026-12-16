@@ -2,7 +2,7 @@
 import { computed, effect, keymap, Scroll, signal, Text, View } from "nsh";
 import { Button } from "../ui/Button";
 import { Notice, Panel } from "../ui/surface";
-import { CheckField, Divider, PasswordField, Row, Segmented, TextField } from "../ui/form";
+import { CheckField, Divider, PasswordField, Row, Segmented, SelectField, TextField } from "../ui/form";
 import type { ConnectionEnvironment, SavedConnection, SshTunnelConfig } from "../types/app";
 import { KIND_LABELS } from "../types/app";
 import type { ConnectionConfig, DatabaseKind, OracleConnectBy, SslMode } from "../types/database";
@@ -14,6 +14,7 @@ import { connectionGroups, driverRevision, saveConnection, settingsOpen } from "
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
 type EnvChoice = "none" | ConnectionEnvironment;
+const ALL_KINDS: DatabaseKind[] = ["oracle", "postgres", "mysql", "mssql", "sqlite", "redis"];
 const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306", mssql: "1433", redis: "6379" };
 const validPort = (raw: string) => {
   const n = Number(raw);
@@ -61,10 +62,18 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     }
   });
 
-  const kind = signal<DatabaseKind>(init?.kind ?? "oracle");
+  const initialInstalled = ALL_KINDS.filter((k) => drivers().includes(k));
+  const initialKind: DatabaseKind = init?.kind ?? initialInstalled[0] ?? "oracle";
+  const kind = signal<DatabaseKind>(initialKind);
   const name = signal(props.editing?.name ?? "");
   const host = signal(init && init.kind !== "sqlite" ? init.host : "localhost");
-  const port = signal(init && init.kind !== "sqlite" ? String(init.port) : DEFAULT_PORTS.oracle);
+  const port = signal(
+    init && init.kind !== "sqlite"
+      ? String(init.port)
+      : initialKind === "sqlite"
+        ? DEFAULT_PORTS.oracle
+        : DEFAULT_PORTS[initialKind],
+  );
   const connectBy = signal<OracleConnectBy>(init?.kind === "oracle" ? (init.connectBy ?? "serviceName") : "serviceName");
   const serviceName = signal(init?.kind === "oracle" ? init.serviceName : "");
   const database = signal(
@@ -76,7 +85,13 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
           ? init.database
           : init?.kind === "redis"
             ? String(init.database ?? 0)
-            : "postgres",
+            : initialKind === "mssql"
+              ? "master"
+              : initialKind === "mysql"
+                ? ""
+                : initialKind === "redis"
+                  ? "0"
+                  : "postgres",
   );
   const sslMode = signal<SslMode>(init && init.kind !== "sqlite" ? (init.sslMode ?? "disable") : "disable");
   const user = signal(init && init.kind !== "sqlite" ? (init.user ?? "") : "");
@@ -296,6 +311,24 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     return s.kind === "testing" ? "正在测试连接…" : s.kind === "ok" ? `连接成功 · ${s.text}` : s.kind === "error" ? s.text : "";
   };
 
+  // Only show installed drivers (preserving canonical order), plus the active kind when editing or pasting an uninstalled URI.
+  const visibleKinds = computed<DatabaseKind[]>(() => {
+    const active = kind();
+    if (props.editing) return [active];
+    const installed = ALL_KINDS.filter((k) => drivers().includes(k));
+    if (!installed.length) return [active];
+    return installed.includes(active) ? installed : ALL_KINDS.filter((k) => k === active || installed.includes(k));
+  });
+
+  // If the user installs a driver while this dialog is open on an uninstalled default, snap to it automatically.
+  effect(() => {
+    if (props.editing) return;
+    const installed = ALL_KINDS.filter((k) => drivers().includes(k));
+    if (installed.length && !installed.includes(kind()) && !uriText().trim()) {
+      selectKind(installed[0]);
+    }
+  });
+
   return (
     <Panel
       label={title}
@@ -347,17 +380,43 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
               <Button label="打开设置" variant="secondary" size="sm" onPress={() => settingsOpen.set(true)} />
             </View>
           ) : null}
-          <Row label="类型" hint={drivers().length < 6 ? "未安装驱动的数据库不能选；驱动可在 设置 → 驱动 中管理" : null}>
-            <Segmented
-              label="数据库类型"
-              value={kind()}
-              options={(["oracle", "postgres", "mysql", "mssql", "sqlite", "redis"] as DatabaseKind[]).map((k) => ({
-                value: k,
-                label: KIND_LABELS[k],
-                disabled: (!!props.editing && k !== kind()) || (!drivers().includes(k) && k !== kind()),
-              }))}
-              onChange={selectKind}
-            />
+          <Row
+            label="类型"
+            hint={
+              props.editing
+                ? null
+                : drivers().length < ALL_KINDS.length
+                  ? "仅显示已安装的驱动；如需其他数据库请在 设置 → 驱动 中安装"
+                  : null
+            }
+          >
+            <View class="flex-row items-center gap-2 min-w-0">
+              {visibleKinds().length > 5 ? (
+                <View class="flex-1 min-w-0">
+                  <SelectField
+                    label="数据库类型"
+                    value={kind()}
+                    items={visibleKinds().map((k) => ({ value: k, title: KIND_LABELS[k] }))}
+                    onChange={(v) => selectKind(v as DatabaseKind)}
+                  />
+                </View>
+              ) : (
+                <Segmented
+                  label="数据库类型"
+                  inline
+                  value={kind()}
+                  options={visibleKinds().map((k) => ({
+                    value: k,
+                    label: KIND_LABELS[k],
+                    disabled: !!props.editing && k !== kind(),
+                  }))}
+                  onChange={selectKind}
+                />
+              )}
+              {!props.editing && drivers().length < ALL_KINDS.length && drivers().includes(kind()) ? (
+                <Button label="安装更多…" variant="ghost" size="sm" onPress={() => settingsOpen.set(true)} />
+              ) : null}
+            </View>
           </Row>
 
           {kind() === "sqlite" ? (

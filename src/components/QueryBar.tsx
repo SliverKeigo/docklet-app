@@ -83,7 +83,7 @@ export function QueryBar() {
               label={editorSelection() ? "运行选中" : "运行"}
               variant="primary"
               size="sm"
-              hint={editorSelection() ? "运行选中的 SQL" : "运行光标所在的语句"}
+              hint={editorSelection() ? (isRedis() ? "运行选中的命令" : "运行选中的 SQL") : (isRedis() ? "运行光标所在的命令" : "运行光标所在的语句")}
               keys={SHORTCUTS.run}
               disabled={!tab() || !hasActiveQuerySql()}
               onPress={() => void runActiveQuery()}
@@ -214,7 +214,7 @@ export function QueryBar() {
           />
         ) : null}
         {isRedis() ? (
-          <View class="w-24 shrink-0">
+          <View class="w-28 shrink-0">
             <SelectField
               label="Redis 逻辑库"
               compact

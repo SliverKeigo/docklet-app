@@ -134,7 +134,7 @@ export async function loadLocalUpdateState() {
   }
 }
 
-const FALLBACK_APP_VERSION = "0.4.0";
+const FALLBACK_APP_VERSION = "0.4.1";
 
 /** Non-blocking background check against GitHub Releases (never downloads or installs, ignores offline errors). */
 export async function checkRemoteUpdatesSilent() {
@@ -1289,6 +1289,8 @@ function ExtensionsSection() {
           <Segmented<ExtFilterStatus>
             label="筛选扩展状态"
             bareLabels
+            size="sm"
+            inline
             value={statusFilter()}
             options={statusOptions()}
             onChange={(v) => statusFilter.set(v)}

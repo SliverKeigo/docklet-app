@@ -102,6 +102,8 @@ export function ValueViewer(props: {
             <Text class="text-ui-xs text-muted-foreground">已自动识别 JSON 内容</Text>
             <Segmented<"pretty" | "raw">
               label="JSON 显示格式"
+              size="sm"
+              inline
               value={viewMode()}
               options={[
                 { value: "pretty", label: "格式化" },

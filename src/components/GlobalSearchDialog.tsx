@@ -432,6 +432,7 @@ export function GlobalSearchDialog(props: {
               <Segmented<SearchMode>
                 label="搜索模式"
                 bareLabels
+                inline
                 value={mode()}
                 options={[
                   { value: "structure", label: "结构搜索" },
@@ -496,6 +497,7 @@ export function GlobalSearchDialog(props: {
                 <Segmented<DataMatchMode>
                   label="数据匹配方式"
                   bareLabels
+                  inline
                   value={matchMode()}
                   options={[
                     { value: "contains", label: "包含（模糊）" },

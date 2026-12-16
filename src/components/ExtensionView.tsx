@@ -394,6 +394,8 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
                   <Segmented
                     label={opt.label}
                     bareLabels
+                    size="sm"
+                    inline
                     value={String(val() ?? "")}
                     options={opt.choices}
                     onChange={(v) => setOpt(opt.key, v)}

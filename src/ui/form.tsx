@@ -124,16 +124,22 @@ export function Segmented<T extends string>(props: {
   options: { value: T; label: string; disabled?: boolean }[];
   /** Each option is named by its own label alone (a view switcher), not "label：option". */
   bareLabels?: boolean;
+  /** Compact `h-6` height to align with `Button size="sm"` and `SelectField compact` in toolbars. */
+  size?: "sm" | "md";
+  /** Placed inside a horizontal `flex-row items-center` bar: centers vertically instead of pinning to top. */
+  inline?: boolean;
   onChange: (value: T) => void;
 }) {
+  const sm = props.size === "sm";
+  const btnFrame = sm ? "px-2 h-[18px]" : "px-2.5 h-[22px]";
   return (
-    <View class="flex-row self-start items-center h-7 p-0.5 rounded-(--radius) bg-muted border border-border shrink-0">
+    <View class={`flex-row ${props.inline ? "self-center" : "self-start"} items-center ${sm ? "h-6" : "h-7"} p-0.5 rounded-(--radius) bg-muted border border-border shrink-0`}>
       {props.options.map((option) => (
         <Button
           class={
             option.value === props.value
-              ? "px-2.5 h-[22px] shrink-0 justify-center rounded-(--radius-inner) bg-card border border-border shadow-2xs transition-colors duration-100"
-              : "px-2.5 h-[22px] shrink-0 justify-center rounded-(--radius-inner) border border-transparent hover:bg-card/60 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-ring/50 transition-colors duration-100"
+              ? `${btnFrame} shrink-0 justify-center rounded-(--radius-inner) bg-card border border-border shadow-2xs transition-colors duration-100`
+              : `${btnFrame} shrink-0 justify-center rounded-(--radius-inner) border border-transparent hover:bg-card/60 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-ring/50 transition-colors duration-100`
           }
           accessibilityLabel={props.bareLabels ? option.label : `${props.label}：${option.label}`}
           selected={option.value === props.value}

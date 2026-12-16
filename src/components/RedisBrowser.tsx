@@ -34,9 +34,9 @@ type KeyViewMode = "flat" | "tree";
 const SCAN_COUNT = 100;
 const INSPECT_LIMIT = 500;
 
-function typeBadge(type: string) {
+function typeBadge(type: string, fixedWidth = false) {
   const meta = REDIS_TYPE_META[type] ?? { short: type.slice(0, 4).toUpperCase() || "KEY", label: type, tone: "neutral" as const };
-  return <Badge tone={meta.tone} label={meta.short} />;
+  return <Badge tone={meta.tone} mono label={meta.short} class={fixedWidth ? "w-11 items-center" : undefined} />;
 }
 
 /** Modal for creating a new Redis key (String / Hash / List / Set / ZSet) with optional TTL. */
@@ -410,6 +410,7 @@ export function RedisBrowser(props: { tabId: string }) {
     const cid = connectionId();
     if (!cid || !openNativeId(cid)) return;
     const token = ++inspectToken;
+    const switchedKey = selectedKey() !== keyName;
     selectedKey.set(keyName);
     inspecting.set(true);
     inspectError.set(null);
@@ -417,6 +418,7 @@ export function RedisBrowser(props: { tabId: string }) {
     editListIndex.set(null);
     addField.set("");
     addValue.set("");
+    if (switchedKey) itemFilter.set("");
     try {
       const res = await execute(cid, `@INSPECT ${db()} ${quoteRedisArg(keyName)} ${INSPECT_LIMIT}`, {
         maxRows: INSPECT_LIMIT + 5,
@@ -605,20 +607,25 @@ export function RedisBrowser(props: { tabId: string }) {
     const isSelected = selectedKey() === meta.key;
     return (
       <BaseButton
-        class={`flex-row items-center gap-1.5 h-8 ${indent ? "pl-6 pr-2" : "px-2"} rounded-(--radius) transition-colors duration-100 ${
+        class={`flex-row items-center gap-2 h-8 ${indent ? "pl-6 pr-2" : "px-2"} rounded-(--radius) transition-colors duration-100 ${
           isSelected ? "bg-signal/15 border border-signal/35" : "border border-transparent hover:bg-accent"
         }`}
         accessibilityLabel={`Redis 键 ${meta.key}`}
         onPress={() => void inspectKey(meta.key)}
       >
-        <View class="shrink-0">{typeBadge(meta.type)}</View>
+        <View class="shrink-0">{typeBadge(meta.type, true)}</View>
         <Text class={`flex-1 min-w-0 text-ui-sm font-mono line-clamp-1 ${isSelected ? "text-foreground font-medium" : "text-foreground"}`}>
           {meta.key}
         </Text>
-        <Text class="shrink-0 text-ui-xs text-muted-foreground font-mono">{meta.pttl === -1 ? "∞" : formatTtl(meta.pttl)}</Text>
+        <Text class={`shrink-0 text-ui-xs font-mono ${meta.pttl === -1 ? "text-muted-foreground/55" : "text-warning"}`}>
+          {meta.pttl === -1 ? "∞" : formatTtl(meta.pttl)}
+        </Text>
       </BaseButton>
     );
   }
+
+  const isCollectionType = (type: string) =>
+    type === "hash" || type === "list" || type === "set" || type === "zset" || type === "stream";
 
   const envMeta = () => {
     const env = connection()?.environment;
@@ -627,18 +634,19 @@ export function RedisBrowser(props: { tabId: string }) {
 
   return (
     <View class="flex-1 bg-background min-w-0">
-      {/* Top bar: DB switcher, pattern filter, type filter, view mode, actions */}
+      {/* Top bar: uniform h-6 (24px) compact controls aligned on a single horizontal baseline */}
       <View
-        class={`flex-row items-center gap-1.5 px-3 h-10 border-b min-w-0 ${
+        class={`flex-row items-center gap-1 px-2.5 h-9 border-b min-w-0 overflow-hidden ${
           isProd() ? "border-destructive/40 bg-destructive/8" : "border-border bg-muted/25"
         }`}
       >
-        <View class="w-32 shrink-0">
-          <SelectField label="选择 Redis 库" items={dbItems()} value={String(db())} onChange={switchDb} />
+        <View class="w-[116px] shrink-0">
+          <SelectField label="选择 Redis 库" compact items={dbItems()} value={String(db())} onChange={switchDb} />
         </View>
-        <View class="w-44 shrink min-w-28">
+        <View class="flex-1 min-w-[84px] max-w-52">
           <SearchField
             label="键名匹配模式"
+            size="sm"
             placeholder="模式匹配，如 user:*"
             clearLabel="清除键名匹配"
             value={pattern()}
@@ -648,9 +656,10 @@ export function RedisBrowser(props: { tabId: string }) {
         </View>
         <Button label="扫描" icon="search" variant="secondary" size="sm" loading={scanning()} onPress={() => void scanKeys(true)} />
         <ToolbarSeparator />
-        <View class="w-24 shrink-0">
+        <View class="w-[92px] shrink-0">
           <SelectField
             label="按类型筛选"
+            compact
             items={[
               { value: "all", title: "全部类型" },
               { value: "string", title: "String" },
@@ -667,6 +676,8 @@ export function RedisBrowser(props: { tabId: string }) {
         <Segmented<KeyViewMode>
           label="键列表视图"
           bareLabels
+          size="sm"
+          inline
           value={viewMode()}
           options={[
             { value: "flat", label: "平铺" },
@@ -674,7 +685,7 @@ export function RedisBrowser(props: { tabId: string }) {
           ]}
           onChange={(v) => viewMode.set(v)}
         />
-        <View class="flex-1 min-w-1" />
+        <View class="flex-1 min-w-0" />
         {envMeta() ? <Badge tone={envMeta()!.tone} label={envMeta()!.label} /> : null}
         {readOnly() ? <Badge tone="warning" label="只读" /> : null}
         <Button
@@ -706,7 +717,7 @@ export function RedisBrowser(props: { tabId: string }) {
 
       {/* Main split: key list on left, key inspector/editor on right */}
       <ResizablePanelGroup class="flex-1 min-h-0" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
-        <ResizablePanel size={270} minSize={190} maxSize={440}>
+        <ResizablePanel size={284} minSize={200} maxSize={460}>
           <View class="flex-1 bg-card/40">
             {scanError() ? (
               <View class="p-3">
@@ -786,18 +797,19 @@ export function RedisBrowser(props: { tabId: string }) {
               <View class="flex-1 min-w-0">
                 {/* Key header */}
                 <View class="px-4 py-2.5 gap-2 border-b border-border bg-muted/15">
-                  <View class="flex-row items-center gap-2 min-w-0">
+                  <View class="flex-row items-center gap-1.5 min-w-0">
                     {typeBadge(detail()!.type)}
                     <Text class="flex-1 min-w-0 text-ui font-mono font-semibold text-foreground line-clamp-1">
                       {selectedKey()!}
                     </Text>
                     <IconButton label="复制键名" icon="copy" size="sm" onPress={() => void copyText(selectedKey()!, "键名")} />
-                    <Button label="修改 TTL" variant="ghost" size="sm" disabled={readOnly()} onPress={() => metaModal.set("ttl")} />
-                    <Button label="重命名" variant="ghost" size="sm" disabled={readOnly()} onPress={() => metaModal.set("rename")} />
                     <IconButton label="重新读取当前键" icon="refresh" size="sm" onPress={() => selectedKey() && void inspectKey(selectedKey()!)} />
+                    <ToolbarSeparator />
+                    <Button label="修改 TTL" variant="secondary" size="sm" disabled={readOnly()} onPress={() => metaModal.set("ttl")} />
+                    <Button label="重命名" variant="secondary" size="sm" disabled={readOnly()} onPress={() => metaModal.set("rename")} />
                     <Button label="删除键" icon="trash" variant="danger" size="sm" disabled={readOnly() || saving()} onPress={() => void deleteCurrentKey()} />
                   </View>
-                  <View class="flex-row items-center gap-2 flex-wrap">
+                  <View class="flex-row items-center gap-1.5 flex-wrap">
                     <Badge tone={detail()!.pttl === -1 ? "neutral" : "warning"} label={`TTL: ${formatTtl(detail()!.pttl)}`} />
                     <Badge tone="neutral" label={detail()!.type === "string" ? `长度: ${detail()!.length} B` : `元素数: ${detail()!.length}`} />
                     {detail()!.memoryBytes != null ? <Badge tone="neutral" label={`内存: ${formatBytes(detail()!.memoryBytes)}`} /> : null}
@@ -816,8 +828,8 @@ export function RedisBrowser(props: { tabId: string }) {
                   </View>
                 ) : null}
 
-                {/* String value editor */}
-                {detail()!.type === "string" ? (
+                {/* String / non-collection value editor */}
+                {!isCollectionType(detail()!.type) ? (
                   <View class="flex-1 min-h-0">
                     {detail()!.binaryBytes ? (
                       <View class="p-4 gap-2">
@@ -832,7 +844,9 @@ export function RedisBrowser(props: { tabId: string }) {
                           {stringJsonInfo().looksJson ? (
                             <Badge tone={stringJsonInfo().valid ? "success" : "danger"} label={stringJsonInfo().valid ? "JSON 有效" : "JSON 语法有误"} />
                           ) : (
-                            <Text class="text-ui-xs text-muted-foreground">纯文本 / JSON 编辑器</Text>
+                            <Text class="text-ui-xs text-muted-foreground">
+                              {detail()!.type === "string" ? "纯文本 / JSON 编辑器" : `${detail()!.type} 只读预览`}
+                            </Text>
                           )}
                           <View class="flex-1" />
                           {stringJsonInfo().valid ? (
@@ -870,21 +884,23 @@ export function RedisBrowser(props: { tabId: string }) {
                             size="sm"
                             onPress={() => void copyText(stringDraft(), "键值")}
                           />
-                          <Button
-                            label={saving() ? "保存中…" : "保存修改"}
-                            variant="primary"
-                            size="sm"
-                            loading={saving()}
-                            disabled={readOnly() || !stringDirty()}
-                            onPress={() => void saveString()}
-                          />
+                          {detail()!.type === "string" ? (
+                            <Button
+                              label={saving() ? "保存中…" : "保存修改"}
+                              variant="primary"
+                              size="sm"
+                              loading={saving()}
+                              disabled={readOnly() || !stringDirty()}
+                              onPress={() => void saveString()}
+                            />
+                          ) : null}
                         </View>
                         <Editor
                           ref={(ref) => (strEditorRef = ref)}
                           class="flex-1 bg-background"
                           accessibilityLabel="Redis 字符串值"
                           softWrap
-                          readOnly={readOnly()}
+                          readOnly={readOnly() || detail()!.type !== "string"}
                           highlighting={false}
                           fontFamily={appearance().editorFont}
                           fontSize={appearance().editorFontSize}
@@ -904,6 +920,7 @@ export function RedisBrowser(props: { tabId: string }) {
                         <View class="flex-1 min-w-0">
                           <SearchField
                             label="筛选当前键内部项"
+                            size="sm"
                             placeholder="在当前键已加载项中筛选…"
                             clearLabel="清除项筛选"
                             value={itemFilter()}
@@ -991,10 +1008,12 @@ export function RedisBrowser(props: { tabId: string }) {
 
                     {/* Column header */}
                     <View class="flex-row items-center gap-2 px-4 h-7 border-b border-border bg-muted/35">
-                      {detail()!.type === "hash" || detail()!.type === "list" || detail()!.type === "stream" ? (
-                        <Text class="w-40 shrink-0 text-ui-xs font-medium text-muted-foreground">
-                          {detail()!.type === "hash" ? "字段 (Field)" : detail()!.type === "list" ? "索引" : "消息 ID"}
-                        </Text>
+                      {detail()!.type === "hash" ? (
+                        <Text class="w-40 shrink-0 text-ui-xs font-medium text-muted-foreground">字段 (Field)</Text>
+                      ) : detail()!.type === "list" ? (
+                        <Text class="w-16 shrink-0 text-ui-xs font-medium text-muted-foreground">索引</Text>
+                      ) : detail()!.type === "stream" ? (
+                        <Text class="w-44 shrink-0 text-ui-xs font-medium text-muted-foreground">消息 ID</Text>
                       ) : null}
                       {detail()!.type === "zset" ? (
                         <Text class="w-24 shrink-0 text-ui-xs font-medium text-muted-foreground">分数 (Score)</Text>
@@ -1002,7 +1021,7 @@ export function RedisBrowser(props: { tabId: string }) {
                       <Text class="flex-1 min-w-0 text-ui-xs font-medium text-muted-foreground">
                         {detail()!.type === "set" || detail()!.type === "zset" ? "成员 (Member)" : detail()!.type === "stream" ? "字段内容 (JSON)" : "值 (Value)"}
                       </Text>
-                      <Text class="w-24 shrink-0 text-right text-ui-xs font-medium text-muted-foreground">操作</Text>
+                      <Text class="w-24 pr-1 shrink-0 text-right text-ui-xs font-medium text-muted-foreground">操作</Text>
                     </View>
 
                     <Scroll class="flex-1">
@@ -1012,13 +1031,21 @@ export function RedisBrowser(props: { tabId: string }) {
                         ) : (
                           filteredItems().map((item) => (
                             <View class="flex-row items-center gap-2 px-2 py-1.5 rounded-(--radius) hover:bg-muted/35 border-b border-border/40">
-                              {detail()!.type === "hash" || detail()!.type === "list" || detail()!.type === "stream" ? (
+                              {detail()!.type === "hash" ? (
                                 <Text class="w-40 shrink-0 text-ui-sm font-mono text-signal line-clamp-1">{item.field}</Text>
+                              ) : detail()!.type === "list" ? (
+                                <Text class="w-16 shrink-0 text-ui-sm font-mono text-muted-foreground line-clamp-1">{item.field}</Text>
+                              ) : detail()!.type === "stream" ? (
+                                <Text class="w-44 shrink-0 text-ui-sm font-mono text-signal line-clamp-1">{item.field}</Text>
                               ) : null}
                               {detail()!.type === "zset" ? (
                                 <Text class="w-24 shrink-0 text-ui-sm font-mono text-warning line-clamp-1">{item.score}</Text>
                               ) : null}
-                              <Text class="flex-1 min-w-0 text-ui-sm font-mono text-foreground line-clamp-2">{item.value}</Text>
+                              {item.value ? (
+                                <Text class="flex-1 min-w-0 text-ui-sm font-mono text-foreground line-clamp-2">{item.value}</Text>
+                              ) : (
+                                <Text class="flex-1 min-w-0 text-ui-sm italic text-muted-foreground/60">（空）</Text>
+                              )}
                               <View class="flex-row items-center justify-end gap-1 w-24 shrink-0">
                                 <IconButton label="复制该项值" icon="copy" size="sm" onPress={() => void copyText(item.value, "值")} />
                                 {!readOnly() && (detail()!.type === "hash" || detail()!.type === "list" || detail()!.type === "zset") ? (

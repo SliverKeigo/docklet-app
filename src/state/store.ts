@@ -320,8 +320,11 @@ export function visibleSchemas(connection: SavedConnection, all: string[]): stri
 
 /** Shows `schemas` in the tree for `connectionId`, saved with the connection. */
 export async function setVisibleSchemas(connectionId: string, schemas: string[]) {
+  const conn = connections().find((c) => c.id === connectionId);
   connections.set(connections().map((c) => (c.id === connectionId ? { ...c, schemas } : c)));
-  for (const schema of schemas) void loadSchemaObjects(connectionId, schema);
+  if (conn?.config.kind !== "redis") {
+    for (const schema of schemas) void loadSchemaObjects(connectionId, schema);
+  }
   await persistConnections();
 }
 

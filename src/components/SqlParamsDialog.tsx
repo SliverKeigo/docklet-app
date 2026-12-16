@@ -87,6 +87,8 @@ export function SqlParamsDialog(props: SqlParamsPromptState) {
                   <Segmented<ParamValueMode>
                     label={`参数 ${row.param.label} 类型`}
                     bareLabels
+                    size="sm"
+                    inline
                     value={row.mode()}
                     options={MODE_OPTIONS}
                     onChange={(m) => row.mode.set(m)}
