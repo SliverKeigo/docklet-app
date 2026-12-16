@@ -240,9 +240,14 @@ export function GlobalSearchDialog(props: {
 
     const tblFilter = tableFilter().trim().toLowerCase();
     const candidates: { schema: string; table: string }[] = [];
+    const schemaErrors: string[] = [];
     const objs = schemaObjects();
     for (const schema of schemas) {
       const loaded = objs[`${cid}/${schema}`];
+      if (loaded?.state === "error") {
+        schemaErrors.push(`${schema}：${loaded.message}`);
+        continue;
+      }
       if (loaded?.state !== "ready") continue;
       for (const table of loaded.value.tables) {
         if (!tblFilter || table.toLowerCase().includes(tblFilter)) {
@@ -253,7 +258,11 @@ export function GlobalSearchDialog(props: {
 
     scanProgress.set({ scanned: 0, total: candidates.length, skipped: 0, failed: 0 });
     if (!candidates.length) {
-      infoNote.set(tblFilter ? `没有表名包含「${tableFilter().trim()}」的表可扫描` : "所选模式下没有可扫描的表");
+      if (schemaErrors.length) {
+        error.set(`读取表列表失败：${schemaErrors[0]}`);
+      } else {
+        infoNote.set(tblFilter ? `没有表名包含「${tableFilter().trim()}」的表可扫描` : "所选模式下没有可扫描的表");
+      }
       return;
     }
 

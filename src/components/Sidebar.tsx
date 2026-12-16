@@ -304,7 +304,7 @@ export function Sidebar() {
       if (!connectionId) continue;
       const schema = schemaOfNode(id);
       if (id === connectionNodeId(connectionId) && !sessions()[connectionId]) void connectFrom(id, connectionId);
-      else if (schema && !schemaObjects()[`${connectionId}/${schema}`]) void loadSchemaObjects(connectionId, schema);
+      else if (schema && schemaObjects()[`${connectionId}/${schema}`]?.state !== "ready") void loadSchemaObjects(connectionId, schema);
     }
   }
 
@@ -326,12 +326,15 @@ export function Sidebar() {
       schemaPicker.set(connectionId);
       return;
     }
-    if (connectionId && isHintNode(id) && sessions()[connectionId]?.state !== "open") {
-      void connectFrom(connectionNodeId(connectionId), connectionId);
+    if (connectionId && isHintNode(id)) {
+      const st = sessions()[connectionId]?.state;
+      if (st !== "open" && st !== "connecting") void connectFrom(connectionNodeId(connectionId), connectionId);
       return;
     }
     if (connectionId && id === connectionNodeId(connectionId)) {
-      if (sessions()[connectionId]?.state !== "open") void connectFrom(id, connectionId);
+      const st = sessions()[connectionId]?.state;
+      if (st === "connecting") return;
+      if (st !== "open") void connectFrom(id, connectionId);
       else {
         const list = expanded();
         expanded.set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);

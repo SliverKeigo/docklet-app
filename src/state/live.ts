@@ -68,7 +68,7 @@ function drop<T>(store: { (): Record<string, T>; set(value: Record<string, T>): 
 export function defaultSchemaOf(connection: SavedConnection): string {
   switch (connection.config.kind) {
     case "oracle":
-      return connection.config.user.toUpperCase();
+      return connection.config.user.trim().toUpperCase();
     case "postgres":
       return "public";
     case "mysql":
@@ -85,45 +85,91 @@ export function openNativeId(connectionId: string): string | null {
   return session?.state === "open" ? session.nativeId : null;
 }
 
+const inflightConnects = new Map<string, Promise<"open" | "needsPassword" | "error">>();
+const connectGenerations = new Map<string, number>();
+type InflightEntry = { token: number; promise: Promise<void> };
+const inflightSchemaObjects = new Map<string, InflightEntry>();
+const inflightColumns = new Map<string, InflightEntry>();
+const inflightLoaded = new Map<string, InflightEntry>();
+let nextLoadToken = 1;
+
+function clearInflightPrefix(map: Map<string, InflightEntry>, prefix: string) {
+  for (const key of map.keys()) {
+    if (key === prefix || key.startsWith(`${prefix}/`)) map.delete(key);
+  }
+}
+
 /**
  * Opens a session: with `password` when given, else with the saved
  * one. `"needsPassword"` when none is saved or it was refused.
+ * Concurrent calls for the same connection share one in-flight connect so a
+ * double-click can never spawn two native sessions and orphan metadata loads.
  */
 export async function openSession(connection: SavedConnection, password?: string): Promise<"open" | "needsPassword" | "error"> {
   if (openNativeId(connection.id)) return "open";
+  const existing = inflightConnects.get(connection.id);
+  if (existing) return existing;
+
+  const gen = (connectGenerations.get(connection.id) ?? 0) + 1;
+  connectGenerations.set(connection.id, gen);
   put(sessions, connection.id, { state: "connecting" });
-  try {
-    requireDriver(connection.config.kind);
-    const summary =
-      connection.config.kind === "sqlite"
-        ? await native.connect(connection.config, null)
-        : password !== undefined
-          ? await native.connect(connection.config, password, connection.tunnel)
-          : await native.connectSaved(connection.config, connection.id);
-    // Manual commit, as Oracle tools do; a driver without transactions keeps committing each statement.
-    const transactions = await native.setAutoCommit(summary.id, false).then(() => true, () => false);
-    put(sessions, connection.id, {
-      state: "open",
-      nativeId: summary.id,
-      serverVersion: summary.serverVersion,
-      autoCommit: !transactions,
-      transactions,
-      pending: false,
-    });
-  } catch (error) {
-    if (error instanceof NativeError && error.error.code === "authenticationFailed") {
-      drop(sessions, connection.id);
-      return "needsPassword";
+
+  const task = (async (): Promise<"open" | "needsPassword" | "error"> => {
+    try {
+      requireDriver(connection.config.kind);
+      const summary =
+        connection.config.kind === "sqlite"
+          ? await native.connect(connection.config, null)
+          : password !== undefined
+            ? await native.connect(connection.config, password, connection.tunnel)
+            : await native.connectSaved(connection.config, connection.id);
+      if (connectGenerations.get(connection.id) !== gen) {
+        void native.disconnect(summary.id).catch(() => null);
+        return "error";
+      }
+      // Manual commit, as Oracle tools do; a driver without transactions keeps committing each statement.
+      const transactions = await native.setAutoCommit(summary.id, false).then(() => true, () => false);
+      if (connectGenerations.get(connection.id) !== gen) {
+        void native.disconnect(summary.id).catch(() => null);
+        return "error";
+      }
+      put(sessions, connection.id, {
+        state: "open",
+        nativeId: summary.id,
+        serverVersion: summary.serverVersion,
+        autoCommit: !transactions,
+        transactions,
+        pending: false,
+      });
+    } catch (error) {
+      if (connectGenerations.get(connection.id) !== gen) return "error";
+      if (error instanceof NativeError && error.error.code === "authenticationFailed") {
+        drop(sessions, connection.id);
+        return "needsPassword";
+      }
+      put(sessions, connection.id, { state: "error", message: errorText(error) });
+      return "error";
     }
-    put(sessions, connection.id, { state: "error", message: errorText(error) });
-    return "error";
+    await loadSchemas(connection);
+    if (connectGenerations.get(connection.id) !== gen) return "error";
+    return "open";
+  })();
+
+  inflightConnects.set(connection.id, task);
+  try {
+    return await task;
+  } finally {
+    if (inflightConnects.get(connection.id) === task) inflightConnects.delete(connection.id);
   }
-  await loadSchemas(connection);
-  return "open";
 }
 
 /** Closes the session and frees all cached schemas, columns, details, DDL, routines, and pages. */
 export async function closeSession(connectionId: string) {
+  connectGenerations.set(connectionId, (connectGenerations.get(connectionId) ?? 0) + 1);
+  inflightConnects.delete(connectionId);
+  clearInflightPrefix(inflightSchemaObjects, connectionId);
+  clearInflightPrefix(inflightColumns, connectionId);
+  clearInflightPrefix(inflightLoaded, connectionId);
   const nativeId = openNativeId(connectionId);
   drop(sessions, connectionId);
   drop(schemaLists, connectionId);
@@ -136,7 +182,7 @@ export async function closeSession(connectionId: string) {
   if (nativeId) await native.disconnect(nativeId).catch(() => null);
 }
 
-export async function loadSchemas(connection: SavedConnection) {
+export async function loadSchemas(connection: SavedConnection, force = false) {
   const nativeId = openNativeId(connection.id);
   if (!nativeId) return;
   put(schemaLists, connection.id, { state: "loading" });
@@ -147,46 +193,71 @@ export async function loadSchemas(connection: SavedConnection) {
     // The schemas the tree shows (as `visibleSchemas` picks them) are read at once.
     const own = defaultSchemaOf(connection);
     const shown = connection.schemas ? schemas.filter((s) => connection.schemas!.includes(s)) : schemas.includes(own) ? [own] : schemas;
-    await Promise.all(shown.map((schema) => loadSchemaObjects(connection.id, schema)));
+    await Promise.all(shown.map((schema) => loadSchemaObjects(connection.id, schema, force)));
   } catch (error) {
     if (openNativeId(connection.id) !== nativeId) return;
     put(schemaLists, connection.id, { state: "error", message: errorText(error) });
   }
 }
 
-/** Reads the tables and views of `schema` (again, when `force`). */
+/** Reads the tables and views of `schema` (again, when `force`); concurrent callers await the same in-flight load. */
 export async function loadSchemaObjects(connectionId: string, schema: string, force = false) {
   const nativeId = openNativeId(connectionId);
+  if (!nativeId) return;
   const key = `${connectionId}/${schema}`;
-  if (!nativeId || (!force && schemaObjects()[key])) return;
-  put(schemaObjects, key, { state: "loading" });
-  try {
-    const [tables, views] = await Promise.all([native.listTables(nativeId, schema), native.listViews(nativeId, schema)]);
-    if (openNativeId(connectionId) !== nativeId) return;
-    put(schemaObjects, key, { state: "ready", value: { tables: tables.map((t) => t.name), views: views.map((v) => v.name) } });
-    // Load programmable objects (procedures, functions, packages, sequences) non-blocking in the background.
-    void ensureRoutines(connectionId, schema, force);
-  } catch (error) {
-    if (openNativeId(connectionId) !== nativeId) return;
-    put(schemaObjects, key, { state: "error", message: errorText(error) });
+  const current = schemaObjects()[key];
+  if (!force) {
+    if (current?.state === "ready") return;
+    const inflight = inflightSchemaObjects.get(key);
+    if (current?.state === "loading" && inflight) return inflight.promise;
   }
+  const token = nextLoadToken++;
+  put(schemaObjects, key, { state: "loading" });
+  const promise = (async () => {
+    try {
+      const [tables, views] = await Promise.all([native.listTables(nativeId, schema), native.listViews(nativeId, schema)]);
+      if (openNativeId(connectionId) !== nativeId || inflightSchemaObjects.get(key)?.token !== token) return;
+      put(schemaObjects, key, { state: "ready", value: { tables: tables.map((t) => t.name), views: views.map((v) => v.name) } });
+      // Load programmable objects (procedures, functions, packages, sequences) non-blocking in the background.
+      void ensureRoutines(connectionId, schema, force);
+    } catch (error) {
+      if (openNativeId(connectionId) !== nativeId || inflightSchemaObjects.get(key)?.token !== token) return;
+      put(schemaObjects, key, { state: "error", message: errorText(error) });
+    } finally {
+      if (inflightSchemaObjects.get(key)?.token === token) inflightSchemaObjects.delete(key);
+    }
+  })();
+  inflightSchemaObjects.set(key, { token, promise });
+  return promise;
 }
 
-/** Reads the columns of `schema.table` once (again, when `force`). */
+/** Reads the columns of `schema.table` once (again, when `force`); concurrent callers await the same in-flight load. */
 export async function ensureColumns(connectionId: string, schema: string, table: string, force = false) {
   const nativeId = openNativeId(connectionId);
+  if (!nativeId) return;
   const key = `${connectionId}/${schema}.${table}`;
-  if (!nativeId || (!force && tableColumnCache()[key]?.state === "ready")) return;
-  if (!force && tableColumnCache()[key]?.state === "loading") return;
-  put(tableColumnCache, key, { state: "loading" });
-  try {
-    const description = await native.describeTable(nativeId, schema, table);
-    if (openNativeId(connectionId) !== nativeId) return;
-    put(tableColumnCache, key, { state: "ready", value: description.columns });
-  } catch (error) {
-    if (openNativeId(connectionId) !== nativeId) return;
-    put(tableColumnCache, key, { state: "error", message: errorText(error) });
+  const current = tableColumnCache()[key];
+  if (!force) {
+    if (current?.state === "ready") return;
+    const inflight = inflightColumns.get(key);
+    if (current?.state === "loading" && inflight) return inflight.promise;
   }
+  const token = nextLoadToken++;
+  put(tableColumnCache, key, { state: "loading" });
+  const promise = (async () => {
+    try {
+      const description = await native.describeTable(nativeId, schema, table);
+      if (openNativeId(connectionId) !== nativeId || inflightColumns.get(key)?.token !== token) return;
+      put(tableColumnCache, key, { state: "ready", value: description.columns });
+    } catch (error) {
+      if (openNativeId(connectionId) !== nativeId || inflightColumns.get(key)?.token !== token) return;
+      put(tableColumnCache, key, { state: "error", message: errorText(error) });
+    } finally {
+      if (inflightColumns.get(key)?.token === token) inflightColumns.delete(key);
+    }
+  })();
+  inflightColumns.set(key, { token, promise });
+  return promise;
 }
 
 /** Indexes, constraints, keys, triggers and statistics, by `connection/schema.table`. */
@@ -204,18 +275,31 @@ async function ensureLoaded<T>(
   cacheKey?: string,
 ) {
   const nativeId = openNativeId(connectionId);
+  if (!nativeId) return;
   const key = cacheKey ?? `${connectionId}/${schema}.${table}`;
+  const inflightKey = `${connectionId}/${cache === tableDetailsCache ? "details" : cache === tableDdlCache ? "ddl" : "routines"}:${key}`;
   const state = cache()[key]?.state;
-  if (!nativeId || (!force && (state === "ready" || state === "loading"))) return;
-  put(cache, key, { state: "loading" });
-  try {
-    const value = await load(nativeId);
-    if (openNativeId(connectionId) !== nativeId) return;
-    put(cache, key, { state: "ready", value });
-  } catch (error) {
-    if (openNativeId(connectionId) !== nativeId) return;
-    put(cache, key, { state: "error", message: errorText(error) });
+  if (!force) {
+    if (state === "ready") return;
+    const inflight = inflightLoaded.get(inflightKey);
+    if (state === "loading" && inflight) return inflight.promise;
   }
+  const token = nextLoadToken++;
+  put(cache, key, { state: "loading" });
+  const promise = (async () => {
+    try {
+      const value = await load(nativeId);
+      if (openNativeId(connectionId) !== nativeId || inflightLoaded.get(inflightKey)?.token !== token) return;
+      put(cache, key, { state: "ready", value });
+    } catch (error) {
+      if (openNativeId(connectionId) !== nativeId || inflightLoaded.get(inflightKey)?.token !== token) return;
+      put(cache, key, { state: "error", message: errorText(error) });
+    } finally {
+      if (inflightLoaded.get(inflightKey)?.token === token) inflightLoaded.delete(inflightKey);
+    }
+  })();
+  inflightLoaded.set(inflightKey, { token, promise });
+  return promise;
 }
 
 export function ensureDetails(connectionId: string, schema: string, table: string, force = false) {

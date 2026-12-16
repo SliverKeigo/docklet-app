@@ -373,3 +373,67 @@ test("workspace tabs restore on launch, env filter narrows sidebar, and scripts 
   await app.press("结果集 1");
   expect(app.texts()).toContain("111");
 });
+
+test("connection refresh reloads tables, and Global Data Search surfaces table-load errors and retries", async () => {
+  const base = stubs({ "c-test": "secret" });
+  let tableList = ["TB_ASSETS", "TB_USERS"];
+  let failTables: string | null = null;
+
+  const app = await open({
+    ...base,
+    "Database.listTables": (_c: string, schema: string) => {
+      if (failTables) fail({ code: "query", message: failTables });
+      return JSON.stringify(tableList.map((name) => ({ schema, name, kind: "table" })));
+    },
+    "Database.executeQuery": (_c: string, json: string) => {
+      const req = JSON.parse(json) as { queryId: string; sql: string };
+      if (/FROM APP_USER\.TB_ASSETS WHERE /i.test(req.sql) && /SN-1/i.test(req.sql)) {
+        return JSON.stringify({
+          queryId: req.queryId,
+          columns: [
+            { name: "ID", dataType: "NUMBER(20)" },
+            { name: "SERIAL_NO", dataType: "NVARCHAR2(64)" },
+          ],
+          rows: [[{ type: "text", value: "1" }, { type: "text", value: "SN-1" }]],
+          rowsAffected: null,
+          truncated: false,
+          elapsedMs: 1,
+        });
+      }
+      return JSON.stringify({
+        queryId: req.queryId,
+        columns: [],
+        rows: [],
+        rowsAffected: null,
+        truncated: false,
+        elapsedMs: 1,
+      });
+    },
+  });
+
+  // 1. Connect cleanly: sidebar loads tables without getting stuck on 加载中….
+  await app.press("测试库");
+  expect(app.texts()).not.toContain("加载中…");
+  expect(app.texts()).toContain("表 (2)");
+  expect(app.texts()).toContain("TB_ASSETS");
+
+  // 2. Connection-level Refresh passes force=true and reloads newly added tables.
+  tableList = ["TB_ASSETS", "TB_USERS", "TB_NEW_ORDERS"];
+  await app.press("刷新已连接的数据库");
+  expect(app.texts()).toContain("表 (3)");
+  expect(app.texts()).toContain("TB_NEW_ORDERS");
+
+  // 3. When loading a schema's tables fails, Global Data Search surfaces the real error (not "没有可扫描的表") and retries cleanly.
+  failTables = "ORA-03113: 通信通道的文件结尾";
+  await app.press("刷新已连接的数据库");
+  await app.keyboard.press("mod+k");
+  await app.press("数据搜索");
+  await app.type("全局搜索关键词", "SN-1");
+  await app.press("开始搜索");
+  expect(app.texts().some((t) => t.includes("读取表列表失败") && t.includes("ORA-03113"))).toBe(true);
+  expect(app.texts()).not.toContain("所选模式下没有可扫描的表");
+
+  failTables = null;
+  await app.press("开始搜索");
+  expect(app.texts()).toContain("APP_USER.TB_ASSETS");
+});

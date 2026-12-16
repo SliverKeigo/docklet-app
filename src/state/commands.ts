@@ -171,7 +171,7 @@ export async function refresh(connectionId: string, schema?: string) {
   const connection = connections().find((c) => c.id === connectionId);
   if (!connection) return;
   if (schema) await loadSchemaObjects(connectionId, schema, true);
-  else await loadSchemas(connection);
+  else await loadSchemas(connection, true);
 }
 
 /**
