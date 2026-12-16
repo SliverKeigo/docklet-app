@@ -1,17 +1,36 @@
-// Above the SQL editor: the connection the query runs against (each query
-// tab has its own), and which statement ⌘↵ runs when there are several.
+// Above the SQL editor: SQL execution & file actions on the left, target
+// connection / schema / statement scope on the right.
 import { Text, View } from "nsh";
-import { connect } from "../state/commands";
+import { Menu } from "nsh/desktop";
+import { supportsExplainAnalyze } from "../sql/explain";
+import { connect, explainActiveQuery, runActiveQuery, runActiveScript, stopActiveQuery } from "../state/commands";
 import { sessions } from "../state/live";
-import { activeCatalog, activeStatementIndex, connectionOf, connections, editorSelection, isReadOnlyConnection, queryStatements, queryTab, schemaPicker, setTabConnection } from "../state/store";
+import { openSqlFile, saveSqlFile } from "../state/sqlFiles";
+import {
+  activeCatalog,
+  activeStatementIndex,
+  connectionKindOf,
+  connectionOf,
+  connections,
+  editorSelection,
+  fileChanged,
+  hasActiveQuerySql,
+  isReadOnlyConnection,
+  queryStatements,
+  queryTab,
+  schemaPicker,
+  setTabConnection,
+} from "../state/store";
 import { ENVIRONMENT_META } from "../types/app";
 import { Button, IconButton } from "../ui/Button";
 import { SelectField } from "../ui/form";
-import { Badge, Dot } from "../ui/surface";
-import { openSqlFind } from "./SqlEditor";
+import { Badge, Dot, ToolbarSeparator } from "../ui/surface";
+import { SHORTCUTS } from "./MainToolbar";
+import { formatActiveSql, openSqlFind } from "./SqlEditor";
 
 export function QueryBar() {
-  const connectionId = () => queryTab()?.connectionId ?? null;
+  const tab = queryTab;
+  const connectionId = () => tab()?.connectionId ?? null;
   const connection = () => connectionOf(connectionId());
   const session = () => (connectionId() ? sessions()[connectionId()!] : undefined);
   const dotTone = () =>
@@ -26,64 +45,156 @@ export function QueryBar() {
 
   return (
     <View
-      class={`flex-row items-center gap-2 px-3 h-8 border-b min-w-0 overflow-hidden ${
-        connection()?.environment === "prod" ? "border-destructive/40 bg-destructive/8" : "border-border bg-muted/30"
+      class={`flex-row items-center gap-1.5 px-2.5 h-9 border-b min-w-0 overflow-hidden ${
+        connection()?.environment === "prod" ? "border-destructive/40 bg-destructive/8" : "border-border bg-muted/25"
       }`}
     >
-      <Dot tone={dotTone()} />
-      <Text class="text-ui-xs text-muted-foreground">连接</Text>
-      <View class="w-36">
-        {connections().length ? (
-          <SelectField
-            label="查询的连接"
-            compact
-            items={connections().map((c) => ({ value: c.id, title: c.name }))}
-            value={connectionId() ?? ""}
-            onChange={(id) => queryTab() && setTabConnection(queryTab()!.id, id)}
+      {/* Left: SQL execution, formatting & .sql file actions right above the editor */}
+      <View class="flex-row items-center gap-1 shrink-0">
+        {tab()?.running ? (
+          <Button
+            icon="stop"
+            label="停止"
+            variant="danger"
+            size="sm"
+            hint="停止正在运行的查询"
+            keys={SHORTCUTS.stop}
+            onPress={() => void stopActiveQuery()}
           />
         ) : (
-          <Text class="text-ui-xs text-muted-foreground">没有连接</Text>
+          <View class="flex-row items-center gap-0.5">
+            <Button
+              icon="play"
+              label={editorSelection() ? "运行选中" : "运行"}
+              variant="primary"
+              size="sm"
+              hint={editorSelection() ? "运行选中的 SQL" : "运行光标所在的语句"}
+              keys={SHORTCUTS.run}
+              disabled={!tab() || !hasActiveQuerySql()}
+              onPress={() => void runActiveQuery()}
+            />
+            <Button
+              label="运行全部"
+              variant="ghost"
+              size="sm"
+              hint="按顺序运行编辑器中的全部语句，遇到错误就停止"
+              keys={SHORTCUTS.runScript}
+              disabled={!tab() || !hasActiveQuerySql()}
+              onPress={() => void runActiveScript()}
+            />
+            <Button
+              label="执行计划"
+              accessibilityLabel="查看执行计划"
+              variant="ghost"
+              size="sm"
+              hint="查看当前 SQL 的执行计划（EXPLAIN）；PostgreSQL/MySQL 可选 EXPLAIN ANALYZE"
+              disabled={!tab() || !hasActiveQuerySql()}
+              onPress={() => {
+                const dialect = connectionKindOf(connectionId());
+                if (supportsExplainAnalyze(dialect)) {
+                  void Menu.popup([
+                    { label: "仅查看执行计划（EXPLAIN）", onSelect: () => void explainActiveQuery(false) },
+                    { label: "实际运行并分析耗时（EXPLAIN ANALYZE）", onSelect: () => void explainActiveQuery(true) },
+                  ]);
+                } else {
+                  void explainActiveQuery(false);
+                }
+              }}
+            />
+          </View>
         )}
+        <ToolbarSeparator />
+        <Button
+          icon="format"
+          label="格式化"
+          accessibilityLabel="格式化 SQL"
+          variant="ghost"
+          size="sm"
+          keys={SHORTCUTS.format}
+          disabled={!tab() || !hasActiveQuerySql()}
+          onPress={formatActiveSql}
+        />
+        <Button
+          icon="folder"
+          label="打开"
+          accessibilityLabel="打开 SQL 文件"
+          variant="ghost"
+          size="sm"
+          hint="打开本地 .sql 查询文件"
+          keys={SHORTCUTS.openFile}
+          onPress={() => void openSqlFile()}
+        />
+        <Button
+          icon="save"
+          label="保存"
+          accessibilityLabel={tab()?.file ? `保存到「${tab()!.file!.name}」` : "保存为 SQL 文件"}
+          variant="ghost"
+          size="sm"
+          hint={tab()?.file ? `保存到「${tab()!.file!.name}」` : "将当前 SQL 保存为本地 .sql 文件"}
+          keys={SHORTCUTS.saveFile}
+          disabled={!tab() || (tab()?.file != null && !fileChanged(tab()!))}
+          onPress={() => tab() && void saveSqlFile(tab()!.id)}
+        />
+        <IconButton
+          label="在 SQL 中查找和替换"
+          icon="search"
+          size="sm"
+          tone="muted-foreground"
+          keys="mod+alt+f"
+          onPress={() => openSqlFind(true)}
+        />
       </View>
-      {connection()?.environment ? (
-        <Badge tone={ENVIRONMENT_META[connection()!.environment!].tone} label={`${ENVIRONMENT_META[connection()!.environment!].label}环境`} />
-      ) : null}
-      {isReadOnlyConnection(connectionId()) ? <Badge tone="warning" label="只读保护" /> : null}
-      {connectionId() && session()?.state === "connecting" ? (
-        <Badge tone="warning" label="正在连接…" />
-      ) : connectionId() && (!session() || session()?.state === "error") ? (
-        <Button
-          label={session()?.state === "error" ? "重新连接" : "连接"}
-          accessibilityLabel="连接当前查询所选数据库"
-          variant="ghost"
-          size="sm"
-          onPress={() => void connect(connectionId()!)}
-        />
-      ) : null}
-      {activeCatalog().defaultSchema ? (
-        <Button
-          label={`默认模式 ${activeCatalog().defaultSchema}`}
-          accessibilityLabel="选择显示的模式"
-          variant="ghost"
-          size="sm"
-          hint="点击切换或选择侧边栏显示的模式"
-          onPress={() => connectionId() && schemaPicker.set(connectionId()!)}
-        />
-      ) : null}
-      <View class="flex-1" />
-      {scopeText() ? (
-        <View class="px-2 h-5 justify-center rounded bg-muted border border-border min-w-0">
-          <Text class="text-ui-xs text-muted-foreground line-clamp-1">{scopeText()}</Text>
+
+      <View class="flex-1 min-w-2" />
+
+      {/* Right: target connection, environment / read-only guard, default schema & scope */}
+      <View class="flex-row items-center gap-1.5 min-w-0 shrink">
+        {scopeText() ? (
+          <View class="px-2 h-5 justify-center rounded bg-muted border border-border min-w-0 shrink">
+            <Text class="text-ui-xs text-muted-foreground line-clamp-1">{scopeText()}</Text>
+          </View>
+        ) : null}
+        <Dot tone={dotTone()} />
+        <Text class="text-ui-xs text-muted-foreground shrink-0">连接</Text>
+        <View class="w-32 shrink-0">
+          {connections().length ? (
+            <SelectField
+              label="查询的连接"
+              compact
+              items={connections().map((c) => ({ value: c.id, title: c.name }))}
+              value={connectionId() ?? ""}
+              onChange={(id) => tab() && setTabConnection(tab()!.id, id)}
+            />
+          ) : (
+            <Text class="text-ui-xs text-muted-foreground">没有连接</Text>
+          )}
         </View>
-      ) : null}
-      <IconButton
-        label="在 SQL 中查找和替换"
-        icon="search"
-        size="sm"
-        tone="muted-foreground"
-        keys="mod+alt+f"
-        onPress={() => openSqlFind(true)}
-      />
+        {connection()?.environment ? (
+          <Badge tone={ENVIRONMENT_META[connection()!.environment!].tone} label={`${ENVIRONMENT_META[connection()!.environment!].label}环境`} />
+        ) : null}
+        {isReadOnlyConnection(connectionId()) ? <Badge tone="warning" label="只读保护" /> : null}
+        {connectionId() && session()?.state === "connecting" ? (
+          <Badge tone="warning" label="正在连接…" />
+        ) : connectionId() && (!session() || session()?.state === "error") ? (
+          <Button
+            label={session()?.state === "error" ? "重新连接" : "连接"}
+            accessibilityLabel="连接当前查询所选数据库"
+            variant="ghost"
+            size="sm"
+            onPress={() => void connect(connectionId()!)}
+          />
+        ) : null}
+        {activeCatalog().defaultSchema ? (
+          <Button
+            label={`默认模式 ${activeCatalog().defaultSchema}`}
+            accessibilityLabel="选择显示的模式"
+            variant="ghost"
+            size="sm"
+            hint="点击切换或选择侧边栏显示的模式"
+            onPress={() => connectionId() && schemaPicker.set(connectionId()!)}
+          />
+        ) : null}
+      </View>
     </View>
   );
 }

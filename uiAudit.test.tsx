@@ -44,9 +44,18 @@ test("multi-viewport (900x600, 1280x800, 1600x1000) & light/dark modes keep tool
     await app.setViewport(w, h);
     await app.setColorScheme(scheme);
 
+    expectWithinViewport(app.layout("收起侧边栏"), w, h, `收起侧边栏@${w}x${h}`);
     expectWithinViewport(app.layout("新建连接"), w, h, `新建连接@${w}x${h}`);
     expectWithinViewport(app.layout("新建查询"), w, h, `新建查询@${w}x${h}`);
+    expectWithinViewport(app.layout("快速打开"), w, h, `快速打开@${w}x${h}`);
+    expectWithinViewport(app.layout("查询历史"), w, h, `查询历史@${w}x${h}`);
+    expectWithinViewport(app.layout("SQL 常用片段"), w, h, `SQL 常用片段@${w}x${h}`);
     expectWithinViewport(app.layout("设置"), w, h, `设置@${w}x${h}`);
+    expectWithinViewport(app.layout("运行"), w, h, `运行@${w}x${h}`);
+    expectWithinViewport(app.layout("格式化 SQL"), w, h, `格式化 SQL@${w}x${h}`);
+    // SQL execution actions live below the 44pt window TitleBar inside QueryBar.
+    expect(app.layout("运行")!.y).toBeGreaterThanOrEqual(44);
+    expect(app.layout("新建连接")!.y).toBeLessThan(44);
   }
 
   // Verify key modal dialogs fit completely inside the narrow 900x600 viewport.
