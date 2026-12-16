@@ -269,9 +269,94 @@ jobs:
           Get-ChildItem -Path target, ext/docklet-native/target -Recurse -Directory -Filter incremental -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
           Get-ChildItem -Path target -Recurse -File -Filter '*.pdb' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
+  build-linux:
+    name: Linux (x64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install GTK 4 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev pkg-config
+
+      - name: Cache Cargo & NSH target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ext/docklet-native/target
+            target
+          key: cargo-linux-x64-${{ env.NSH_VERSION }}-unwind-${{ hashFiles('ext/docklet-native/Cargo.lock') }}
+          restore-keys: |
+            cargo-linux-x64-${{ env.NSH_VERSION }}-unwind-
+            cargo-linux-x64-${{ env.NSH_VERSION }}-
+            cargo-linux-x64-
+
+      - name: Install NSH
+        run: |
+          NSH_VERSION="${NSH_VERSION}" curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify NSH
+        run: nsh --version
+
+      - name: Package Linux app
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ inputs.version || '0.0.0-dev' }}"
+          fi
+          OUT_DIR="dist/linux-x64"
+          mkdir -p "$OUT_DIR" packages
+
+          nsh -v package \
+            --target linux \
+            --format deb \
+            --app-version "$VERSION" \
+            -o "$OUT_DIR"
+
+          if [[ "$GITHUB_REF" == refs/tags/v* || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            DEB_PATH="$(find "$OUT_DIR" -maxdepth 2 -name '*.deb' -print -quit)"
+            if [ -n "$DEB_PATH" ]; then
+              cp "$DEB_PATH" "packages/Docklet-${VERSION}-linux-x64.deb"
+            else
+              echo "error: .deb package not found under $OUT_DIR"
+              ls -la "$OUT_DIR"
+              exit 1
+            fi
+            TGZ_PATH="$(find "$OUT_DIR" -maxdepth 2 -name '*.tar.gz' -print -quit)"
+            if [ -n "$TGZ_PATH" ]; then
+              cp "$TGZ_PATH" "packages/Docklet-${VERSION}-linux-x64.tar.gz"
+            else
+              APP_DIR="$(find "$OUT_DIR" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+              if [ -n "$APP_DIR" ]; then
+                tar -czf "packages/Docklet-${VERSION}-linux-x64.tar.gz" -C "$OUT_DIR" "$(basename "$APP_DIR")"
+              fi
+            fi
+            ls -lh packages
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        with:
+          name: docklet-linux-x64
+          path: packages/*
+
+      - name: Prune un-reusable build artifacts before cache save
+        if: always()
+        run: |
+          find target ext/docklet-native/target -type d -name incremental -exec rm -rf {} + 2>/dev/null || true
+
   release:
     name: Publish GitHub Release
-    needs: [test, build-macos, build-windows]
+    needs: [test, build-macos, build-windows, build-linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

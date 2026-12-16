@@ -5,28 +5,33 @@
       "id": "er-diagram",
       "name": "ER 关系图",
       "description": "基于 Sugiyama 分层排版与正交避障走线的交互式 ER 关系图，支持导出 PNG / SVG / Markdown / Mermaid",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.0/docklet-ext-er-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "ce1b3b0dd72bbd77d2f5beb67e33f9a053af9e49b40329e6b6a6c31a73302e76",
-          "size": 247210
+          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.1/docklet-ext-er-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "cfa9388e1fb13b79d98d74487e13855d6f026203497b70203a3b885bedee28c7",
+          "size": 247214
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.0/docklet-ext-er-0.1.0-darwin-x64.tar.gz",
-          "sha256": "dfe05feff126ec6b2b9061650af7a82728b7c076c1a0d403d0caaa55bd1125ff",
-          "size": 259843
+          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.1/docklet-ext-er-0.1.1-darwin-x64.tar.gz",
+          "sha256": "15d3b239d8cd5e114637a46d0d9366f83be57d131c6e6f454d5c42a6322eafb9",
+          "size": 259849
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.0/docklet-ext-er-0.1.0-linux-x64.tar.gz",
-          "sha256": "709cb384ca62d419ba9c6404c995ba600847d29ebbbdfc0ebab11442697ca081",
-          "size": 272871
+          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.1/docklet-ext-er-0.1.1-linux-x64.tar.gz",
+          "sha256": "c80a965b13c6aa8fbd3d9b8da9f3bc462bde433a4903f114df06738f8c04efce",
+          "size": 272870
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.1/docklet-ext-er-0.1.1-windows-arm64.tar.gz",
+          "sha256": "114fc96982090996fc2650d1a7ac23f03688586f47c626bfdae828fe983616ad",
+          "size": 159148
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.0/docklet-ext-er-0.1.0-windows-x64.tar.gz",
-          "sha256": "5fb3139943eea3024a9aaef14372988fb42cb1e5e36cab9d433579a89fc90e56",
-          "size": 168841
+          "url": "https://github.com/docklet-db/docklet-ext-er/releases/download/v0.1.1/docklet-ext-er-0.1.1-windows-x64.tar.gz",
+          "sha256": "49819fa9f254d32728a1a144541104662ce6915b1b94edf0e47ba0c3dbfab9d2",
+          "size": 168845
         }
       }
     },
@@ -35,28 +40,33 @@
       "id": "schema-diff",
       "name": "表结构对比 (Schema Diff)",
       "description": "跨库或跨模式对比两张表的列与索引差异，并生成 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 迁移 SQL",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.2/docklet-ext-schema-diff-0.1.2-darwin-arm64.tar.gz",
-          "sha256": "d18be8b6963fcd1e5dc4ce7ac9a5096e87aed7cc0ff85d1100864a6b2dc4ca72",
-          "size": 216064
+          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.3/docklet-ext-schema-diff-0.1.3-darwin-arm64.tar.gz",
+          "sha256": "d72daa787bcb39f02890c0d2bf307e756417850ed5bff8c496bed7adadeb8fca",
+          "size": 216067
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.2/docklet-ext-schema-diff-0.1.2-darwin-x64.tar.gz",
-          "sha256": "eb0bcaf3064553bfb16d5d11e6aa0467f001ce5f4d2b5ec57bf1383f1e1c59e8",
-          "size": 227923
+          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.3/docklet-ext-schema-diff-0.1.3-darwin-x64.tar.gz",
+          "sha256": "8942825679b53681c67e702b507703d6f97ef278e3fc70a5c872c53c8e8dbea8",
+          "size": 227924
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.2/docklet-ext-schema-diff-0.1.2-linux-x64.tar.gz",
-          "sha256": "6adeb63eb4b3ef2c7ac3389bed01303d2ddf7bb166b736368a975225bee95db7",
-          "size": 236005
+          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.3/docklet-ext-schema-diff-0.1.3-linux-x64.tar.gz",
+          "sha256": "691fa0a3d28097e230099ced947aaeb755df3eed129eeb8341b53be5d9bb6e77",
+          "size": 236012
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.3/docklet-ext-schema-diff-0.1.3-windows-arm64.tar.gz",
+          "sha256": "dac1865a683e15b79081cca7785abf9fb67fe1c1221935dba60402193fad00be",
+          "size": 129366
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.2/docklet-ext-schema-diff-0.1.2-windows-x64.tar.gz",
-          "sha256": "e91b9f622d7bc412bc77e21bb6464980a394c3cf5e2240d26301855749c7b841",
-          "size": 137229
+          "url": "https://github.com/docklet-db/docklet-ext-schema-diff/releases/download/v0.1.3/docklet-ext-schema-diff-0.1.3-windows-x64.tar.gz",
+          "sha256": "f1343c4836f172607507abf5c3c0d98772bb078218d61b408ba1b4cecbeb74b8",
+          "size": 137230
         }
       }
     },
@@ -65,28 +75,33 @@
       "id": "explain-visualizer",
       "name": "执行计划诊断 (Explain)",
       "description": "将 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 的执行计划解析为可视化计划树、耗时/成本占比条，并自动标记全表扫描与临时排序风险",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.1/docklet-ext-explain-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "18319ff0fe8f93200db26180f1a00b954837a3dff065db3afb68c123d62df40f",
-          "size": 235117
+          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.2/docklet-ext-explain-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "5bd8f4b6d19335370a003a5cabdc9cb9139120f0122cc9756c8aae47b45cfdff",
+          "size": 235120
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.1/docklet-ext-explain-0.1.1-darwin-x64.tar.gz",
-          "sha256": "1871068ccd3005900387484e6d2378d4359000666bf7142b003ee560283a7177",
-          "size": 245892
+          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.2/docklet-ext-explain-0.1.2-darwin-x64.tar.gz",
+          "sha256": "aaf568949a4992706c101c4c0e1277bacb61f1a45ed2ec96951c6834ce3bf865",
+          "size": 245886
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.1/docklet-ext-explain-0.1.1-linux-x64.tar.gz",
-          "sha256": "681cff3b33ac787b091daf4b47b022b29bdcb7ad350b6cb47c8d4311c10277ee",
-          "size": 253795
+          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.2/docklet-ext-explain-0.1.2-linux-x64.tar.gz",
+          "sha256": "c16b0941daa74ef88a0e46d0a00cb0cff83dbb03f0837978d6f850a57902771a",
+          "size": 253797
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.2/docklet-ext-explain-0.1.2-windows-arm64.tar.gz",
+          "sha256": "9c218d800151dbb4959ccf19d3cad430d94687ac2d3af083290593f2abcebfa4",
+          "size": 147660
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.1/docklet-ext-explain-0.1.1-windows-x64.tar.gz",
-          "sha256": "e83b03dba59e098f80e858e4609dda89fb5f8a20ba41ee6e1a971c5fe2cf38df",
-          "size": 155336
+          "url": "https://github.com/docklet-db/docklet-ext-explain/releases/download/v0.1.2/docklet-ext-explain-0.1.2-windows-x64.tar.gz",
+          "sha256": "927167deab8a676bcbca045b59436d54b1406d6fb487666f8df7d954ad761e60",
+          "size": 155335
         }
       }
     },
@@ -95,28 +110,33 @@
       "id": "schema-doc",
       "name": "数据字典导出 (Data Dictionary)",
       "description": "一键将整个模式导出为结构化 Markdown 文档或美观的离线单文件 HTML 数据字典（含目录、搜索、注释、列明细、索引与外键）",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.0/docklet-ext-doc-0.1.0-darwin-arm64.tar.gz",
-          "sha256": "63085df39829200352814e400584c2ffa3377cf28c599002c392243e1dad0837",
-          "size": 222211
+          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.1/docklet-ext-doc-0.1.1-darwin-arm64.tar.gz",
+          "sha256": "778607d10436f516dbbb6bfeabec57aa1c2060aad17c80b0d2d580c57865a547",
+          "size": 222214
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.0/docklet-ext-doc-0.1.0-darwin-x64.tar.gz",
-          "sha256": "c9f4fc5fe1cc31b112f024ca8b67f78a02f8661b55949cb638a3a7a15e5e5b17",
-          "size": 233014
+          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.1/docklet-ext-doc-0.1.1-darwin-x64.tar.gz",
+          "sha256": "a64e361afee233e4d573c01e498c7fe4f75a8eefa348dbdca64a5b6e1a6ffc23",
+          "size": 233015
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.0/docklet-ext-doc-0.1.0-linux-x64.tar.gz",
-          "sha256": "39df9acf9dbcec68115100ff2f43a01d88aacddae99ae073022a021bcc583a66",
-          "size": 241141
+          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.1/docklet-ext-doc-0.1.1-linux-x64.tar.gz",
+          "sha256": "4ffcea4f8db7d451553aef3369f84cc8187dfb31bc6123e0bab80c308c71541c",
+          "size": 241155
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.1/docklet-ext-doc-0.1.1-windows-arm64.tar.gz",
+          "sha256": "fabbfb6481d57aeb591eb173c9cb28a66d643b0965ef2c82f13c64a93ba15cc0",
+          "size": 135510
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.0/docklet-ext-doc-0.1.0-windows-x64.tar.gz",
-          "sha256": "4ba5aec3ef1a3d397a9df6f59827f4c6b221bfd04477b406d6a9441b843e727b",
-          "size": 142495
+          "url": "https://github.com/docklet-db/docklet-ext-doc/releases/download/v0.1.1/docklet-ext-doc-0.1.1-windows-x64.tar.gz",
+          "sha256": "58da400cd09d9596c52d26cc05b31ae459b76098bad699df08aefde42209ebfb",
+          "size": 142497
         }
       }
     },
@@ -125,28 +145,33 @@
       "id": "mock-data",
       "name": "测试数据生成器 (Mock Data)",
       "description": "根据表结构和字段语义（ID / 邮箱 / 手机 / 姓名 / 金额 / 日期 / JSON 等）按方言安全生成批量 INSERT 测试 SQL",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.2/docklet-ext-mock-data-0.1.2-darwin-arm64.tar.gz",
-          "sha256": "17f84b59ce01363864aee0f71e272f5185d6847e900df3fae74a9b130fdddb54",
-          "size": 208498
+          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.3/docklet-ext-mock-data-0.1.3-darwin-arm64.tar.gz",
+          "sha256": "61d35113790cf2c141b097ee2058c25d437d3963e871f9ef031c97f3ab0b1054",
+          "size": 208503
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.2/docklet-ext-mock-data-0.1.2-darwin-x64.tar.gz",
-          "sha256": "69ee8bdfb78198c202e6d9346798f36db53a828d3fa3e021d278a7a5b299f5bf",
-          "size": 218389
+          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.3/docklet-ext-mock-data-0.1.3-darwin-x64.tar.gz",
+          "sha256": "63eae973dc1deb2512f2646f39874f278a8442e97398d1622170fe2b677095c3",
+          "size": 218392
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.2/docklet-ext-mock-data-0.1.2-linux-x64.tar.gz",
-          "sha256": "e750be2277e3acc51f1b52b17818b9d3b0c60ff32fafc53a5310b9bc6f321c64",
-          "size": 222996
+          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.3/docklet-ext-mock-data-0.1.3-linux-x64.tar.gz",
+          "sha256": "7d52db4cd52b9d2293bcca6170fbbcf914bad80cbfef4b767ecdb16296086242",
+          "size": 222997
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.3/docklet-ext-mock-data-0.1.3-windows-arm64.tar.gz",
+          "sha256": "cabae982e4f551339e33babe1e75956b9772b6fa222683a184b2c019f6f4167d",
+          "size": 121630
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.2/docklet-ext-mock-data-0.1.2-windows-x64.tar.gz",
-          "sha256": "eed24713336cadb9cd5429e78aeccf84c8c87045fdc5601b358cf12a1d7e6d8c",
-          "size": 127997
+          "url": "https://github.com/docklet-db/docklet-ext-mock-data/releases/download/v0.1.3/docklet-ext-mock-data-0.1.3-windows-x64.tar.gz",
+          "sha256": "20f208f2e831b76e7668c6e6fdd430bf653c47324878541781c274683768c23e",
+          "size": 128000
         }
       }
     },
@@ -155,28 +180,33 @@
       "id": "codegen",
       "name": "实体类代码生成 (Codegen)",
       "description": "根据表结构、列类型与中文注释一键生成 Java (MyBatis-Plus / JPA)、TypeScript (Interface / Zod)、Go、Rust、Python (Pydantic) 实体类代码",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.1/docklet-ext-codegen-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "d6f0f6b2109abdf0c7edbab325122dda020a7c1baf316e8a1fd7656270b49ab7",
-          "size": 186622
+          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.2/docklet-ext-codegen-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "abe52364cf1b16edf601fbc843b9859e991b9075db647507618bda4605e69b22",
+          "size": 214964
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.1/docklet-ext-codegen-0.1.1-darwin-x64.tar.gz",
-          "sha256": "4e70a7234cacddc697457a21c5040d042d0b10c1d7b678c26cf33e25e8aadd9a",
-          "size": 200544
+          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.2/docklet-ext-codegen-0.1.2-darwin-x64.tar.gz",
+          "sha256": "2412000bb2474b5c4a615a54df6646f60e8a36e497312f6dd64e8dcd29328136",
+          "size": 226233
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.1/docklet-ext-codegen-0.1.1-linux-x64.tar.gz",
-          "sha256": "28a0b2cd281517e77543d25e9f324b6324bdd0a64ed645f832e85496b6ec01b0",
-          "size": 205226
+          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.2/docklet-ext-codegen-0.1.2-linux-x64.tar.gz",
+          "sha256": "339d5f82343b8d5d55974abafc84bad287b9b480579b809eb31657a155a3410b",
+          "size": 231215
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.2/docklet-ext-codegen-0.1.2-windows-arm64.tar.gz",
+          "sha256": "b5c59af6284bf2adaf99f5fa82b2501b776f78309497ee64a77d48c23845bc54",
+          "size": 128899
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.1/docklet-ext-codegen-0.1.1-windows-x64.tar.gz",
-          "sha256": "a877e6ea90897f4f41c056cdf418f09408e9f8b45612ec3aefa89ae44c06f57a",
-          "size": 116998
+          "url": "https://github.com/docklet-db/docklet-ext-codegen/releases/download/v0.1.2/docklet-ext-codegen-0.1.2-windows-x64.tar.gz",
+          "sha256": "aff551faccaf09fd0916a56f86f25765dcf3576dba89d53ccb6ec97139dfa912",
+          "size": 136184
         }
       }
     },
@@ -185,28 +215,33 @@
       "id": "sql-lint",
       "name": "SQL 安全与性能审查 (SQL Lint)",
       "description": "离线静态审查 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 的 SQL 安全性、索引性能隐患与建表规范，并生成审计报告",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.1/docklet-ext-sql-lint-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "99d8df0450a045a566dacd7baebef54ebc4c6a350cf8e8be0d40926128de1d0b",
+          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.2/docklet-ext-sql-lint-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "968f3ef7ea262c978910287afe97e3e01e07999267bcbe35e6fb11290be7a0fd",
           "size": 213762
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.1/docklet-ext-sql-lint-0.1.1-darwin-x64.tar.gz",
-          "sha256": "ca1df52ab12daf3ec979fc8af6cdf8e7f71a51b6f62dcf94a733d1c2a8cbd8fb",
-          "size": 224312
+          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.2/docklet-ext-sql-lint-0.1.2-darwin-x64.tar.gz",
+          "sha256": "803258b4d02508f32ed0fde684088e9625a9ccbaf73f76bbb3e227b53852f2ae",
+          "size": 224314
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.1/docklet-ext-sql-lint-0.1.1-linux-x64.tar.gz",
-          "sha256": "d333f362d0f7cac3f722a2f2b8c0c8eaf7ee6ec31d928fa5b07871498d777a61",
-          "size": 228866
+          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.2/docklet-ext-sql-lint-0.1.2-linux-x64.tar.gz",
+          "sha256": "67754c43b5c8ba114d3bd066ff09d758b216d79f969046d5495765e92f63949d",
+          "size": 228864
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.2/docklet-ext-sql-lint-0.1.2-windows-arm64.tar.gz",
+          "sha256": "62f8b2bcdc82617c5662d898afda359017f869a0dff1fc8289266064e2e1c77b",
+          "size": 127923
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.1/docklet-ext-sql-lint-0.1.1-windows-x64.tar.gz",
-          "sha256": "0f23c159228e9cb454f6bc8b71b93c9454d07569324c6e55cfc221032f19c355",
-          "size": 134246
+          "url": "https://github.com/docklet-db/docklet-ext-sql-lint/releases/download/v0.1.2/docklet-ext-sql-lint-0.1.2-windows-x64.tar.gz",
+          "sha256": "a620d5cdd0044b281244a06d816cc5624356829e287e9d8c9a675c0e3f78ebb0",
+          "size": 134251
         }
       }
     },
@@ -215,28 +250,33 @@
       "id": "query-chart",
       "name": "查询结果图表可视化 (Chart)",
       "description": "一键将 SQL 查询结果自动转换为柱状图、横向条形图、折线图或环形占比图，支持交互预览与高清 PNG / 矢量 SVG / 离线 HTML 报表导出",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.1/docklet-ext-chart-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "25f9481a672dd41330b7c9b731fc3e039454014f9396e6addb95245d30b876a5",
-          "size": 232720
+          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.2/docklet-ext-chart-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "cbec32fa84b9872aac8490e382752ba21850991ad949dd0a210b7fbe6c6f2c28",
+          "size": 232724
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.1/docklet-ext-chart-0.1.1-darwin-x64.tar.gz",
-          "sha256": "dada1c6d37fbbdbdae8cdde12e7957481327817c77257a4c09de5c83800f8cf4",
+          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.2/docklet-ext-chart-0.1.2-darwin-x64.tar.gz",
+          "sha256": "9ee6eec1a95b056e477f808fed25b5cf3d43818ebd5afa9632ea08d87d329d0e",
           "size": 243453
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.1/docklet-ext-chart-0.1.1-linux-x64.tar.gz",
-          "sha256": "abaa1457a917facd633e156fc84464f25972efa51be3bf23fb5bacb0d1542248",
-          "size": 248949
+          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.2/docklet-ext-chart-0.1.2-linux-x64.tar.gz",
+          "sha256": "dd5fa4a56e1c7d5120b8e8aeda112ed7b5bc32cf3c46c97a876d05ec783828ea",
+          "size": 248952
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.2/docklet-ext-chart-0.1.2-windows-arm64.tar.gz",
+          "sha256": "67e59a40fe17495c887d94fe75e629d9c669b8d58135bc477a8dfbbe7f21d02d",
+          "size": 145932
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.1/docklet-ext-chart-0.1.1-windows-x64.tar.gz",
-          "sha256": "41f73e425de2071bcfeb7b9fc6ea53c3f37433a9cb66231f57ce0dce5669f377",
-          "size": 153361
+          "url": "https://github.com/docklet-db/docklet-ext-chart/releases/download/v0.1.2/docklet-ext-chart-0.1.2-windows-x64.tar.gz",
+          "sha256": "aaf7ac7c8c7bd790e991b01bb605b1cdb11c86cf4d9321aa6c3a314c7ef70281",
+          "size": 153352
         }
       }
     },
@@ -245,27 +285,32 @@
       "id": "data-diff",
       "name": "表数据对比与同步 (Data Diff)",
       "description": "跨库或跨模式按主键逐行比对两张表的实际数据差异，并生成 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 同步 INSERT / UPDATE / DELETE SQL",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "apiVersion": "0.1.0",
       "packages": {
         "darwin-arm64": {
-          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.1/docklet-ext-data-diff-0.1.1-darwin-arm64.tar.gz",
-          "sha256": "a0cc8f7a1496800df0242e031b394ebe67484519a64f62bd687a1a6d1112950f",
-          "size": 243189
+          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.2/docklet-ext-data-diff-0.1.2-darwin-arm64.tar.gz",
+          "sha256": "14c20fef8e651d83cdabecdb1a16e84934f909ef8a0a140f231ad9c23367bdde",
+          "size": 243190
         },
         "darwin-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.1/docklet-ext-data-diff-0.1.1-darwin-x64.tar.gz",
-          "sha256": "dec4dda46a57871aa17eaaee95b9a9f507ca52a15dc379edb90f6c07611fc8d3",
-          "size": 253693
+          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.2/docklet-ext-data-diff-0.1.2-darwin-x64.tar.gz",
+          "sha256": "ca9b1f633bab17eea14d582ddfc96e9c8f270caec09727ccf9cb35ef05df613b",
+          "size": 253699
         },
         "linux-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.1/docklet-ext-data-diff-0.1.1-linux-x64.tar.gz",
-          "sha256": "d23327ad2393e3bd782a1edae82df0a161137f49e98c1fa2077c697bd79ff87f",
-          "size": 262943
+          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.2/docklet-ext-data-diff-0.1.2-linux-x64.tar.gz",
+          "sha256": "69c098c38fed068fcd818f2cc945f944a3821192a023a09a6278b99bc13e41b5",
+          "size": 262981
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.2/docklet-ext-data-diff-0.1.2-windows-arm64.tar.gz",
+          "sha256": "23597e303d44f5a5e8f80905ecfce20f4fef22d8f548eff901f8e6f7bfd40f99",
+          "size": 155506
         },
         "windows-x64": {
-          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.1/docklet-ext-data-diff-0.1.1-windows-x64.tar.gz",
-          "sha256": "902a341e1383e51b9dc79af2abf9ee41ccf4285ccc00a14ae029d8eb5c214e7c",
+          "url": "https://github.com/docklet-db/docklet-ext-data-diff/releases/download/v0.1.2/docklet-ext-data-diff-0.1.2-windows-x64.tar.gz",
+          "sha256": "baa4497410b27e74ba71d3743cbcb64e410013957ca973c1892a67e1f316a05b",
           "size": 163057
         }
       }

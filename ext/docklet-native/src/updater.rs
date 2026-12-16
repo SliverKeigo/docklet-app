@@ -162,14 +162,20 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     vault::semver_newer(latest, current)
 }
 
-fn preferred_suffixes() -> &'static [&'static str] {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
+fn preferred_suffixes_for(os: &str, arch: &str) -> &'static [&'static str] {
+    match (os, arch) {
         ("macos", "aarch64") => &["macos-arm64.zip", "macos-arm64.dmg"],
         ("macos", "x86_64") => &["macos-x86_64.zip", "macos-x86_64.dmg"],
         ("windows", "x86_64") => &["windows-x64-setup.exe", "windows-x64.msi", "windows-x64.zip"],
         ("windows", "aarch64") => &["windows-arm64-setup.exe", "windows-x64-setup.exe", "windows-arm64.zip", "windows-x64.zip"],
+        ("linux", "x86_64") => &["linux-x64.deb", "linux-x64.tar.gz"],
+        ("linux", "aarch64") => &["linux-arm64.deb", "linux-arm64.tar.gz"],
         _ => &[],
     }
+}
+
+fn preferred_suffixes() -> &'static [&'static str] {
+    preferred_suffixes_for(std::env::consts::OS, std::env::consts::ARCH)
 }
 
 fn pick_asset<'a>(assets: &'a [GhAsset], suffixes: &[&str]) -> Option<&'a GhAsset> {
@@ -928,5 +934,23 @@ mod tests {
         assert_eq!(verify_recorded_hash(&canonical).unwrap(), false);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preferred_suffixes_select_linux_packages() {
+        let assets = vec![
+            GhAsset { name: "Docklet-0.3.10-macos-arm64.zip".into(), browser_download_url: "https://example/mac".into(), size: 10 },
+            GhAsset { name: "Docklet-0.3.10-linux-x64.tar.gz".into(), browser_download_url: "https://example/tgz".into(), size: 20 },
+            GhAsset { name: "Docklet-0.3.10-linux-x64.deb".into(), browser_download_url: "https://example/deb".into(), size: 30 },
+        ];
+        assert_eq!(
+            pick_asset(&assets, preferred_suffixes_for("linux", "x86_64")).map(|a| a.name.as_str()),
+            Some("Docklet-0.3.10-linux-x64.deb")
+        );
+        let tar_only = vec![assets[0].clone(), assets[1].clone()];
+        assert_eq!(
+            pick_asset(&tar_only, preferred_suffixes_for("linux", "x86_64")).map(|a| a.name.as_str()),
+            Some("Docklet-0.3.10-linux-x64.tar.gz")
+        );
     }
 }
