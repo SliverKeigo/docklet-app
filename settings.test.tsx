@@ -1,6 +1,7 @@
 // 设置 → 驱动: the installed drivers, stubbed (`testDrivers.ts`): no test
 // reads the real data directory.
 import { expect, open as openApp, test } from "nsh/test";
+import { formatUpdatesTooltip } from "./src/components/SettingsDialog";
 import { installedFromCatalog, oracleDriver, withDrivers } from "./testDrivers";
 import type { DriverInfo } from "./src/types/database";
 
@@ -377,4 +378,47 @@ test("drivers section offers a manual Update All button when 2+ drivers have new
   expect(app.texts()).not.toContain("全部更新 (2)");
   expect(app.texts()).toContain("0.1.8");
   expect(app.texts()).toContain("0.1.2");
+});
+
+test("Settings update badges reflect outdated installed drivers/extensions and clear after updating", async () => {
+  expect(formatUpdatesTooltip({ drivers: 0, extensions: 0, app: false, appVersion: null, total: 0 })).toBe("设置");
+  expect(formatUpdatesTooltip({ drivers: 2, extensions: 1, app: true, appVersion: "0.4.0", total: 4 })).toBe(
+    "设置 · 有可手动更新项：应用新版本 v0.4.0、2 个驱动、1 个扩展",
+  );
+
+  let installedDrivers: DriverInfo[] = [oracleDriver({ version: "0.1.7" })];
+  const driverCat = [
+    { id: "oracle", kind: "oracle", name: "Oracle", description: "Oracle 驱动", version: "0.1.9", apiVersion: "0.1.6", repository: "docklet-db/docklet-ext-oracle", available: true },
+  ];
+  let installedExts = [
+    { id: "er-diagram", name: "ER 关系图", description: "ER 图", version: "0.1.0", apiVersion: "0.1.0", executable: "docklet-ext-er", dir: "/ext/er", enabled: true, status: "ready", commands: [] },
+  ];
+  const extCat = [
+    { id: "er-diagram", name: "ER 关系图", description: "ER 图", version: "0.1.1", apiVersion: "0.1.0", repository: "docklet-db/docklet-ext-er", available: true },
+  ];
+  const modules = {
+    ...withDrivers(vault, installedDrivers),
+    "Drivers.list": () => JSON.stringify(installedDrivers),
+    "Drivers.catalog": () => JSON.stringify(driverCat),
+    "Drivers.installFromCatalog": () => {
+      installedDrivers = [oracleDriver({ version: "0.1.9" })];
+      return JSON.stringify(installedDrivers);
+    },
+    "Extensions.list": () => JSON.stringify(installedExts),
+    "Extensions.catalog": () => JSON.stringify(extCat),
+    "Extensions.installFromCatalog": () => {
+      installedExts = [{ ...installedExts[0], version: "0.1.1" }];
+      return JSON.stringify(installedExts);
+    },
+  };
+
+  const app = await openApp("./App.tsx", { platform: "macos", width: 1200, height: 760, modules: { "docklet-native": modules as never } });
+  await app.press("设置");
+  // Both 驱动 and 扩展 nav rows display "1" badges while outdated.
+  expect(app.texts().filter((t) => t === "1").length).toBeGreaterThanOrEqual(2);
+  await app.press("更新到 0.1.9 Oracle 驱动");
+  await app.press("扩展");
+  await app.press("更新 ER 关系图 扩展");
+  // After updating both, neither nav item displays a pending update badge.
+  expect(app.texts()).not.toContain("可更新 (1)");
 });

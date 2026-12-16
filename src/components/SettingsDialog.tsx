@@ -1,7 +1,7 @@
 // 设置 (⌘,): the database drivers, each a process installed apart from the
 // app, and the general options. Laid out as macOS settings: a grouped list
 // per section, a row per thing, the rarely needed parts one press away.
-import { appInfo, effect, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
+import { appInfo, computed, effect, keymap, openUrl, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { AlertDialog, Button as BaseButton } from "nsh/base";
 import { Application } from "nsh/desktop";
@@ -68,12 +68,90 @@ const updateProgress = signal<AppUpdateProgress>({ active: false, received: 0, t
 const updateDownloaded = signal<DownloadedAppUpdate | null>(null);
 const updateInstalling = signal(false);
 const updateDlError = signal<string | null>(null);
-/** Module-level extension batch/install state to prevent concurrent double-install across section switches. */
+/** Module-level extension catalog & batch/install state shared with the toolbar update badge. */
+const extCatalog = signal<ExtCatalogEntry[] | null>(null);
 const extBusy = signal<string | null>(null);
 const extUpdatingAll = signal<string | null>(null);
 const extErr = signal<string | null>(null);
 /** The driver whose details are open: one at a time. */
 const expanded = signal<string | null>(null);
+
+export interface AvailableUpdates {
+  drivers: number;
+  extensions: number;
+  app: boolean;
+  appVersion: string | null;
+  total: number;
+}
+
+/** Reactive summary of available updates across installed drivers, installed extensions, and the app itself. */
+export const availableUpdates = computed<AvailableUpdates>(() => {
+  const instDrivers = installed() ?? [];
+  const driverCat = catalog() ?? [];
+  let drivers = 0;
+  for (const e of driverCat) {
+    if (!e.available) continue;
+    const have = instDrivers.find((d) => d.id === e.id);
+    if (have && newer(e.version, have.version)) drivers++;
+  }
+  const instExts = installedExtensions();
+  const extCat = extCatalog() ?? [];
+  let extensions = 0;
+  for (const e of extCat) {
+    if (!e.available) continue;
+    const have = instExts.find((x) => x.id === e.id);
+    if (have && newer(e.version, have.version)) extensions++;
+  }
+  const res = updateResult();
+  const app = Boolean(res?.hasUpdate);
+  const appVersion = app ? res!.latestVersion : null;
+  return { drivers, extensions, app, appVersion, total: drivers + extensions + (app ? 1 : 0) };
+});
+
+/** Self-explanatory tooltip text summarizing available updates for the toolbar Settings button. */
+export function formatUpdatesTooltip(u: AvailableUpdates): string {
+  if (u.total === 0) return "设置";
+  const parts: string[] = [];
+  if (u.app && u.appVersion) parts.push(`应用新版本 v${u.appVersion}`);
+  if (u.drivers > 0) parts.push(`${u.drivers} 个驱动`);
+  if (u.extensions > 0) parts.push(`${u.extensions} 个扩展`);
+  return `设置 · 有可手动更新项：${parts.join("、")}`;
+}
+
+/** Silently reads local/cached catalogs at launch (zero network, never auto-installs) to surface outdated installed components. */
+export async function loadLocalUpdateState() {
+  try {
+    const [drvList, drvCat, extCat] = await Promise.all([
+      nativeDrivers.list().catch(() => null),
+      nativeDrivers.catalog(false).catch(() => null),
+      nativeExtensions.catalog(false).catch(() => null),
+    ]);
+    if (drvList) installed.set(drvList);
+    if (drvCat) catalog.set(drvCat);
+    if (extCat) extCatalog.set(extCat);
+  } catch {
+    // Non-fatal: startup must never block on update checks.
+  }
+}
+
+const FALLBACK_APP_VERSION = "0.3.10";
+
+/** Non-blocking background check against GitHub Releases (never downloads or installs, ignores offline errors). */
+export async function checkRemoteUpdatesSilent() {
+  const currentVersion = appInfo().version ?? FALLBACK_APP_VERSION;
+  try {
+    const [drvCat, extCat, appRes] = await Promise.all([
+      nativeDrivers.catalog(true).catch(() => null),
+      nativeExtensions.catalog(true).catch(() => null),
+      updater.check(currentVersion).catch(() => null),
+    ]);
+    if (drvCat) catalog.set(drvCat);
+    if (extCat) extCatalog.set(extCat);
+    if (appRes) updateResult.set(appRes);
+  } catch {
+    // Offline or proxy unreachable: stay completely silent.
+  }
+}
 
 async function loadCatalog(refresh = false) {
   try {
@@ -623,7 +701,7 @@ function AppearanceSection() {
 const formatBytes = sizeText;
 
 function UpdateSection() {
-  const currentVersion = appInfo().version ?? "0.3.9";
+  const currentVersion = appInfo().version ?? FALLBACK_APP_VERSION;
   const checking = updateChecking;
   const result = updateResult;
   const checkError = updateCheckError;
@@ -938,7 +1016,7 @@ function classifyExtension(id: string, installed: ExtensionInfo | null): ExtCate
 }
 
 function ExtensionsSection() {
-  const catalogList = signal<ExtCatalogEntry[] | null>(null);
+  const catalogList = extCatalog;
   const busy = extBusy;
   const updatingAll = extUpdatingAll;
   const localPath = signal("");
@@ -1679,7 +1757,7 @@ function GeneralSection() {
   );
 }
 
-function NavItem(props: { icon: IconName; label: string; selected: boolean; onPress: () => void }) {
+function NavItem(props: { icon: IconName; label: string; badge?: string | null; selected: boolean; onPress: () => void }) {
   return (
     <BaseButton
       accessibilityLabel={props.label}
@@ -1687,7 +1765,12 @@ function NavItem(props: { icon: IconName; label: string; selected: boolean; onPr
       onPress={props.onPress}
     >
       <Icon name={props.icon} size={14} tone={props.selected ? "foreground" : "muted-foreground"} />
-      <Text class={`text-ui ${props.selected ? "text-foreground font-medium" : "text-muted-foreground"}`}>{props.label}</Text>
+      <Text class={`flex-1 text-ui ${props.selected ? "text-foreground font-medium" : "text-muted-foreground"}`}>{props.label}</Text>
+      {props.badge ? (
+        <View class="px-1.5 h-4 min-w-4 items-center justify-center rounded-full bg-destructive">
+          <Text class="text-[10px] font-medium text-destructive-foreground">{props.badge}</Text>
+        </View>
+      ) : null}
     </BaseButton>
   );
 }
@@ -1695,15 +1778,22 @@ function NavItem(props: { icon: IconName; label: string; selected: boolean; onPr
 export function SettingsDialog() {
   const section = signal<Section>("drivers");
   void reload();
-  void loadCatalog();
+  if (catalog() === null) void loadCatalog();
   const close = () => settingsOpen.set(false);
   keymap.bind({ escape: close }, { when: "always" });
+  const navBadge = (id: Section): string | null => {
+    const u = availableUpdates();
+    if (id === "drivers" && u.drivers > 0) return String(u.drivers);
+    if (id === "extensions" && u.extensions > 0) return String(u.extensions);
+    if (id === "update" && u.app) return "新";
+    return null;
+  };
   return (
     <Panel label="设置" title="设置" width="xl" height="h-[540px]" closeButton onClose={close}>
       <View class="flex-1 flex-row border-t border-border">
         <View class="w-36 gap-0.5 p-2 border-r border-border bg-sidebar">
           {([["drivers", "database", "驱动"], ["extensions", "folder", "扩展"], ["appearance", "sun", "外观"], ["general", "settings", "通用"], ["update", "download", "更新"]] as [Section, IconName, string][]).map(([id, icon, label]) => (
-            <NavItem icon={icon} label={label} selected={section() === id} onPress={() => section.set(id)} />
+            <NavItem icon={icon} label={label} badge={navBadge(id)} selected={section() === id} onPress={() => section.set(id)} />
           ))}
         </View>
         <Scroll class="flex-1">

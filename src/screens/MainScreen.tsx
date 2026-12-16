@@ -1,4 +1,4 @@
-import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import { Application } from "nsh/desktop";
 import { Button as BaseButton, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { ConnectionDialog } from "../components/ConnectionDialog";
@@ -30,7 +30,7 @@ import { loadTableColumnLayouts } from "../state/columnLayout";
 import { activeTab, activeTabId, connectionDialog, createTableDialog, driverRevision, globalSearchDialog, hasOpenModal, historyOpen, exportDialog, importDialog, loadSavedConnections, passwordPrompt, quickOpen, resultCollapsed, schemaPicker, settingsOpen, sidebarCollapsed, snippetsOpen, sqlParamsPrompt, tabs } from "../state/store";
 import { Icon, type IconName } from "../ui/Icon";
 import { Toast } from "../ui/Toast";
-import { SettingsDialog } from "../components/SettingsDialog";
+import { checkRemoteUpdatesSilent, loadLocalUpdateState, SettingsDialog } from "../components/SettingsDialog";
 import { QuickOpen } from "../components/QuickOpen";
 import { PasswordDialog } from "../components/PasswordDialog";
 import { SchemaPickerDialog } from "../components/SchemaPickerDialog";
@@ -102,7 +102,9 @@ export function MainScreen() {
   void loadSavedConnections();
   void loadAppearance();
   void loadTableColumnLayouts();
-  void loadInstalledExtensions();
+  void loadInstalledExtensions().then(() => loadLocalUpdateState());
+  const updateTimer = setTimeout(() => void checkRemoteUpdatesSilent(), 2000);
+  cleanup(() => clearTimeout(updateTimer));
   // Quitting with unsaved table edits, running queries, dirty SQL files, or open transactions asks first.
   Application.on("quitRequest", async () => {
     if (await confirmSafeQuit("退出")) Application.quit();

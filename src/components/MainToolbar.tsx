@@ -8,6 +8,7 @@ import { openSqlFile, saveSqlFile } from "../state/sqlFiles";
 import { transactionOf } from "../state/live";
 import { activeTab, connectionKindOf, editorSelection, fileChanged, globalSearchDialog, hasActiveQuerySql, historyOpen, quickOpen, settingsOpen, sidebarCollapsed, snippetsOpen } from "../state/store";
 import { formatActiveSql } from "./SqlEditor";
+import { availableUpdates, formatUpdatesTooltip } from "./SettingsDialog";
 import { Button, Hint, IconButton, Kbd } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { ToolbarSeparator } from "../ui/surface";
@@ -177,7 +178,17 @@ export function MainToolbar() {
           class="shrink-0"
           onPress={() => updateAppearance({ colorMode: colorScheme() === "dark" ? "light" : "dark" })}
         />
-        <IconButton icon="settings" label="设置" class="shrink-0" keys={SHORTCUTS.settings} onPress={() => settingsOpen.set(true)} />
+        <BaseButton
+          accessibilityLabel="设置"
+          tooltip={<Hint text={formatUpdatesTooltip(availableUpdates())} keys={SHORTCUTS.settings} />}
+          class="relative w-7 h-7 shrink-0 items-center justify-center rounded-(--radius) hover:bg-accent transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
+          onPress={() => settingsOpen.set(true)}
+        >
+          <Icon name="settings" size={14} tone="muted-foreground" />
+          {availableUpdates().total > 0 ? (
+            <View class="absolute top-1 right-1 w-2 h-2 rounded-full bg-destructive" />
+          ) : null}
+        </BaseButton>
       </View>
     </TitleBar>
   );

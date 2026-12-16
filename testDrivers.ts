@@ -117,6 +117,19 @@ export function withDrivers(modules: object, installed: DriverInfo[] = [oracleDr
     "Extensions.catalog": () => "[]",
     "Extensions.installFromCatalog": () => "[]",
     "Extensions.invoke": () => JSON.stringify({ ok: false, error: "未安装此扩展", title: "", views: [] }),
+    "Updater.check": (current: string) =>
+      JSON.stringify({
+        currentVersion: current,
+        latestVersion: current,
+        hasUpdate: false,
+        releaseUrl: "https://github.com/docklet-db/docklet-app/releases",
+        notes: "",
+        publishedAt: "",
+        assetName: null,
+        downloadUrl: null,
+        assetSize: null,
+        sha256: null,
+      }),
     ...(modules as Record<string, unknown>),
   };
 }
