@@ -51,7 +51,7 @@ import { gridSelection } from "./gridSelection";
 import { FindBar, gridFind } from "./FindBar";
 import { ValueViewer, type ViewedCell } from "./ValueViewer";
 import { RowForm } from "./RowForm";
-import { RowInspector, SelectionStatsBar } from "./RowInspector";
+import { type ForeignKeyLink, foreignKeyLinksForCell, RowInspector, SelectionStatsBar } from "./RowInspector";
 import type { IconName } from "../ui/Icon";
 import { columnWidth, formatValue, isNumericColumn } from "./ResultGrid";
 import type { ColumnInfo, QueryColumn, Value } from "../types/database";
@@ -515,8 +515,14 @@ export function TableDataView(props: { tabId: string }) {
   function toggleInspector() {
     const next = !inspectorOpen();
     inspectorOpen.set(next);
-    if (next && inspectedRowIndex() == null && page().rows.length > 0) {
-      cells.select({ row: 0, column: ROW_NUMBER });
+    if (next) {
+      const connId = tab().connectionId;
+      if (connId && !cachedDetails(connId, object().schema, object().name)) {
+        void ensureDetails(connId, object().schema, object().name);
+      }
+      if (inspectedRowIndex() == null && page().rows.length > 0) {
+        cells.select({ row: 0, column: ROW_NUMBER });
+      }
     }
   }
   function navigateInspectorRow(nextRow: number) {
@@ -736,39 +742,18 @@ export function TableDataView(props: { tabId: string }) {
       const info = columnInfo(column.name);
       const canEditCell = !!(editable() && value && event.row != null && info && !info.primaryKey && !isBinary(info.dataType) && keyOf(event.row));
       // Foreign-key one-click jump (outgoing FK -> parent table, incoming FK -> child tables).
-      const fkItems: MenuItem[] = [];
       const connId = tab().connectionId;
       const detailsLoaded = connId ? cachedDetails(connId, object().schema, object().name) : null;
-      if (connId && value && value.type !== "null" && detailsLoaded?.state === "ready") {
-        const valStr = cellText(value);
-        const colUpper = column.name.toUpperCase();
-        for (const constraint of detailsLoaded.value.constraints) {
-          if (constraint.kind !== "foreignKey" || !constraint.references) continue;
-          const pos = constraint.columns.findIndex((c) => c.toUpperCase() === colUpper);
-          const targetCol = pos >= 0 ? constraint.references.columns[pos] : undefined;
-          if (!targetCol) continue;
-          const ref = constraint.references;
-          fkItems.push({
-            label: `跳转到关联表 ${ref.table} (${targetCol} = ${valStr.length > 24 ? `${valStr.slice(0, 24)}…` : valStr})`,
-            onSelect: () =>
-              openTableFiltered(connId, { schema: ref.schema, name: ref.table, view: false }, [
-                { column: targetCol, op: "=", value: valStr },
-              ]),
-          });
-        }
-        for (const rb of detailsLoaded.value.referencedBy) {
-          const pos = rb.referencedColumns.findIndex((c) => c.toUpperCase() === colUpper);
-          const childCol = pos >= 0 ? rb.columns[pos] : undefined;
-          if (!childCol) continue;
-          fkItems.push({
-            label: `查看被引用记录：${rb.table}.${childCol}`,
-            onSelect: () =>
-              openTableFiltered(connId, { schema: rb.schema, name: rb.table, view: false }, [
-                { column: childCol, op: "=", value: valStr },
-              ]),
-          });
-        }
-      }
+      const fkItems: MenuItem[] =
+        connId && value && value.type !== "null" && detailsLoaded?.state === "ready"
+          ? foreignKeyLinksForCell(column.name, cellText(value), detailsLoaded.value).map((link) => ({
+              label: link.label,
+              onSelect: () =>
+                openTableFiltered(connId, { schema: link.schema, name: link.table, view: false }, [
+                  { column: link.column, op: "=", value: link.value },
+                ]),
+            }))
+          : [];
       items.push(
         { type: "separator" },
         ...(value
@@ -1172,6 +1157,18 @@ export function TableDataView(props: { tabId: string }) {
                 const col = page().columns[colIndex];
                 const val = rowIdx != null ? page().rows[rowIdx]?.[colIndex] : undefined;
                 if (col && val) addCondition(cellFilter(col.name, val, true));
+              }}
+              tableDetails={() => {
+                const id = tab().connectionId;
+                const d = id ? cachedDetails(id, object().schema, object().name) : null;
+                return d?.state === "ready" ? d.value : null;
+              }}
+              onJumpForeignKey={(link: ForeignKeyLink) => {
+                const id = tab().connectionId;
+                if (!id) return;
+                openTableFiltered(id, { schema: link.schema, name: link.table, view: false }, [
+                  { column: link.column, op: "=", value: link.value },
+                ]);
               }}
               onNavigateRow={navigateInspectorRow}
               onClose={() => inspectorOpen.set(false)}

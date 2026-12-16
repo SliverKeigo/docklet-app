@@ -23,13 +23,14 @@ import {
   type ColumnLayoutState,
 } from "../state/columnLayout";
 import { ColumnManager, type ManagedColumn } from "./ColumnManager";
-import { activeQuerySql, activeTab, connectionKindOf, hasOpenModal, openExtension, pinQueryResult, queryTab, resultCollapsed, resultPageSize, resultPane, status, unpinQueryResult } from "../state/store";
+import { activeQuerySql, activeTab, catalogOf, connectionKindOf, hasOpenModal, openExtension, openTableFiltered, pinQueryResult, queryTab, resultCollapsed, resultPageSize, resultPane, status, unpinQueryResult } from "../state/store";
 import { extensionCommandsFor } from "../state/extensions";
 import { EXPORT_FORMATS, exportQueryResult } from "../state/exporting";
 import { filterResultIndices, sortResultIndices } from "../state/resultFilter";
 import { diffQueryResults, formatDiffMarkdown, guessDiffKeyColumn, type DiffRowKind } from "../state/resultDiff";
 import type { PinnedQueryResult, ScriptStep } from "../types/app";
-import { errorText } from "../state/live";
+import { cachedDetails, ensureDetails, errorText } from "../state/live";
+import { cellText } from "../state/gridText";
 import { native } from "../state/native";
 import type { DatabaseKind, QueryResult, Value } from "../types/database";
 import { gridSelection } from "./gridSelection";
@@ -40,7 +41,7 @@ import { TabBar } from "../ui/TabBar";
 import { SHORTCUTS } from "./MainToolbar";
 import { Button, IconButton } from "../ui/Button";
 import { ValueViewer, type ViewedCell } from "./ValueViewer";
-import { RowInspector, SelectionStatsBar } from "./RowInspector";
+import { type ForeignKeyLink, foreignKeyLinksForCell, parseSourceTableRef, RowInspector, SelectionStatsBar } from "./RowInspector";
 import { revealSqlLine, sqlEditorFocused } from "./SqlEditor";
 
 export function formatValue(value: Value, nullLabel = nullDisplayText()): string {
@@ -90,10 +91,37 @@ const ROW_NUMBER = 1;
 /** Rows fetched around the ones in view, above and below, so a scroll rarely waits. */
 const WINDOW_MARGIN = 300;
 
-function ResultTable(props: { result: QueryResult; sql: string; dialect: DatabaseKind; paged?: boolean; footer?: JSX.Element }) {
+function ResultTable(props: { result: QueryResult; sql: string; dialect: DatabaseKind; connectionId?: string | null; paged?: boolean; footer?: JSX.Element }) {
   const initialResult = props.result;
   const currentResult = () => props.result ?? initialResult;
   const total = initialResult.totalRows ?? initialResult.rows.length;
+  // Resolve the query's primary FROM table against cached schema objects so FK jump works
+  // seamlessly in both query result context menus and the Row Inspector drawer.
+  const sourceRef = computed<{ schema: string; table: string } | null>(() => {
+    const connId = props.connectionId;
+    if (!connId) return null;
+    const cat = catalogOf(connId);
+    const parsed = parseSourceTableRef(sourceTable(props.sql), cat.defaultSchema);
+    if (!parsed) return null;
+    const match = cat.tables.find(
+      (t) => t.schema.toUpperCase() === parsed.schema.toUpperCase() && t.name.toUpperCase() === parsed.table.toUpperCase(),
+    );
+    return match ? { schema: match.schema, table: match.name } : parsed;
+  });
+  const sourceDetails = computed(() => {
+    const connId = props.connectionId;
+    const ref = sourceRef();
+    if (!connId || !ref) return null;
+    const loaded = cachedDetails(connId, ref.schema, ref.table);
+    return loaded?.state === "ready" ? loaded.value : null;
+  });
+  function jumpForeignKey(link: ForeignKeyLink) {
+    const connId = props.connectionId;
+    if (!connId) return;
+    openTableFiltered(connId, { schema: link.schema, name: link.table, view: false }, [
+      { column: link.column, op: "=", value: link.value },
+    ]);
+  }
   // Local instant filter & client-side column sort work whenever all rows of this
   // result/page are already loaded in memory (virtualized 60k "全部行" stays native).
   const canLocalTransform = total <= initialResult.rows.length;
@@ -328,8 +356,15 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   function toggleInspector() {
     const next = !inspectorOpen();
     inspectorOpen.set(next);
-    if (next && inspectedRowIndex() == null && displayTotal() > 0) {
-      cells.select({ row: 0, column: ROW_NUMBER });
+    if (next) {
+      const connId = props.connectionId;
+      const ref = sourceRef();
+      if (connId && ref && !cachedDetails(connId, ref.schema, ref.table)) {
+        void ensureDetails(connId, ref.schema, ref.table);
+      }
+      if (inspectedRowIndex() == null && displayTotal() > 0) {
+        cells.select({ row: 0, column: ROW_NUMBER });
+      }
     }
   }
   function navigateInspectorRow(nextRow: number) {
@@ -447,6 +482,13 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     const column = props.result.columns[index];
     const value = column && event.row != null ? rows()[event.row]?.[index] : undefined;
     const isPinned = pinnedCols().includes(String(index));
+    const fkItems: MenuItem[] =
+      props.connectionId && column && value && value.type !== "null"
+        ? foreignKeyLinksForCell(column.name, cellText(value), sourceDetails()).map((link) => ({
+            label: link.label,
+            onSelect: () => jumpForeignKey(link),
+          }))
+        : [];
     const items: MenuItem[] = [
       { label: "复制", shortcut: "mod+c", onSelect: () => void cells.copy() },
       ...copyMenu(),
@@ -457,6 +499,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
             ...(event.row != null
               ? [{ label: inspectorOpen() ? "在右侧行详情中查看" : "打开右侧行详情", onSelect: () => { inspectorOpen.set(true); } }]
               : []),
+            ...(fkItems.length ? [{ type: "separator" as const }, ...fkItems] : []),
             { label: "复制列名", onSelect: () => void copyText(column.name, "列名") },
             { type: "separator" },
             { label: isPinned ? `取消固定「${column.name}」` : `固定「${column.name}」到左侧`, onSelect: () => togglePinColumnKeyAction(String(index)) },
@@ -652,6 +695,8 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
                 const rowIdx = inspectedRowIndex();
                 if (rowIdx != null) viewOrigCell(rowIdx, colIndex);
               }}
+              tableDetails={sourceDetails}
+              onJumpForeignKey={props.connectionId ? jumpForeignKey : undefined}
               onNavigateRow={navigateInspectorRow}
               onClose={() => inspectorOpen.set(false)}
             />
@@ -1120,6 +1165,7 @@ export function ResultGrid() {
               result={activePinned()!.result}
               sql={activePinned()!.sql}
               dialect={connectionKindOf(queryTab()?.connectionId)}
+              connectionId={queryTab()?.connectionId}
             />
           ))
         )
@@ -1178,7 +1224,7 @@ export function ResultGrid() {
           detail={sql().length > 120 ? `${sql().slice(0, 120)}…` : sql()}
         />
       ) : (
-        <ResultTable result={result()!} sql={sql()} dialect={connectionKindOf(queryTab()?.connectionId)} paged={paged()} footer={<Pager />} />
+        <ResultTable result={result()!} sql={sql()} dialect={connectionKindOf(queryTab()?.connectionId)} connectionId={queryTab()?.connectionId} paged={paged()} footer={<Pager />} />
       )}
     </View>
   );

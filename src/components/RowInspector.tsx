@@ -8,10 +8,125 @@ import { formatRows } from "../state/copyFormats";
 import { cellText } from "../state/gridText";
 import type { SelectionStats, StatChip } from "../state/gridStats";
 import { isBinary, type Typed, validateTyped, valueText } from "../sql/edits";
-import type { ColumnInfo, QueryColumn, Value } from "../types/database";
+import type { ColumnInfo, QueryColumn, TableDetails, Value } from "../types/database";
 import { Button, Hint, IconButton } from "../ui/Button";
 import { SearchField } from "../ui/form";
 import { Badge, Empty } from "../ui/surface";
+
+/** A clickable foreign-key navigation target derived from a table's constraints and incoming references. */
+export interface ForeignKeyLink {
+  direction: "outgoing" | "incoming";
+  schema: string;
+  table: string;
+  column: string;
+  value: string;
+  label: string;
+}
+
+/** Strips SQL identifier quoting (`"a"`, `` `a` ``, `[a]`) from a single segment. */
+function unquoteIdent(segment: string): string {
+  const s = segment.trim();
+  if (s.length >= 2) {
+    if (s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/""/g, '"');
+    if (s.startsWith("`") && s.endsWith("`")) return s.slice(1, -1).replace(/``/g, "`");
+    if (s.startsWith("[") && s.endsWith("]")) return s.slice(1, -1).replace(/\]\]/g, "]");
+  }
+  return s;
+}
+
+/** Splits a SQL `FROM` target (e.g. `HR.EMPLOYEES`, `"public"."orders"`, `users`) into `{ schema, table }`. */
+export function parseSourceTableRef(raw: string | null, defaultSchema: string | null): { schema: string; table: string } | null {
+  if (!raw) return null;
+  const parts: string[] = [];
+  let current = "";
+  let quote: '"' | "`" | "[" | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote) {
+      current += ch;
+      if (quote === "[" && ch === "]") {
+        if (raw[i + 1] === "]") { current += raw[++i]; } else { quote = null; }
+      } else if (quote !== "[" && ch === quote) {
+        if (raw[i + 1] === quote) { current += raw[++i]; } else { quote = null; }
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "`" || ch === "[") {
+      quote = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(unquoteIdent(current));
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) parts.push(unquoteIdent(current));
+  const clean = parts.filter(Boolean);
+  if (!clean.length) return null;
+  if (clean.length === 1) {
+    return defaultSchema ? { schema: defaultSchema, table: clean[0] } : null;
+  }
+  // `catalog.schema.table` or `schema.table`: use the last two parts.
+  return { schema: clean[clean.length - 2], table: clean[clean.length - 1] };
+}
+
+/** Returns true when `columnName` participates in any outgoing foreign key on `details`. */
+export function isForeignKeyColumn(columnName: string, details: TableDetails | null): boolean {
+  if (!details || !columnName) return false;
+  const colUpper = columnName.toUpperCase();
+  return details.constraints.some(
+    (c) => c.kind === "foreignKey" && c.references != null && c.columns.some((col) => col.toUpperCase() === colUpper),
+  );
+}
+
+/** Computes outgoing (parent table) and incoming (child table) foreign-key jump targets for a cell value. */
+export function foreignKeyLinksForCell(
+  columnName: string,
+  rawValue: string | null,
+  details: TableDetails | null,
+): ForeignKeyLink[] {
+  if (!details || !columnName || rawValue === null) return [];
+  const colUpper = columnName.toUpperCase();
+  const preview = rawValue.length > 24 ? `${rawValue.slice(0, 24)}…` : rawValue;
+  const out: ForeignKeyLink[] = [];
+  const seen = new Set<string>();
+  for (const constraint of details.constraints) {
+    if (constraint.kind !== "foreignKey" || !constraint.references) continue;
+    const pos = constraint.columns.findIndex((c) => c.toUpperCase() === colUpper);
+    const targetCol = pos >= 0 ? constraint.references.columns[pos] : undefined;
+    if (!targetCol) continue;
+    const ref = constraint.references;
+    const key = `out:${ref.schema}.${ref.table}.${targetCol}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      direction: "outgoing",
+      schema: ref.schema,
+      table: ref.table,
+      column: targetCol,
+      value: rawValue,
+      label: `跳转到关联表 ${ref.table} (${targetCol} = ${preview})`,
+    });
+  }
+  for (const rb of details.referencedBy) {
+    const pos = rb.referencedColumns.findIndex((c) => c.toUpperCase() === colUpper);
+    const childCol = pos >= 0 ? rb.columns[pos] : undefined;
+    if (!childCol) continue;
+    const key = `in:${rb.schema}.${rb.table}.${childCol}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      direction: "incoming",
+      schema: rb.schema,
+      table: rb.table,
+      column: childCol,
+      value: rawValue,
+      label: `查看被引用记录：${rb.table}.${childCol}`,
+    });
+  }
+  return out;
+}
 
 /** Formats a 10-digit (seconds) or 13-digit (milliseconds) Unix timestamp (2000–2100) into local readable time. */
 export function formatUnixTimestampHint(raw: string | null): { formatted: string; unit: "秒" | "毫秒" } | null {
@@ -82,6 +197,9 @@ export function RowInspector(props: {
   onRevertField?: (columnIndex: number) => void;
   onOpenViewer?: (columnIndex: number) => void;
   onFilterValue?: (columnIndex: number) => void;
+  /** Optional table metadata enabling inline foreign-key jump buttons on fields. */
+  tableDetails?: () => TableDetails | null;
+  onJumpForeignKey?: (link: ForeignKeyLink) => void;
   onNavigateRow: (nextRowIndex: number) => void;
   onClose: () => void;
 }) {
@@ -257,6 +375,8 @@ export function RowInspector(props: {
                     onRevert={props.onRevertField ? () => props.onRevertField!(index) : undefined}
                     onOpenViewer={props.onOpenViewer ? () => props.onOpenViewer!(index) : undefined}
                     onFilterValue={props.onFilterValue ? () => props.onFilterValue!(index) : undefined}
+                    tableDetails={props.tableDetails}
+                    onJumpForeignKey={props.onJumpForeignKey}
                   />
                 ))
               )}
@@ -281,6 +401,8 @@ function InspectorFieldCard(props: {
   onRevert?: () => void;
   onOpenViewer?: () => void;
   onFilterValue?: () => void;
+  tableDetails?: () => TableDetails | null;
+  onJumpForeignKey?: (link: ForeignKeyLink) => void;
 }) {
   const effectiveTyped = computed<Typed>(() => {
     const s = props.staged();
@@ -298,6 +420,12 @@ function InspectorFieldCard(props: {
     return t === null ? { looksJson: false, valid: false } : inspectJson(t);
   });
   const tsHint = computed(() => formatUnixTimestampHint(effectiveTyped()));
+  const isFk = computed(() => isForeignKeyColumn(props.column()?.name ?? "", props.tableDetails?.() ?? null));
+  const fkLinks = computed(() =>
+    props.onJumpForeignKey
+      ? foreignKeyLinksForCell(props.column()?.name ?? "", effectiveTyped(), props.tableDetails?.() ?? null)
+      : [],
+  );
 
   // Local input buffer keeps smooth typing even while the user types an
   // intermediate invalid value (e.g. "-" or "12." before finishing a number).
@@ -359,6 +487,7 @@ function InspectorFieldCard(props: {
       <View class="flex-row items-center gap-1.5">
         <Text class="flex-1 text-ui-xs font-mono font-semibold text-foreground line-clamp-1">{col()!.name}</Text>
         {props.info()?.primaryKey ? <Badge tone="signal" label="主键" /> : null}
+        {isFk() ? <Badge tone="neutral" label="外键" /> : null}
         {isModified() ? <Badge tone="warning" label="待写入" /> : null}
         {jsonInfo().valid ? <Badge tone="signal" label="JSON" /> : null}
         <Text class="text-ui-xs font-mono text-muted-foreground">{col()!.dataType}</Text>
@@ -421,6 +550,21 @@ function InspectorFieldCard(props: {
             size="sm"
             onPress={() => void copyText(tsHint()!.formatted, "解析时间")}
           />
+        </View>
+      ) : null}
+
+      {fkLinks().length > 0 && props.onJumpForeignKey ? (
+        <View class="gap-1">
+          {fkLinks().map((link) => (
+            <BaseButton
+              accessibilityLabel={link.label}
+              tooltip={<Hint text={`打开「${link.schema}.${link.table}」并按 ${link.column} = ${link.value} 筛选`} />}
+              class="flex-row items-center gap-1.5 px-2 h-6 rounded bg-signal/8 border border-signal/25 hover:bg-signal/15 transition-colors duration-100"
+              onPress={() => props.onJumpForeignKey!(link)}
+            >
+              <Text class="flex-1 text-ui-xs font-medium text-signal line-clamp-1">{link.label}</Text>
+            </BaseButton>
+          ))}
         </View>
       ) : null}
 

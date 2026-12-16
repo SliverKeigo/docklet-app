@@ -1,6 +1,7 @@
 // Headless UI tests for Grid Pro UX (Row Inspector, Selection Live Stats,
 // Quick Inline Edit Bar, Local Result Filter/Sort) and Global Search (⌘K).
 import { expect, open as openApp, test } from "nsh/test";
+import { foreignKeyLinksForCell, isForeignKeyColumn, parseSourceTableRef } from "./src/components/RowInspector";
 import { sampleDatabase } from "./testdata/sampleDatabase";
 import { withPaging } from "./testPaging";
 
@@ -448,4 +449,98 @@ test("Settings → General exports encrypted connection backup and imports conne
   expect(app.texts().some((t) => t.includes("新增 1 个、更新 0 个连接，恢复 1 项已保存密码"))).toBe(true);
   await app.keyboard.press("Escape");
   expect(app.texts()).toContain("Prod Analytics");
+});
+
+test("RowInspector FK helpers parse table refs and build outgoing/incoming links cleanly", () => {
+  expect(parseSourceTableRef("HR.EMPLOYEES", "DEFAULT")).toEqual({ schema: "HR", table: "EMPLOYEES" });
+  expect(parseSourceTableRef('"public"."order_items"', null)).toEqual({ schema: "public", table: "order_items" });
+  expect(parseSourceTableRef("[mydb].[dbo].[users]", null)).toEqual({ schema: "dbo", table: "users" });
+  expect(parseSourceTableRef("`orders`", "shop")).toEqual({ schema: "shop", table: "orders" });
+  expect(parseSourceTableRef("orders", null)).toBeNull();
+
+  const details = {
+    object: { schema: "HR", name: "EMPLOYEES", view: false },
+    columns: [],
+    indexes: [],
+    constraints: [
+      {
+        name: "EMP_DEPT_FK",
+        kind: "foreignKey" as const,
+        columns: ["DEPARTMENT_ID"],
+        enabled: true,
+        validated: true,
+        generatedName: false,
+        condition: null,
+        references: { schema: "HR", table: "DEPARTMENTS", columns: ["DEPARTMENT_ID"], onDelete: "NO ACTION" as const },
+      },
+    ],
+    referencedBy: [
+      {
+        name: "JOB_HIST_EMP_FK",
+        schema: "HR",
+        table: "JOB_HISTORY",
+        columns: ["EMPLOYEE_ID"],
+        referencedColumns: ["EMPLOYEE_ID"],
+        onDelete: "NO ACTION" as const,
+        enabled: true,
+      },
+    ],
+    triggers: [],
+    comment: null,
+    viewQuery: null,
+    stats: { numRows: null, sizeBytes: null, tablespace: null, partitioned: false, temporary: false, created: null, lastDdl: null, lastAnalyzed: null },
+  };
+  expect(isForeignKeyColumn("department_id", details)).toBe(true);
+  expect(isForeignKeyColumn("email", details)).toBe(false);
+  expect(foreignKeyLinksForCell("department_id", null, details)).toEqual([]);
+  const outLinks = foreignKeyLinksForCell("department_id", "90", details);
+  expect(outLinks).toHaveLength(1);
+  expect(outLinks[0]).toMatchObject({ direction: "outgoing", schema: "HR", table: "DEPARTMENTS", column: "DEPARTMENT_ID", value: "90" });
+  const inLinks = foreignKeyLinksForCell("employee_id", "100", details);
+  expect(inLinks).toHaveLength(1);
+  expect(inLinks[0]).toMatchObject({ direction: "incoming", schema: "HR", table: "JOB_HISTORY", column: "EMPLOYEE_ID", value: "100" });
+});
+
+test("RowInspector displays foreign-key jump button and opens the referenced table filtered", async () => {
+  const base = sampleDatabase() as Stubs;
+  const stubs: Stubs = {
+    ...base,
+    "Database.describeDetails": (_session: string, schema: string, table: string) =>
+      JSON.stringify({
+        comment: null,
+        viewQuery: null,
+        indexes: [],
+        constraints:
+          table === "EMPLOYEES"
+            ? [
+                {
+                  name: "EMP_DEPT_FK",
+                  kind: "foreignKey",
+                  columns: ["DEPARTMENT_ID"],
+                  enabled: true,
+                  validated: true,
+                  generatedName: false,
+                  condition: null,
+                  references: { schema, table: "DEPARTMENTS", columns: ["DEPARTMENT_ID"], onDelete: "NO ACTION" },
+                },
+              ]
+            : [],
+        referencedBy: [],
+        triggers: [],
+        stats: { numRows: null, sizeBytes: null, tablespace: null, partitioned: false, temporary: false, created: null, lastDdl: null, lastAnalyzed: null },
+      }),
+  };
+  const app = await open(stubs);
+  await app.press("HR");
+  await app.press("EMPLOYEES");
+  await app.keyboard.press("Enter");
+  await app.press("text:Steven");
+  await app.keyboard.press("mod+i");
+
+  await app.type("筛选行详情字段", "department_id");
+  expect(app.texts()).toContain("外键");
+  const jumpBtn = app.texts().find((t) => t.startsWith("跳转到关联表 DEPARTMENTS"));
+  expect(jumpBtn).toBeDefined();
+  await app.press(jumpBtn!);
+  expect(app.texts()).toContain("Executive");
 });
