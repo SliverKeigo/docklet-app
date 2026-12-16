@@ -153,7 +153,7 @@ test("Global Search (⌘K) scans cross-table data and opens matched table pre-fi
   const app = await open(stubs);
   await app.press("HR");
   await app.keyboard.press("mod+k");
-  await app.press("数据搜索（跨表查值）");
+  await app.press("数据搜索");
   await app.type("全局搜索关键词", "Steven");
   await app.press("开始搜索");
 

@@ -32,15 +32,6 @@ export function SchemaPickerDialog(props: { connectionId: string }) {
       title="选择显示的模式"
       subtitle={`${connection.name} · 共 ${all.length} 个，已选 ${chosen().length} 个`}
       onClose={close}
-      footerStart={
-        <View class="flex-row gap-1">
-          <Button label="全选" variant="ghost" size="sm" onPress={() => chosen.set([...all])} />
-          <Button label="全不选" variant="ghost" size="sm" onPress={() => chosen.set([])} />
-          {all.includes(own) ? (
-            <Button label={`只选 ${own}`} accessibilityLabel="只选自己的模式" variant="ghost" size="sm" onPress={() => chosen.set([own])} />
-          ) : null}
-        </View>
-      }
       footer={
         <>
           <Button label="取消" onPress={close} />
@@ -48,10 +39,17 @@ export function SchemaPickerDialog(props: { connectionId: string }) {
         </>
       }
     >
-      <View class="px-5 pb-1">
+      <View class="px-5 pb-2 gap-2">
         <SearchField label="查找模式" clearLabel="清除查找" autoFocus value={query()} onChange={(v) => query.set(v)} />
+        <View class="flex-row flex-wrap items-center gap-1">
+          <Button label="全选" variant="ghost" size="sm" onPress={() => chosen.set([...all])} />
+          <Button label="全不选" variant="ghost" size="sm" onPress={() => chosen.set([])} />
+          {all.includes(own) ? (
+            <Button label={`只选 ${own}`} accessibilityLabel="只选自己的模式" variant="ghost" size="sm" class="max-w-48" onPress={() => chosen.set([own])} />
+          ) : null}
+        </View>
       </View>
-      <Scroll class="max-h-72 mx-3 my-2">
+      <Scroll class="max-h-72 mx-3 mb-2">
         {shown().map((schema) => (
           <CheckField label={schema} row checked={chosen().includes(schema)} onChange={(on) => toggle(schema, on)}>
             {schema === own ? <Badge label="当前用户" /> : null}

@@ -810,17 +810,17 @@ export function TableDataView(props: { tabId: string }) {
   return (
     <View class="flex-1">
       <View class="border-b border-border/70">
-        <View class="flex-row items-center gap-2 px-2.5 h-9">
+        <View class="flex-row items-center gap-2 px-2.5 h-9 min-w-0">
           <View
-            class={`flex-1 flex-row items-center h-7 pl-1.5 pr-1 rounded-md border bg-card focus-within:ring-2 focus-within:ring-ring/20 ${
+            class={`flex-1 min-w-0 flex-row items-center h-6 pl-1.5 pr-1 rounded-(--radius) border bg-card focus-within:ring-2 focus-within:ring-ring/20 ${
               whereDirty() ? "border-signal" : "border-input/80 focus-within:border-ring"
             }`}
           >
-            <View class="px-1.5 h-[18px] justify-center rounded bg-signal/10">
+            <View class="px-1.5 h-[18px] shrink-0 justify-center rounded bg-signal/10">
               <Text class="text-ui-xs font-mono font-semibold text-signal">WHERE</Text>
             </View>
             <Input
-              class="flex-1 px-2 text-ui-sm font-mono text-foreground placeholder:text-muted-foreground"
+              class="flex-1 min-w-0 px-2 text-ui-sm font-mono text-foreground placeholder:text-muted-foreground"
               accessibilityLabel="WHERE 条件"
               placeholder="STATUS = 'NEW' OR TOTAL > 100"
               autoCorrect={false}
@@ -892,9 +892,9 @@ export function TableDataView(props: { tabId: string }) {
         })}
       </View>
 
-      <View class="flex-row items-center gap-1 px-2 h-8 border-b border-border/70 bg-background">
+      <View class="flex-row items-center gap-1 px-2 h-8 border-b border-border/70 bg-background min-w-0 overflow-hidden">
         {editable() ? (
-          <View class="flex-row items-center gap-0.5">
+          <View class="flex-row items-center gap-0.5 shrink-0">
             <Button label="新增行" icon="plus" variant="ghost" size="sm" onPress={() => rowForm.set({ index: null })} />
             <Button
               label="快速编辑"
@@ -926,7 +926,7 @@ export function TableDataView(props: { tabId: string }) {
             />
           </View>
         ) : columnsState() ? null : (
-          <Text class="px-1.5 text-ui-xs text-muted-foreground">
+          <Text class="flex-1 min-w-0 px-1.5 text-ui-xs text-muted-foreground line-clamp-1">
             {readOnly() ? "当前连接已开启「只读保护」，禁止编辑数据" : "此表没有主键，无法直接编辑"}
           </Text>
         )}
@@ -1179,10 +1179,10 @@ export function TableDataView(props: { tabId: string }) {
 
       <View>
         {counts().total ? (
-          <View class="flex-row items-center gap-2 pl-3 pr-2 h-9 border-t border-warning/30 bg-warning/10">
-            <View class="w-1.5 h-1.5 rounded-full bg-warning" />
-            <Text class="text-ui-sm font-medium text-foreground">{`${counts().total} 处修改尚未写入数据库`}</Text>
-            <Text class="flex-1 text-ui-xs font-mono text-muted-foreground line-clamp-1">
+          <View class="flex-row items-center gap-2 pl-3 pr-2 h-9 border-t border-warning/30 bg-warning/10 min-w-0">
+            <View class="w-1.5 h-1.5 shrink-0 rounded-full bg-warning" />
+            <Text class="shrink-0 text-ui-sm font-medium text-foreground line-clamp-1">{`${counts().total} 处修改尚未写入数据库`}</Text>
+            <Text class="flex-1 min-w-0 text-ui-xs font-mono text-muted-foreground line-clamp-1">
               {[
                 counts().updated ? `修改 ${counts().updated} 行` : "",
                 counts().inserted ? `新增 ${counts().inserted} 行` : "",
@@ -1197,18 +1197,18 @@ export function TableDataView(props: { tabId: string }) {
           </View>
         ) : null}
       </View>
-      <View class="flex-row items-center gap-1.5 pl-3 pr-2 h-8 border-t border-border bg-muted/60">
+      <View class="flex-row items-center gap-1.5 pl-3 pr-2 h-8 border-t border-border bg-muted/60 min-w-0">
         {cells.summary() ? (
-          <View class="flex-1 flex-row items-center gap-2 overflow-hidden">
-            <Text class="text-ui-xs font-mono text-foreground line-clamp-1">{cells.summary()!}</Text>
+          <View class="flex-1 min-w-0 flex-row items-center gap-2 overflow-hidden">
+            <Text class="shrink-0 text-ui-xs font-mono text-foreground line-clamp-1">{cells.summary()!}</Text>
             <SelectionStatsBar stats={cells.stats()} chips={cells.statChips()} />
           </View>
         ) : (
-          <Text class="flex-1 text-ui-xs font-mono text-muted-foreground line-clamp-1">{sql().replace(/\n\s*/g, " ")}</Text>
+          <Text class="flex-1 min-w-0 text-ui-xs font-mono text-muted-foreground line-clamp-1">{sql().replace(/\n\s*/g, " ")}</Text>
         )}
         <IconButton label="复制 SQL" icon="copy" size="sm" tone="muted-foreground" onPress={() => void copyText(sql(), " SQL")} />
         <ToolbarSeparator />
-        <Text class="text-ui-xs font-mono text-muted-foreground">
+        <Text class="shrink-0 text-ui-xs font-mono text-muted-foreground line-clamp-1">
           {live().loading
             ? "正在读取…"
             : page().rows.length === 0
@@ -1217,7 +1217,7 @@ export function TableDataView(props: { tabId: string }) {
                 ? `第 ${page().offset + 1}–${page().offset + page().rows.length} 行，共 ${page().total} 行`
                 : `第 ${page().offset + 1}–${page().offset + page().rows.length} 行 · 正在统计总行数…`}
         </Text>
-        <View class="w-24">
+        <View class="w-28 shrink-0">
           <SelectField
             label="每页行数"
             compact
@@ -1227,7 +1227,7 @@ export function TableDataView(props: { tabId: string }) {
           />
         </View>
         <IconButton label="上一页" icon="chevron-left" size="sm" keys="alt+left" disabled={query().page === 0} onPress={() => update({ page: query().page - 1 })} />
-        <Text class="min-w-10 text-center text-ui-xs font-mono text-muted-foreground">
+        <Text class="min-w-10 shrink-0 text-center text-ui-xs font-mono text-muted-foreground line-clamp-1">
           {pages() != null ? `${query().page + 1} / ${pages()}` : `第 ${query().page + 1} 页`}
         </Text>
         <IconButton
@@ -1352,16 +1352,15 @@ function QuickEditBar(props: {
 
   return (
     <View class="border-b border-signal/35 bg-signal/6 px-2.5 py-1.5 gap-1">
-      <View class="flex-row items-center gap-2 min-w-0">
+      <View class="flex-row items-center gap-1.5 min-w-0">
         <Badge tone="signal" label={`第 ${props.rowNumber} 行`} mono />
-        <Text class="max-w-36 text-ui-xs font-mono font-semibold text-foreground line-clamp-1">{props.column.name}</Text>
-        <Text class="max-w-24 text-ui-xs font-mono text-muted-foreground line-clamp-1">{props.column.dataType}</Text>
+        <Text class="max-w-28 shrink-0 text-ui-xs font-mono font-semibold text-foreground line-clamp-1">{props.column.name}</Text>
         <Input
-          class={`flex-1 min-w-0 h-7 px-2 rounded-(--radius) border text-ui-sm font-mono bg-card text-foreground placeholder:text-muted-foreground ${
+          class={`flex-1 min-w-24 h-6 px-2 rounded-(--radius) border text-ui-sm font-mono bg-card text-foreground placeholder:text-muted-foreground ${
             error() ? "border-destructive" : "border-signal/60 focus:border-ring focus:ring-2 focus:ring-ring/20"
           }`}
           accessibilityLabel="快速编辑值"
-          placeholder={isNull() ? "NULL（输入内容自动取消 NULL）" : "输入新值，Enter 确认，Tab 编辑下一列，Esc 取消"}
+          placeholder={isNull() ? "NULL（输入内容自动取消 NULL）" : `输入 ${props.column.dataType} 新值，Enter 确认，Tab 下一列`}
           autoFocus
           autoCorrect={false}
           value={isNull() ? "" : draft()}
@@ -1376,7 +1375,7 @@ function QuickEditBar(props: {
         ) : null}
         <Button label="确认" variant="primary" size="sm" keys="enter" disabled={!!error()} onPress={() => confirm()} />
         <Button label="下一列" variant="ghost" size="sm" keys="tab" disabled={!!error()} onPress={() => confirm(1)} />
-        <Button label="大编辑器…" variant="ghost" size="sm" onPress={props.onExpand} />
+        <Button label="展开…" accessibilityLabel="在弹窗编辑器中展开编辑" hint="在弹窗编辑器中修改或格式化 JSON / 长文本" variant="ghost" size="sm" onPress={props.onExpand} />
         <IconButton label="取消快速编辑" icon="close" size="sm" tone="muted-foreground" keys="escape" onPress={props.onCancel} />
       </View>
       {error() ? <Text class="text-ui-xs text-destructive pl-1">{error()!}</Text> : null}

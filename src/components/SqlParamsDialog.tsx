@@ -80,10 +80,10 @@ export function SqlParamsDialog(props: SqlParamsPromptState) {
           <View class="gap-2.5 pr-1">
             {rows.map((row, idx) => (
               <View class="p-2.5 rounded-(--radius) border border-border bg-muted/25 gap-1.5">
-                <View class="flex-row items-center gap-2">
-                  <Badge tone="signal" mono label={row.param.label} />
-                  {row.param.count > 1 ? <Text class="text-ui-xs text-muted-foreground">{`共出现 ${row.param.count} 处`}</Text> : null}
-                  <Text class="flex-1 text-ui-xs font-mono text-muted-foreground line-clamp-1">{row.param.hint}</Text>
+                <View class="flex-row items-center gap-2 min-w-0">
+                  <Badge tone="signal" mono class="max-w-44" label={row.param.label} />
+                  {row.param.count > 1 ? <Text class="shrink-0 text-ui-xs text-muted-foreground">{`共出现 ${row.param.count} 处`}</Text> : null}
+                  <Text class="flex-1 min-w-0 text-ui-xs font-mono text-muted-foreground line-clamp-1">{row.param.hint}</Text>
                   <Segmented<ParamValueMode>
                     label={`参数 ${row.param.label} 类型`}
                     bareLabels
@@ -93,8 +93,8 @@ export function SqlParamsDialog(props: SqlParamsPromptState) {
                   />
                 </View>
                 {row.mode() === "null" ? (
-                  <View class="h-7 px-2.5 justify-center rounded-(--radius) border border-border/60 bg-muted/40">
-                    <Text class="text-ui-xs font-mono text-muted-foreground">将代入 NULL（切换上方模式可输入其他值）</Text>
+                  <View class="h-6 px-2.5 justify-center rounded-(--radius) border border-border/60 bg-muted/40">
+                    <Text class="text-ui-xs font-mono text-muted-foreground line-clamp-1">将代入 NULL（切换上方模式可输入其他值）</Text>
                   </View>
                 ) : (
                   <TextField

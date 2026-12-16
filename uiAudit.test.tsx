@@ -639,3 +639,82 @@ test("ConnectionDialog pins test result above footer without scrolling, reuses s
   expect(testCalls[1].password).toBe("s3cr3t");
   expect(testCalls[1].savedId).toBe("c-hr");
 });
+
+test("UI polish regressions: GlobalSearchDialog long connection name stays single-line without overlap, and narrow dialogs keep footers visible", async () => {
+  const base = sampleDatabase() as Stubs;
+  const longError =
+    "连接失败：ORA-12514 TNS:listener does not currently know of service requested in connect descriptor（请检查服务名、端口与网络策略，确认目标实例监听状态正常）";
+  const stubs: Stubs = {
+    ...base,
+    "Vault.listConnections": () =>
+      JSON.stringify([
+        {
+          id: "c-hr",
+          name: "IHM AMS",
+          environment: "dev",
+          config: { kind: "oracle", host: "db.dev.local", port: 1521, serviceName: "orcl", connectBy: "sid", user: "hr" },
+        },
+      ]),
+    "Database.testConnection": () => {
+      throw new Error(JSON.stringify({ code: "connect", message: longError }));
+    },
+  };
+
+  const app = await open(stubs, { width: 900, height: 600 });
+  await app.press("IHM AMS");
+
+  for (const [w, h] of [
+    [900, 600],
+    [1280, 800],
+  ] as const) {
+    await app.setViewport(w, h);
+    await app.keyboard.press("mod+k");
+
+    const modeSeg = app.layout("结构搜索");
+    const connSelect = app.layout("搜索连接");
+    const schemaSelect = app.layout("搜索模式范围");
+    const searchInput = app.layout("全局搜索关键词");
+
+    expectWithinViewport(modeSeg, w, h, `结构搜索@${w}x${h}`);
+    expectWithinViewport(connSelect, w, h, `搜索连接@${w}x${h}`);
+    expectWithinViewport(schemaSelect, w, h, `搜索模式范围@${w}x${h}`);
+    expectWithinViewport(searchInput, w, h, `全局搜索关键词@${w}x${h}`);
+
+    // Connection & schema triggers must remain strictly single-line and never collide with each other or the input below.
+    expect(connSelect!.height).toBeLessThanOrEqual(32);
+    expect(schemaSelect!.height).toBeLessThanOrEqual(32);
+    expect(connSelect!.x + connSelect!.width).toBeLessThanOrEqual(schemaSelect!.x + 1);
+    expect(connSelect!.y + connSelect!.height).toBeLessThanOrEqual(searchInput!.y + 1);
+    expect(modeSeg!.x + modeSeg!.width).toBeLessThanOrEqual(connSelect!.x + 1);
+
+    // Opening the SelectField popup opens below the trigger (cover=false) and keeps the long option single-line.
+    await app.press("搜索连接");
+    const optionLayout = app.layout("text:IHM AMS（Oracle · 开发） >> nth=1") ?? app.layout("text:IHM AMS（Oracle · 开发）");
+    expect(optionLayout).not.toBeNull();
+    expect(optionLayout!.height).toBeLessThanOrEqual(32);
+    expect(optionLayout!.y).toBeGreaterThanOrEqual(connSelect!.y + connSelect!.height - 1);
+    await app.keyboard.press("escape");
+    await app.keyboard.press("escape");
+  }
+
+  // Narrow 900x600 ConnectionDialog with a multi-line test error keeps both Notice and footer buttons inside viewport.
+  await app.setViewport(900, 600);
+  await app.rightClick("text:IHM AMS >> nth=0");
+  await app.press("编辑连接…");
+  await app.press("测试连接");
+  expectWithinViewport(app.layout(`text:${longError}`), 900, 600, "ConnectionDialogLongError@900x600");
+  expectWithinViewport(app.layout("保存"), 900, 600, "ConnectionDialogSaveWithLongError@900x600");
+  expectWithinViewport(app.layout("测试连接"), 900, 600, "ConnectionDialogTestWithLongError@900x600");
+  await app.keyboard.press("escape");
+
+  // Settings → Extensions stacks SearchField above status Segmented cleanly at 900x600.
+  await app.press("设置");
+  await app.press("扩展");
+  const extSearch = app.layout("搜索扩展");
+  const allTabLabel = app.texts().find((t) => t.startsWith("全部 ("))!;
+  const extAll = app.layout(allTabLabel);
+  expectWithinViewport(extSearch, 900, 600, "SettingsExtSearch@900x600");
+  expectWithinViewport(extAll, 900, 600, "SettingsExtAll@900x600");
+  expect(extSearch!.y + extSearch!.height).toBeLessThanOrEqual(extAll!.y + 1);
+  await app.keyboard.press("escape");
+});

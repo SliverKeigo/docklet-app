@@ -8,8 +8,8 @@ type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 type ButtonSize = "sm" | "md";
 
 const FRAME: Record<ButtonSize, string> = {
-  sm: "flex-row items-center justify-center h-6 px-2 gap-1 rounded-(--radius)",
-  md: "flex-row items-center justify-center h-7 px-2.5 gap-1.5 rounded-(--radius)",
+  sm: "flex-row items-center justify-center shrink-0 h-6 px-2 gap-1 rounded-(--radius)",
+  md: "flex-row items-center justify-center shrink-0 h-7 px-2.5 gap-1.5 rounded-(--radius)",
 };
 const LOOK: Record<ButtonVariant, string> = {
   primary: "bg-primary hover:bg-primary/85 active:bg-primary/75 transition-colors duration-100",
@@ -33,15 +33,15 @@ const TONE: Record<ButtonVariant, IconTone> = {
 
 /** A keyboard shortcut as the platform writes it (⌘↵). */
 export function Kbd(props: { keys: string }) {
-  return <Text class="text-ui-xs text-muted-foreground">{keymap.label(props.keys)}</Text>;
+  return <Text class="shrink-0 text-ui-xs text-muted-foreground">{keymap.label(props.keys)}</Text>;
 }
 
 /** The tooltip of a control: what it does and its shortcut. */
 export function Hint(props: { text: string; keys?: string | null }) {
   return (
     <Tooltip>
-      <View class="flex-row items-center gap-2 px-2 h-6 rounded-(--radius) bg-popover border border-border shadow-md">
-        <Text class="text-ui-sm text-popover-foreground">{props.text}</Text>
+      <View class="flex-row items-center gap-2 px-2 min-h-6 py-0.5 max-w-80 rounded-(--radius) bg-popover border border-border shadow-md">
+        <Text class="text-ui-sm text-popover-foreground line-clamp-2">{props.text}</Text>
         {props.keys ? <Kbd keys={props.keys} /> : null}
       </View>
     </Tooltip>
@@ -90,7 +90,7 @@ export function Button(props: {
       onPress={props.onPress}
     >
       {props.icon ? <Icon name={props.icon} size={size() === "sm" ? 12 : 14} tone={tone()} /> : null}
-      <Text class={`${size() === "sm" ? "text-ui-sm" : "text-ui"} ${labelClass()}`}>{props.label}</Text>
+      <Text class={`line-clamp-1 ${size() === "sm" ? "text-ui-sm" : "text-ui"} ${labelClass()}`}>{props.label}</Text>
     </BaseButton>
   );
 }
@@ -113,7 +113,7 @@ export function IconButton(props: {
   const size = props.size ?? "md";
   return (
     <BaseButton
-      class={`${size === "sm" ? "w-6 h-6" : "w-7 h-7"} items-center justify-center rounded-(--radius) ${LOOK.ghost} ${STATES} ${props.class ?? ""}`}
+      class={`${size === "sm" ? "w-6 h-6" : "w-7 h-7"} shrink-0 items-center justify-center rounded-(--radius) ${LOOK.ghost} ${STATES} ${props.class ?? ""}`}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       tooltip={props.quiet ? undefined : <Hint text={props.label} keys={props.keys} />}
       disabled={props.disabled}

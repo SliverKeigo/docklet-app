@@ -68,10 +68,10 @@ export function FindBar(props: { find: ReturnType<typeof gridFind>; note?: strin
     return keymap.bind({ escape: find.hide, "shift+enter": () => find.go(-1) }, { when: "always" });
   });
   return (
-    <View class="flex-row items-center gap-2 px-3 h-9 border-b border-border bg-muted/60">
+    <View class="flex-row items-center gap-2 px-3 h-9 border-b border-border bg-muted/60 min-w-0">
       <Icon name="search" size={12} />
       <Input
-        class="w-64 px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
+        class="w-56 min-w-28 shrink px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
         accessibilityLabel="查找值"
         placeholder="查找值"
         autoFocus
@@ -80,13 +80,13 @@ export function FindBar(props: { find: ReturnType<typeof gridFind>; note?: strin
         onChange={({ value }) => find.setQuery(value)}
         onSubmit={() => find.go(1)}
       />
-      <Text class={find.query().trim() && !find.matches().length ? "text-ui-xs text-destructive" : "text-ui-xs text-muted-foreground"}>
+      <Text class={find.query().trim() && !find.matches().length ? "shrink-0 text-ui-xs text-destructive line-clamp-1" : "shrink-0 text-ui-xs text-muted-foreground line-clamp-1"}>
         {!find.query().trim() ? "" : find.matches().length ? `${Math.min(find.index(), find.matches().length - 1) + 1} / ${find.matches().length}` : "没有找到"}
       </Text>
       <IconButton label="上一个" icon="chevron-left" size="sm" keys="shift+enter" disabled={!find.matches().length} onPress={() => find.go(-1)} />
       <IconButton label="下一个" icon="chevron-right" size="sm" keys="enter" disabled={!find.matches().length} onPress={() => find.go(1)} />
       {props.extra ?? null}
-      <Text class="flex-1 text-ui-xs text-muted-foreground line-clamp-1">{props.note ?? ""}</Text>
+      <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground line-clamp-1">{props.note ?? ""}</Text>
       <IconButton label="关闭查找" icon="close" size="sm" tone="muted-foreground" keys="escape" onPress={find.hide} />
     </View>
   );

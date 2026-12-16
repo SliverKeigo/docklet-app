@@ -63,18 +63,20 @@ export function StatusBar(props: { health: string | null }) {
       {isReadOnlyConnection(activeConnection()?.id) ? <Badge tone="warning" label="只读" /> : null}
       {state().connectable && activeConnection() ? (
         <BaseButton
-          class="flex-row items-center gap-1.5 px-1.5 -ml-1.5 h-5 rounded hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40"
+          class={`flex-row items-center gap-1.5 px-1.5 h-5 min-w-0 shrink rounded hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/40 ${
+            activeConnection()?.environment || isReadOnlyConnection(activeConnection()?.id) ? "" : "-ml-1.5"
+          }`}
           accessibilityLabel={`连接 ${activeConnection()!.name}`}
           tooltip={<Hint text={`点击连接「${activeConnection()!.name}」`} />}
           onPress={() => void connect(activeConnection()!.id)}
         >
           <Dot tone={state().dot} />
-          <Text class="max-w-[320px] text-ui-xs text-muted-foreground line-clamp-1">{connectionLabel()}</Text>
+          <Text class="max-w-[320px] min-w-0 text-ui-xs text-muted-foreground line-clamp-1">{connectionLabel()}</Text>
         </BaseButton>
       ) : (
-        <View class="flex-row items-center gap-1.5 min-w-0">
+        <View class="flex-row items-center gap-1.5 min-w-0 shrink">
           <Dot tone={state().dot} />
-          <Text class="max-w-[320px] text-ui-xs text-muted-foreground line-clamp-1">{connectionLabel()}</Text>
+          <Text class="max-w-[320px] min-w-0 text-ui-xs text-muted-foreground line-clamp-1">{connectionLabel()}</Text>
         </View>
       )}
       <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
@@ -82,10 +84,10 @@ export function StatusBar(props: { health: string | null }) {
         <Text class={messageClass()}>{status()}</Text>
       </View>
       {activeTab()?.kind === "query" ? (
-        <Text class="text-ui-xs font-mono text-muted-foreground">{`${cursor().line + 1}:${cursor().column + 1}`}</Text>
+        <Text class="shrink-0 text-ui-xs font-mono text-muted-foreground">{`${cursor().line + 1}:${cursor().column + 1}`}</Text>
       ) : null}
       {/* The native layer is news only when it fails. */}
-      {props.health ? <Text class="text-ui-xs text-destructive">{props.health}</Text> : null}
+      {props.health ? <Text class="shrink-0 text-ui-xs text-destructive line-clamp-1">{props.health}</Text> : null}
     </View>
   );
 }

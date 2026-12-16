@@ -87,6 +87,7 @@ export function Icon(props: { name: IconName; size?: number; tone?: IconTone }) 
   const size = props.size ?? 14;
   return (
     <Image
+      class="shrink-0"
       src={ICONS[props.name]}
       style={{ width: size, height: size, tintColor: token(props.tone ?? "muted-foreground") }}
     />

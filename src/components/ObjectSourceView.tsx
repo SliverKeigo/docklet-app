@@ -38,10 +38,9 @@ export function ObjectSourceView(props: { connectionId: string | null; routine: 
 
   return (
     <View class="flex-1 bg-background">
-      <View class="flex-row items-center gap-2 px-3 h-9 border-b border-border bg-muted/60">
+      <View class="flex-row items-center gap-2 px-3 h-9 border-b border-border bg-muted/60 min-w-0">
         <Badge tone="signal" label={kindLabel} />
-        <Text class="text-ui-sm font-mono font-medium text-foreground">{`${routine.schema}.${routine.name}`}</Text>
-        <View class="flex-1" />
+        <Text class="flex-1 min-w-0 text-ui-sm font-mono font-medium text-foreground line-clamp-1">{`${routine.schema}.${routine.name}`}</Text>
         <Button
           label="复制源码"
           icon="copy"

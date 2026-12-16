@@ -404,7 +404,7 @@ export function GlobalSearchDialog(props: {
         props.onClose();
       }}
       footerStart={
-        <Text class="text-ui-xs text-muted-foreground">
+        <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground line-clamp-1">
           {mode() === "structure"
             ? "点击搜索结果可直接跳转到目标表的「数据」或「列 / 索引 / 约束」页"
             : "点击命中表将打开该表并自动带入对应的 WHERE 筛选条件"}
@@ -416,15 +416,15 @@ export function GlobalSearchDialog(props: {
         <Empty icon="database" title="还没有已连接的数据库" detail="请先在左侧连接至少一个数据库，再使用全局搜索" />
       ) : (
         <View class="flex-1">
-          <View class="px-5 pb-3 gap-2.5 border-b border-border bg-muted/25">
-            <View class="flex-row flex-wrap items-center gap-2">
+          <View class="px-5 py-2.5 gap-2.5 border-t border-b border-border bg-muted/25">
+            <View class="flex-row items-center gap-2 min-w-0">
               <Segmented<SearchMode>
                 label="搜索模式"
                 bareLabels
                 value={mode()}
                 options={[
-                  { value: "structure", label: "结构搜索（表 / 列 / 注释 / 索引）" },
-                  { value: "data", label: "数据搜索（跨表查值）" },
+                  { value: "structure", label: "结构搜索" },
+                  { value: "data", label: "数据搜索" },
                 ]}
                 onChange={(next) => {
                   if (running()) cancelRunning();
@@ -433,11 +433,10 @@ export function GlobalSearchDialog(props: {
                   infoNote.set(null);
                 }}
               />
-              <View class="flex-1" />
-              <View class="w-40">
+              <View class="flex-1 min-w-2" />
+              <View class="w-56 shrink min-w-36">
                 <SelectField
                   label="搜索连接"
-                  compact
                   items={connectionItems()}
                   value={connectionId()}
                   onChange={(v) => {
@@ -447,10 +446,9 @@ export function GlobalSearchDialog(props: {
                   }}
                 />
               </View>
-              <View class="w-36">
+              <View class="w-44 shrink-0">
                 <SelectField
                   label="搜索模式范围"
-                  compact
                   searchable
                   items={schemaItems()}
                   value={schemaScope()}
@@ -482,8 +480,8 @@ export function GlobalSearchDialog(props: {
             </View>
 
             {mode() === "data" ? (
-              <View class="flex-row items-center gap-2">
-                <Text class="text-ui-xs text-muted-foreground">匹配方式</Text>
+              <View class="flex-row items-center gap-2 min-w-0">
+                <Text class="shrink-0 text-ui-xs text-muted-foreground">匹配方式</Text>
                 <Segmented<DataMatchMode>
                   label="数据匹配方式"
                   bareLabels
@@ -494,9 +492,9 @@ export function GlobalSearchDialog(props: {
                   ]}
                   onChange={(m) => matchMode.set(m)}
                 />
-                <Text class="text-ui-xs text-muted-foreground pl-2">表名范围</Text>
+                <Text class="shrink-0 text-ui-xs text-muted-foreground pl-2">表名范围</Text>
                 <Input
-                  class="flex-1 h-6 px-2 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring"
+                  class="flex-1 min-w-0 h-7 px-2 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
                   accessibilityLabel="限定扫描的表名"
                   placeholder="可选：只扫表名包含此关键词的表（如 TB_ASSET）"
                   autoCorrect={false}
@@ -537,7 +535,7 @@ export function GlobalSearchDialog(props: {
           ) : null}
 
           {mode() === "structure" && structureHits().length > 0 ? (
-            <View class="flex-row items-center gap-1 px-5 py-2 border-b border-border/60">
+            <View class="flex-row flex-wrap items-center gap-1 px-5 py-2 border-b border-border/60">
               {(["all", "table", "view", "column", "index", "constraint"] as const)
                 .filter((k) => k === "all" || structureCounts()[k] > 0)
                 .map((k) => {
@@ -582,12 +580,12 @@ export function GlobalSearchDialog(props: {
                         <View class="flex-row items-center gap-2.5 px-3 py-2 rounded-(--radius) border border-border/80 bg-card hover:border-signal/50 hover:bg-accent/35 transition-colors duration-100">
                           <Badge tone={meta.tone} label={meta.label} />
                           <BaseButton
-                            class="flex-1 items-start gap-0.5"
+                            class="flex-1 min-w-0 items-start gap-0.5"
                             accessibilityLabel={`打开 ${targetPath}`}
                             onPress={() => jumpStructure(hit)}
                           >
-                            <View class="flex-row items-center gap-2">
-                              <Text class="text-ui-sm font-mono font-medium text-foreground">{targetPath}</Text>
+                            <View class="flex-row items-center gap-2 max-w-full min-w-0">
+                              <Text class="text-ui-sm font-mono font-medium text-foreground line-clamp-1">{targetPath}</Text>
                               {hit.extra ? <Badge tone="neutral" label={hit.extra} mono /> : null}
                             </View>
                             {hit.detail ? (
@@ -636,9 +634,9 @@ export function GlobalSearchDialog(props: {
                       class="p-3 rounded-(--radius) border border-border/80 bg-card hover:border-signal/60 hover:bg-accent/35 gap-1.5 items-stretch transition-colors duration-100"
                       onPress={() => jumpData(hit)}
                     >
-                      <View class="flex-row items-center gap-2">
+                      <View class="flex-row items-center gap-2 min-w-0">
                         <Icon name="table" size={14} tone="signal" />
-                        <Text class="flex-1 text-ui-sm font-mono font-semibold text-foreground">{`${hit.schema}.${hit.table}`}</Text>
+                        <Text class="flex-1 min-w-0 text-ui-sm font-mono font-semibold text-foreground line-clamp-1">{`${hit.schema}.${hit.table}`}</Text>
                         <Badge tone="success" label={hit.capped ? `命中 ${hit.matchedRows}+ 行` : `命中 ${hit.matchedRows} 行`} mono />
                       </View>
                       <View class="flex-row flex-wrap items-center gap-1">

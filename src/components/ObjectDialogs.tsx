@@ -31,8 +31,8 @@ function ColumnPicker(props: { label: string; columns: string[]; picked: string[
         {props.columns.map((column) => {
           const at = props.picked.indexOf(column);
           return (
-            <View class="flex-row items-center">
-              <View class="flex-1">
+            <View class="flex-row items-center min-w-0">
+              <View class="flex-1 min-w-0">
                 <CheckField
                   row
                   hideLabel
@@ -41,8 +41,8 @@ function ColumnPicker(props: { label: string; columns: string[]; picked: string[
                   checked={at >= 0}
                   onChange={(on) => props.onChange(on ? [...props.picked, column] : props.picked.filter((c) => c !== column))}
                 >
-                  <Text class="flex-1 text-ui-sm font-mono text-foreground">{column}</Text>
-                  {at >= 0 ? <Text class="text-ui-xs text-muted-foreground">{`第 ${at + 1} 列`}</Text> : null}
+                  <Text class="flex-1 min-w-0 text-ui-sm font-mono text-foreground line-clamp-1">{column}</Text>
+                  {at >= 0 ? <Text class="shrink-0 text-ui-xs text-muted-foreground">{`第 ${at + 1} 列`}</Text> : null}
                 </CheckField>
               </View>
               {at >= 0 && props.extra ? props.extra(column) : null}
@@ -174,7 +174,7 @@ export function ConstraintDialog(props: { hasPrimaryKey: boolean; onClose: () =>
             onChange={(k) => kind.set(k)}
           />
         </Row>
-        <Row label="名称" hint="可留空，由数据库命名（SYS_C…）">
+        <Row label="名称" hint={dialect === "oracle" ? "可留空，由数据库自动命名（SYS_C…）" : "可留空，由数据库自动命名"}>
           <TextField label="约束名称" mono value={name()} placeholder={kind() === "primaryKey" ? `PK_${table}` : kind() === "unique" ? `UK_${table}_` : `CK_${table}_`} autoFocus onChange={(v) => name.set(v)} />
         </Row>
         {kind() === "check" ? (
@@ -254,12 +254,12 @@ export function ForeignKeyDialog(props: { onClose: () => void }) {
           />
         </Row>
         <View class="flex-row gap-4">
-          <View class="flex-1 gap-1">
-            <Text class="text-ui-xs font-medium text-muted-foreground">本表的列</Text>
+          <View class="flex-1 min-w-0 gap-1">
+            <Text class="text-ui-xs font-medium text-muted-foreground line-clamp-1">本表的列</Text>
             <ColumnPicker label="外键列" columns={columns} picked={picked()} onChange={(p) => picked.set(p)} />
           </View>
-          <View class="flex-1 gap-1">
-            <Text class="text-ui-xs font-medium text-muted-foreground">{targetRef() ? `${targetRef()!.table} 的列（默认为它的主键）` : "被引用的列"}</Text>
+          <View class="flex-1 min-w-0 gap-1">
+            <Text class="text-ui-xs font-medium text-muted-foreground line-clamp-1">{targetRef() ? `${targetRef()!.table} 的列（默认为它的主键）` : "被引用的列"}</Text>
             <ColumnPicker label="被引用列" columns={targetColumns().map((c) => c.name)} picked={referenced()} onChange={(p) => targetPicked.set(p)} />
           </View>
         </View>

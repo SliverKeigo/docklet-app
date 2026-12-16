@@ -520,11 +520,11 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   return (
     <View class="flex-1">
       {total > 0 ? (
-        <View class="flex-row items-center gap-1.5 px-2 h-8 border-b border-border/70 bg-background">
+        <View class="flex-row items-center gap-1.5 px-2 h-8 border-b border-border/70 bg-background min-w-0 overflow-hidden">
           {canLocalTransform ? (
-            <View class="flex-row items-center gap-1.5">
+            <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
               <SearchField
-                class="w-44"
+                class="w-40 min-w-24 shrink"
                 label="本地筛选当前结果"
                 placeholder="筛选当前结果（支持 列名:值）"
                 size="sm"
@@ -536,7 +536,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
                 }}
               />
               {localFilter().trim() ? (
-                <Text class="text-ui-xs font-mono text-signal">{`匹配 ${displayTotal()} / ${total} 行`}</Text>
+                <Text class="shrink-0 text-ui-xs font-mono text-signal line-clamp-1">{`匹配 ${displayTotal()} / ${total} 行`}</Text>
               ) : null}
               {localSort() ? (
                 <Button
@@ -545,6 +545,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
                   icon="close"
                   variant="ghost"
                   size="sm"
+                  class="max-w-36"
                   hint="点击恢复查询原始顺序"
                   onPress={() => {
                     cells.selection.set(null);
@@ -554,9 +555,8 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
               ) : null}
             </View>
           ) : (
-            <Text class="text-ui-xs text-muted-foreground line-clamp-1">当前为「全部行」模式，暂不支持本地筛选与排序（切回分页模式即可启用）</Text>
+            <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground line-clamp-1">当前为「全部行」模式，暂不支持本地筛选与排序（切回分页模式即可启用）</Text>
           )}
-          <View class="flex-1" />
           {props.result.columns.length > 0 ? (
             <ColumnManager
               columns={managedColumns}
@@ -733,7 +733,7 @@ function RunSummary() {
       : run.page
         ? `${run.total != null ? `共 ${run.total} 行` : run.page.hasMore ? "正在统计总行数…" : `共 ${run.page.index * run.page.size + rows} 行`}`
         : `${rows} 行${result.truncated ? "（未取完）" : ""}`;
-  return <Text class="text-ui-xs text-muted-foreground">{`${text} · ${result.elapsedMs} ms`}</Text>;
+  return <Text class="min-w-0 shrink text-ui-xs text-muted-foreground line-clamp-1">{`${text} · ${result.elapsedMs} ms`}</Text>;
 }
 
 const PAGE_SIZES = [100, 500, 1000, 5000];
@@ -758,18 +758,20 @@ function pagerControls() {
       {page ? (
         <>
           <IconButton label="上一页" icon="chevron-left" size="sm" disabled={!!tab.running || page.index === 0} onPress={() => void goToPage(tab.id, page.index - 1)} />
-          <Text class="text-ui-xs text-foreground font-mono">{`${first}–${last}`}</Text>
-          <Text class="text-ui-xs text-muted-foreground">{pages ? `第 ${page.index + 1} / ${pages} 页` : `第 ${page.index + 1} 页`}</Text>
+          <Text class="shrink-0 text-ui-xs text-foreground font-mono line-clamp-1">{`${first}–${last}`}</Text>
+          <Text class="shrink-0 text-ui-xs text-muted-foreground line-clamp-1">{pages ? `第 ${page.index + 1} / ${pages} 页` : `第 ${page.index + 1} 页`}</Text>
           <IconButton label="下一页" icon="chevron-right" size="sm" disabled={!!tab.running || !page.hasMore} onPress={() => void goToPage(tab.id, page.index + 1)} />
         </>
       ) : null}
-      <SelectField
-        label="每页行数"
-        compact
-        value={String(resultPageSize())}
-        items={[...PAGE_SIZES.map((n) => ({ value: String(n), title: `每页 ${n} 行` })), { value: "0", title: "全部行" }]}
-        onChange={(value) => void setResultPageSize(Number(value))}
-      />
+      <View class="w-28 shrink-0">
+        <SelectField
+          label="每页行数"
+          compact
+          value={String(resultPageSize())}
+          items={[...PAGE_SIZES.map((n) => ({ value: String(n), title: `每页 ${n} 行` })), { value: "0", title: "全部行" }]}
+          onChange={(value) => void setResultPageSize(Number(value))}
+        />
+      </View>
     </View>
   );
 }
@@ -782,9 +784,9 @@ function RunningClock() {
   const timer = setInterval(() => elapsed.set(Date.now() - started), 100);
   cleanup(() => clearInterval(timer));
   return (
-    <View class="flex-row items-center gap-1.5 px-2 h-5 rounded-full bg-signal/12">
-      <View class="w-1.5 h-1.5 rounded-full bg-signal" />
-      <Text class="text-ui-xs font-mono text-signal">{`正在执行… ${(elapsed() / 1000).toFixed(1)}s`}</Text>
+    <View class="flex-row items-center gap-1.5 px-2 h-5 shrink-0 rounded-full bg-signal/12">
+      <View class="w-1.5 h-1.5 shrink-0 rounded-full bg-signal" />
+      <Text class="text-ui-xs font-mono text-signal line-clamp-1">{`正在执行… ${(elapsed() / 1000).toFixed(1)}s`}</Text>
     </View>
   );
 }
@@ -892,15 +894,17 @@ function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResu
 
   return (
     <View class="flex-1 bg-background">
-      <View class="flex-row items-center gap-2 px-3 h-9 border-b border-border bg-muted/45 min-w-0">
-        <Text class="text-ui-xs font-medium text-foreground line-clamp-1">{`对比：${props.baseline.label} → 当前结果`}</Text>
+      <View class="flex-row flex-wrap items-center gap-2 px-3 py-1.5 min-h-9 border-b border-border bg-muted/45 min-w-0">
+        <Text class="min-w-0 shrink text-ui-xs font-medium text-foreground line-clamp-1">{`对比：${props.baseline.label} → 当前结果`}</Text>
         <Badge tone={diff().counts.added > 0 ? "success" : "neutral"} label={`新增 +${diff().counts.added}`} />
         <Badge tone={diff().counts.removed > 0 ? "danger" : "neutral"} label={`删除 -${diff().counts.removed}`} />
         <Badge tone={diff().counts.changed > 0 ? "warning" : "neutral"} label={`修改 ~${diff().counts.changed}`} />
         <Badge tone="neutral" label={`未变 ${diff().counts.same}`} />
-        {partialNotice() ? <Badge tone="warning" label={partialNotice()!} /> : null}
-        <View class="flex-1" />
-        <View class="w-40">
+        {partialNotice() ? (
+          <Badge tone="warning" label={`仅对比前 ${Math.min(props.baseline.result.rows.length, props.current.rows.length)} 行`} />
+        ) : null}
+        <View class="flex-1 min-w-2" />
+        <View class="w-40 shrink-0">
           <SelectField
             label="行匹配方式"
             compact
@@ -942,7 +946,7 @@ function ResultDiffView(props: { baseline: PinnedQueryResult; current: QueryResu
           columns={gridColumns()}
           data={gridData()}
           rowHeight={gridRowHeight()}
-          headerHeight={28}
+          headerHeight={gridRowHeight()}
           fontFamily={gridFontFamily()}
           fontSize={gridFontSize()}
           stripe={gridStripe()}
@@ -975,7 +979,7 @@ export function ResultHeader() {
     resultCollapsed.set(false);
   };
   return (
-    <View class="flex-row items-stretch h-8 pl-1 pr-1.5 gap-2 border-b border-border bg-background">
+    <View class="flex-row items-stretch h-8 pl-1 pr-1.5 gap-2 border-b border-border bg-background min-w-0 overflow-hidden">
       <TabBar
         label="结果面板"
         value={resultCollapsed() ? "" : activePin() || resultPane() === "message" ? resultPane() : "result"}
@@ -991,7 +995,7 @@ export function ResultHeader() {
           <>
             {run()?.result && run()!.result!.columns.length > 0 ? (
               <Button
-                label={diffPinId() === activePin()!.id ? "退出对比" : "与当前结果对比"}
+                label={diffPinId() === activePin()!.id ? "退出对比" : "对比差异"}
                 accessibilityLabel={diffPinId() === activePin()!.id ? "退出差异对比" : "与当前查询结果对比差异"}
                 variant={diffPinId() === activePin()!.id ? "secondary" : "ghost"}
                 size="sm"
@@ -1060,7 +1064,7 @@ export function ResultHeader() {
           />
         ))}
       </View>
-      <View class="justify-center">
+      <View class="justify-center shrink-0">
         <IconButton
           label={resultCollapsed() ? "展开结果面板" : "收起结果面板"}
           icon={resultCollapsed() ? "chevron-up" : "chevron-down"}
@@ -1130,7 +1134,7 @@ export function ResultGrid() {
     <View class="flex-1 bg-background">
       <ResultHeader />
       {!activePinned() && resultPane() !== "message" && multiResults() ? (
-        <View class="flex-row items-center gap-1 px-2 h-7 border-b border-border bg-muted/40">
+        <Scroll horizontal scrollbar={false} smoothWheel class="h-7 border-b border-border bg-muted/40" contentClass="flex-row items-center gap-1 px-2 h-7">
           {multiResults()!.map((entry, idx) => {
             const active = () => selectedSet() === idx;
             const rows = entry.result.totalRows ?? entry.result.rows.length;
@@ -1138,20 +1142,20 @@ export function ResultGrid() {
               <BaseButton
                 accessibilityLabel={`结果集 ${idx + 1}`}
                 tooltip={entry.sql.replace(/\s+/g, " ").slice(0, 140)}
-                class={`px-2 h-5 justify-center rounded transition-colors duration-100 ${
+                class={`px-2 h-5 shrink-0 justify-center rounded transition-colors duration-100 ${
                   active()
                     ? "bg-background border border-border shadow-2xs"
                     : "hover:bg-background/60"
                 }`}
                 onPress={() => selectedSet.set(idx)}
               >
-                <Text class={active() ? "text-ui-xs font-medium text-foreground" : "text-ui-xs text-muted-foreground"}>
+                <Text class={`line-clamp-1 ${active() ? "text-ui-xs font-medium text-foreground" : "text-ui-xs text-muted-foreground"}`}>
                   {`结果 ${idx + 1} (${rows} 行)`}
                 </Text>
               </BaseButton>
             );
           })}
-        </View>
+        </Scroll>
       ) : null}
       <View class={queryTab()?.running ? "h-[2px] bg-signal transition-colors duration-150" : "h-[2px] bg-transparent transition-colors duration-150"} />
       {activePinned() ? (

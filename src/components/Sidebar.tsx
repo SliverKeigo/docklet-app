@@ -69,7 +69,7 @@ function Item(props: { label: string; destructive?: boolean; onSelect: () => voi
       destructive={props.destructive}
       onSelect={props.onSelect}
     >
-      <Text class={props.destructive ? "text-ui text-destructive" : "text-ui text-foreground"}>{props.label}</Text>
+      <Text class={`line-clamp-1 ${props.destructive ? "text-ui text-destructive" : "text-ui text-foreground"}`}>{props.label}</Text>
     </MenuItem>
   );
 }
@@ -362,8 +362,8 @@ export function Sidebar() {
           if (open && selectedNodeId() !== entry.id) queueMicrotask(() => selectNode(entry.id));
         }}
         trigger={
-          <View class="flex-row items-center gap-1.5 h-7 pr-2" style={{ paddingLeft: 4 + entry.depth * 14 }}>
-            <View class="w-3 items-center">
+          <View class="flex-row items-center gap-1.5 h-7 pr-2 min-w-0" style={{ paddingLeft: 4 + entry.depth * 14 }}>
+            <View class="w-3 shrink-0 items-center">
               {entry.folder ? (
                 // Read inside JSX so the chevron follows `expanded` as it changes.
                 <Icon name={expandedSet().has(entry.id) ? "chevron-down" : "chevron-right"} size={11} />
@@ -373,8 +373,8 @@ export function Sidebar() {
               <Text
                 class={
                   entry.label.startsWith("连接失败")
-                    ? "flex-1 text-ui-sm text-destructive line-clamp-1"
-                    : "flex-1 text-ui-sm italic text-muted-foreground line-clamp-1"
+                    ? "flex-1 min-w-0 text-ui-sm text-destructive line-clamp-1"
+                    : "flex-1 min-w-0 text-ui-sm italic text-muted-foreground line-clamp-1"
                 }
               >
                 {entry.label.startsWith("连接失败") ? `${entry.label}（双击重试）` : entry.label}
@@ -385,8 +385,8 @@ export function Sidebar() {
                 <Text
                   class={
                     entry.depth === 0
-                      ? "flex-1 text-ui font-medium text-sidebar-foreground line-clamp-1"
-                      : "flex-1 text-ui text-sidebar-foreground line-clamp-1"
+                      ? "flex-1 min-w-0 text-ui font-medium text-sidebar-foreground line-clamp-1"
+                      : "flex-1 min-w-0 text-ui text-sidebar-foreground line-clamp-1"
                   }
                 >
                   {entry.label}
@@ -394,11 +394,11 @@ export function Sidebar() {
               </>
             )}
             {connection ? (
-              <View class="flex-row items-center gap-1">
+              <View class="flex-row items-center gap-1 shrink-0">
                 {sessions()[connection.id]?.state === "connecting" ? (
                   <Badge tone="warning" label="连接中…" />
                 ) : null}
-                {connection.group?.trim() ? <Badge tone="neutral" label={connection.group.trim()} /> : null}
+                {connection.group?.trim() ? <Badge tone="neutral" class="max-w-14" label={connection.group.trim()} /> : null}
                 {connection.environment ? (
                   <Badge tone={ENVIRONMENT_META[connection.environment].tone} label={ENVIRONMENT_META[connection.environment].label} />
                 ) : null}
@@ -410,8 +410,8 @@ export function Sidebar() {
                     ({ open: "success", error: "danger", connecting: "warning" } as const)[sessions()[connection.id]?.state as "open"] ?? "neutral"
                   }
                 />
-                <View class="px-1.5 h-[17px] justify-center rounded bg-muted border border-border/60">
-                  <Text class="text-ui-xs text-muted-foreground">{KIND_LABELS[connection.config.kind]}</Text>
+                <View class="px-1.5 h-[18px] shrink-0 justify-center rounded bg-muted border border-border/60">
+                  <Text class="text-ui-xs text-muted-foreground line-clamp-1">{KIND_LABELS[connection.config.kind]}</Text>
                 </View>
               </View>
             ) : null}
@@ -513,14 +513,14 @@ export function Sidebar() {
             return (
               <BaseButton
                 accessibilityLabel={`按分组筛选：${item.label}`}
-                class={`px-1.5 h-5 justify-center rounded text-ui-xs transition-colors duration-100 ${
+                class={`max-w-full overflow-hidden px-1.5 h-5 justify-center rounded text-ui-xs transition-colors duration-100 ${
                   active()
                     ? "bg-signal text-signal-foreground"
                     : "bg-background/70 border border-border/70 hover:bg-accent"
                 }`}
                 onPress={() => groupFilter.set(item.id)}
               >
-                <Text class={active() ? "text-ui-xs font-medium text-signal-foreground" : "text-ui-xs text-muted-foreground"}>{item.label}</Text>
+                <Text class={`line-clamp-1 ${active() ? "text-ui-xs font-medium text-signal-foreground" : "text-ui-xs text-muted-foreground"}`}>{item.label}</Text>
               </BaseButton>
             );
           })}
@@ -540,8 +540,8 @@ export function Sidebar() {
                   onPress={() => void openPinned(item)}
                 >
                   <Icon name={item.view ? "view" : "table"} size={12} tone="signal" />
-                  <Text class="flex-1 text-ui-xs font-medium text-sidebar-foreground line-clamp-1">{item.name}</Text>
-                  <Text class="text-ui-xs text-muted-foreground line-clamp-1">{item.connName}</Text>
+                  <Text class="flex-1 min-w-0 text-ui-xs font-medium text-sidebar-foreground line-clamp-1">{item.name}</Text>
+                  <Text class="max-w-20 shrink-0 text-ui-xs text-muted-foreground line-clamp-1">{item.connName}</Text>
                 </BaseButton>
                 <IconButton
                   label={`取消收藏 ${item.name}`}

@@ -61,15 +61,15 @@ function NoTabs() {
       onPress={onPress}
     >
       <Icon name={icon} size={15} tone="muted-foreground" />
-      <Text class="flex-1 text-ui text-foreground">{label}</Text>
-      <View class="px-1.5 h-5 justify-center rounded border border-border bg-muted">
+      <Text class="flex-1 min-w-0 text-ui text-foreground line-clamp-1">{label}</Text>
+      <View class="px-1.5 h-5 shrink-0 justify-center rounded border border-border bg-muted">
         <Text class="text-ui-xs font-mono text-muted-foreground">{keymap.label(keys)}</Text>
       </View>
     </BaseButton>
   );
   return (
     <View class="flex-1 items-center justify-center bg-background">
-      <View class="w-72 gap-1">
+      <View class="w-80 gap-1">
         <Text class="px-3 pb-2 text-ui-sm text-muted-foreground">没有打开的标签</Text>
         {command("query", "新建查询", SHORTCUTS.newQuery, newQuery)}
         {command("search", "打开表或视图", SHORTCUTS.quickOpen, () => quickOpen.set(true))}

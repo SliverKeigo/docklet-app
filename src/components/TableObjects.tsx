@@ -75,10 +75,10 @@ function withDetails(render: (details: TableDetails) => JSX.Element): JSX.Elemen
 
 function Toolbar(props: { children?: JSX.Element; hint?: string }) {
   return (
-    <View class="flex-row items-center gap-1 px-2 h-9 border-b border-border bg-muted/60">
+    <View class="flex-row items-center gap-1 px-2 h-9 border-b border-border bg-muted/60 min-w-0">
       {props.children}
-      <View class="flex-1" />
-      {props.hint ? <Text class="pr-1 text-ui-xs text-muted-foreground">{props.hint}</Text> : null}
+      <View class="flex-1 min-w-2" />
+      {props.hint ? <Text class="pr-1 min-w-0 shrink text-ui-xs text-muted-foreground line-clamp-1">{props.hint}</Text> : null}
       <IconButton label="重新读取" icon="refresh" size="sm" onPress={() => refreshDetails()} />
     </View>
   );
@@ -433,10 +433,10 @@ export function TriggersPane() {
 
 function Fact(props: { label: string; value: string; note?: string }) {
   return (
-    <View class="flex-row items-baseline gap-3 h-7">
-      <Text class="w-28 text-ui-sm text-muted-foreground text-right">{props.label}</Text>
-      <Text class="text-ui-sm text-foreground font-mono">{props.value}</Text>
-      {props.note ? <Text class="text-ui-xs text-muted-foreground">{props.note}</Text> : null}
+    <View class="flex-row items-start gap-3 min-h-7 py-1 min-w-0">
+      <Text class="w-28 shrink-0 text-ui-sm text-muted-foreground text-right">{props.label}</Text>
+      <Text class="shrink-0 text-ui-sm text-foreground font-mono">{props.value}</Text>
+      {props.note ? <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground">{props.note}</Text> : null}
     </View>
   );
 }
@@ -580,7 +580,7 @@ export function DdlPane(props: { pending: string[] }) {
         />
       </View>
       {loaded()?.state === "error" ? (
-        <View class="px-3 pt-2">
+        <View class="px-3 py-2">
           <Notice tone="warning" text="没能从数据库读取 DDL，下面是根据列信息生成的简化版本" />
         </View>
       ) : null}

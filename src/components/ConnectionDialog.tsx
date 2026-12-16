@@ -293,7 +293,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         </>
       }
     >
-      <Scroll class="max-h-[380px]">
+      <Scroll class="max-h-[380px] shrink min-h-0">
         <View class="gap-3 px-5 pt-1 pb-4">
           {!props.editing ? (
             <Row
@@ -468,7 +468,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
                     <Row label="私钥路径" hint="留空则使用默认 ~/.ssh 私钥或 ssh-agent">
                       <View class="flex-row items-center gap-1.5">
                         <View class="flex-1"><TextField label="SSH 私钥路径" mono value={sshKeyPath()} placeholder="~/.ssh/id_ed25519" onChange={(v) => sshKeyPath.set(v)} /></View>
-                        <Button label="选择私钥…" size="sm" variant="secondary" onPress={() => pickInto(files.pickSshKey, sshKeyPath, "选择私钥")} />
+                        <Button label="选择私钥…" variant="secondary" onPress={() => pickInto(files.pickSshKey, sshKeyPath, "选择私钥")} />
                       </View>
                     </Row>
                   ) : null}
@@ -486,7 +486,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
 
       </Scroll>
       {saveError() || test().kind !== "idle" ? (
-        <View class="gap-2 px-5 py-3 border-t border-border bg-popover">
+        <View class="gap-2 px-5 py-3 border-t border-border bg-popover shrink-0">
           {saveError() ? <Notice tone="danger" text={saveError()!} /> : null}
           {test().kind !== "idle" ? (
             <Notice tone={test().kind === "ok" ? "success" : test().kind === "error" ? "danger" : "neutral"} text={testNotice()} />

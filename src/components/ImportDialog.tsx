@@ -137,20 +137,20 @@ export function ImportDialog() {
           </View>
         ) : !file() ? (
           <Empty icon="upload" title="选择要导入的文件" detail="支持 CSV、TSV 和 Excel（.xlsx / .xls）。CSV 可以是 UTF-8 或 GBK 编码。">
-            <View class="flex-row gap-2 items-center">
+            <View class="items-center gap-2 max-w-md">
               <Button label={opening() ? "正在读取文件…" : "选择文件…"} variant="primary" disabled={opening()} onPress={() => void use(files.openImport())} />
+              {error() ? <Notice tone="danger" text={error()!} /> : null}
             </View>
-            {error() ? <Notice tone="danger" text={error()!} /> : null}
           </Empty>
         ) : outcome() ? (
           <Result outcome={outcome()!} table={`${schema}.${table}`} pending={!!transactionOf(connectionId)?.pending} />
         ) : (
           <>
             <View class="px-4 py-3 gap-2 border-b border-border">
-              <View class="flex-row items-center gap-3">
-                <Text class="flex-1 text-ui text-foreground line-clamp-1">{`${file()!.name}${file()!.sheet ? ` · ${file()!.sheet}` : ""} · ${file()!.rowCount} 行`}</Text>
+              <View class="flex-row items-center gap-3 min-w-0">
+                <Text class="flex-1 min-w-0 text-ui text-foreground line-clamp-1">{`${file()!.name}${file()!.sheet ? ` · ${file()!.sheet}` : ""} · ${file()!.rowCount} 行`}</Text>
                 {file()!.sheets.length > 1 ? (
-                  <View class="w-44">
+                  <View class="w-44 shrink-0">
                     <SelectField
                       label="工作表"
                       compact
@@ -175,10 +175,10 @@ export function ImportDialog() {
               ) : null}
               {error() ? <Notice tone="danger" text={error()!} /> : null}
             </View>
-            <View class="flex-row px-4 h-7 items-center border-b border-border bg-muted">
-              <Text class="w-56 text-ui-xs text-muted-foreground">表中的列</Text>
-              <Text class="w-52 text-ui-xs text-muted-foreground">取自文件中的列</Text>
-              <Text class="flex-1 text-ui-xs text-muted-foreground">前几行的值</Text>
+            <View class="flex-row px-4 h-7 gap-2 items-center border-b border-border bg-muted">
+              <Text class="w-56 shrink-0 text-ui-xs text-muted-foreground">表中的列</Text>
+              <Text class="w-52 shrink-0 text-ui-xs text-muted-foreground">取自文件中的列</Text>
+              <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground">前几行的值</Text>
             </View>
             <Scroll class="flex-1">
               <View class="px-4">

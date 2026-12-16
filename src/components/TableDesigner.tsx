@@ -1,6 +1,6 @@
 // The tab of one table or view: its rows, structure, indexes/constraints, and DDL.
 // Column edits (add, alter, drop) are staged first and applied together after confirmation.
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import { DataTable, type DataTableContextMenu } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { columnType, draftOf, emptyDraft, quoteIdentifier, storedName, structureSql, type ColumnDraft, type StructureChange } from "../sql/ddl";
@@ -169,7 +169,7 @@ export function TableDesigner(props: { tabId: string }) {
   return (
     <View class="flex-1 bg-background">
       <View
-        class={`flex-row items-center gap-2 pl-2 pr-3 h-9 border-b ${
+        class={`flex-row items-center gap-2 pl-2 pr-3 h-9 border-b min-w-0 overflow-hidden ${
           connection()?.environment === "prod" ? "border-destructive/40 bg-destructive/8" : "border-border/80 bg-background"
         }`}
       >
@@ -204,11 +204,11 @@ export function TableDesigner(props: { tabId: string }) {
         {readOnly() ? <Badge tone="warning" label="只读保护" /> : null}
         {object().view ? <Badge label="视图" /> : null}
         {connected() ? null : <Badge tone="danger" label="未连接" />}
-        <View class="flex-row items-center gap-1.5 px-2 h-6 rounded-md bg-muted/60 shrink">
+        <View class="flex-row items-center gap-1.5 px-2 h-6 max-w-[220px] min-w-0 shrink overflow-hidden rounded-(--radius) bg-muted/60">
           <Icon name={object().view ? "view" : "table"} size={12} tone="muted-foreground" />
-          <View class="flex-row items-center shrink">
-            <Text class="text-ui-xs font-mono text-muted-foreground">{`${object().schema}.`}</Text>
-            <Text class="text-ui-xs font-mono font-medium text-foreground line-clamp-1">{object().name}</Text>
+          <View class="flex-row items-center min-w-0 shrink overflow-hidden">
+            <Text class="shrink text-ui-xs font-mono text-muted-foreground line-clamp-1">{`${object().schema}.`}</Text>
+            <Text class="min-w-0 shrink text-ui-xs font-mono font-medium text-foreground line-clamp-1">{object().name}</Text>
           </View>
         </View>
       </View>
@@ -232,7 +232,7 @@ export function TableDesigner(props: { tabId: string }) {
         isActive() ? <InfoPane /> : null
       ) : (
         <View class="flex-1">
-          <View class="flex-row items-center gap-1 px-2 h-9 border-b border-border bg-muted/60">
+          <View class="flex-row items-center gap-1 px-2 h-9 border-b border-border bg-muted/60 min-w-0">
             <Button label="添加列" icon="plus" variant="ghost" size="sm" disabled={object().view || readOnly()} onPress={addColumn} />
             <Button
               label="编辑"
@@ -313,32 +313,34 @@ export function TableDesigner(props: { tabId: string }) {
 
           {changes().length ? (
             <View class="border-t border-border bg-muted/60">
-              <View class="flex-row items-center gap-2 pl-3 pr-2 h-10">
-                <Text class="text-ui-sm font-semibold text-foreground">{`${changes().length} 处结构修改尚未执行`}</Text>
-                <Text class="flex-1 text-ui-xs text-muted-foreground line-clamp-1">
+              <View class="flex-row items-center gap-2 pl-3 pr-2 h-10 min-w-0">
+                <Text class="shrink-0 text-ui-sm font-semibold text-foreground line-clamp-1">{`${changes().length} 处结构修改尚未执行`}</Text>
+                <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground line-clamp-1">
                   执行前会先确认；结构修改执行后立即生效，不能回滚
                 </Text>
                 <Button label="撤销全部修改" variant="ghost" size="sm" onPress={() => clearChanges(tab().id)} />
-                <Button label="在查询编辑器中打开 SQL" size="sm" onPress={() => newQueryTab(statements().join("\n"), `${object().name} 修改`, tab().connectionId)} />
+                <Button label="在查询中打开" accessibilityLabel="在查询编辑器中打开 SQL" size="sm" onPress={() => newQueryTab(statements().join("\n"), `${object().name} 修改`, tab().connectionId)} />
                 <Button label="执行修改" icon="play" variant="primary" size="sm" onPress={() => void applyStructureChanges(tab().id)} />
               </View>
-              <View class="pb-1">
-                {changes().map((change) => (
-                  <View class="flex-row items-center gap-2 pl-3 pr-2 h-7">
-                    <Badge tone={KIND[change.kind].tone} label={KIND[change.kind].label} />
-                    <Text class="flex-1 text-ui-sm font-mono text-foreground line-clamp-1">
-                      {structureSql(object().schema, object().name, [change], dialect()).join("  ")}
-                    </Text>
-                    <IconButton
-                      label={`撤销 ${change.kind === "add" ? quoteIdentifier(change.column.name, dialect()) : change.original.name} 的修改`}
-                      icon="close"
-                      tone="muted-foreground"
-                      size="sm"
-                      onPress={() => unstageChange(tab().id, change)}
-                    />
-                  </View>
-                ))}
-              </View>
+              <Scroll class="max-h-36">
+                <View class="pb-1">
+                  {changes().map((change) => (
+                    <View class="flex-row items-center gap-2 pl-3 pr-2 h-7 min-w-0">
+                      <Badge tone={KIND[change.kind].tone} label={KIND[change.kind].label} />
+                      <Text class="flex-1 min-w-0 text-ui-sm font-mono text-foreground line-clamp-1">
+                        {structureSql(object().schema, object().name, [change], dialect()).join("  ")}
+                      </Text>
+                      <IconButton
+                        label={`撤销 ${change.kind === "add" ? quoteIdentifier(change.column.name, dialect()) : change.original.name} 的修改`}
+                        icon="close"
+                        tone="muted-foreground"
+                        size="sm"
+                        onPress={() => unstageChange(tab().id, change)}
+                      />
+                    </View>
+                  ))}
+                </View>
+              </Scroll>
             </View>
           ) : null}
         </View>

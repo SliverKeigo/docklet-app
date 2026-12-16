@@ -197,7 +197,7 @@ export function QuickOpen() {
       onClose={close}
       onCancel={close}
     >
-      <View class="w-[540px] rounded-(--radius-panel) bg-popover border border-border shadow-xl overflow-hidden">
+      <View class="w-[540px] max-w-[96%] max-h-[85%] rounded-(--radius-panel) bg-popover border border-border shadow-xl overflow-hidden">
         <Command
           autoFocus
           items={items()}
@@ -213,9 +213,9 @@ export function QuickOpen() {
           renderItem={(item) => {
             const cmd = item.id.startsWith("cmd:") ? commandById().get(item.id) : undefined;
             return (
-              <View class="flex-1 flex-row items-center gap-2">
+              <View class="flex-1 min-w-0 flex-row items-center gap-2">
                 <Icon name={iconFor(item.id)} size={13} tone={item.id.startsWith("cmd:") ? "signal" : "muted-foreground"} />
-                <Text class="flex-1 text-ui text-foreground line-clamp-1">{item.label}</Text>
+                <Text class="flex-1 min-w-0 text-ui text-foreground line-clamp-1">{item.label}</Text>
                 {cmd?.keys ? <Kbd keys={cmd.keys} /> : null}
               </View>
             );

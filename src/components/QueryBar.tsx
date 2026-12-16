@@ -150,13 +150,13 @@ export function QueryBar() {
       {/* Right: target connection, environment / read-only guard, default schema & scope */}
       <View class="flex-row items-center gap-1.5 min-w-0 shrink">
         {scopeText() ? (
-          <View class="px-2 h-5 justify-center rounded bg-muted border border-border min-w-0 shrink">
+          <View class="px-2 h-5 max-w-44 justify-center rounded bg-muted border border-border min-w-0 shrink">
             <Text class="text-ui-xs text-muted-foreground line-clamp-1">{scopeText()}</Text>
           </View>
         ) : null}
         <Dot tone={dotTone()} />
         <Text class="text-ui-xs text-muted-foreground shrink-0">连接</Text>
-        <View class="w-32 shrink-0">
+        <View class="w-36 shrink-0">
           {connections().length ? (
             <SelectField
               label="查询的连接"
@@ -190,6 +190,7 @@ export function QueryBar() {
             accessibilityLabel="选择显示的模式"
             variant="ghost"
             size="sm"
+            class="max-w-36"
             hint="点击切换或选择侧边栏显示的模式"
             onPress={() => connectionId() && schemaPicker.set(connectionId()!)}
           />

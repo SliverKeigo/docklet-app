@@ -134,7 +134,7 @@ export async function loadLocalUpdateState() {
   }
 }
 
-const FALLBACK_APP_VERSION = "0.3.11";
+const FALLBACK_APP_VERSION = "0.3.12";
 
 /** Non-blocking background check against GitHub Releases (never downloads or installs, ignores offline errors). */
 export async function checkRemoteUpdatesSilent() {
@@ -265,11 +265,11 @@ function DriverRow(props: { id: string; first: boolean }) {
   return (
     <View class={props.first ? "" : "border-t border-border"}>
       <View class="flex-row items-center gap-3 px-4 min-h-14 py-2">
-        <View class="w-8 h-8 items-center justify-center rounded-(--radius) bg-muted">
+        <View class="w-8 h-8 shrink-0 items-center justify-center rounded-(--radius) bg-muted">
           <Icon name="database" size={15} tone="muted-foreground" />
         </View>
-        <View class="flex-1 gap-0.5">
-          <View class="flex-row items-center gap-2">
+        <View class="flex-1 min-w-0 gap-0.5">
+          <View class="flex-row flex-wrap items-center gap-2">
             <Text class="text-ui font-medium text-foreground">{name()}</Text>
             <Text class="text-ui-xs font-mono text-muted-foreground">{driver()?.version ?? entry()?.version ?? ""}</Text>
             <View class="flex-row items-center gap-1">
@@ -639,7 +639,7 @@ function AppearanceSection() {
               return (
                 <BaseButton
                   accessibilityLabel={`主题 ${preset.name}`}
-                  class={`w-[100px] p-2 gap-1.5 rounded-(--radius) border transition-colors duration-100 ${active() ? "border-signal bg-signal/8" : "border-border bg-background hover:bg-accent/50"}`}
+                  class={`flex-1 min-w-[92px] p-2 gap-1.5 rounded-(--radius) border transition-colors duration-100 ${active() ? "border-signal bg-signal/8" : "border-border bg-background hover:bg-accent/50"}`}
                   onPress={() => updateAppearance({ themePreset: preset.id })}
                 >
                   <View class="flex-row h-4 rounded overflow-hidden border border-border/60">
@@ -862,7 +862,7 @@ function UpdateSection() {
         <Group>
           {/* Release header band */}
           <View class="flex-row items-center gap-3 px-4 py-3.5 border-b border-border bg-signal/5">
-            <View class="w-9 h-9 items-center justify-center rounded-(--radius) bg-signal/12 border border-signal/25">
+            <View class="w-9 h-9 shrink-0 items-center justify-center rounded-(--radius) bg-signal/12 border border-signal/25">
               <Icon name="download" size={16} tone="signal" />
             </View>
             <View class="flex-1 min-w-0 gap-1">
@@ -911,9 +911,9 @@ function UpdateSection() {
 
           {downloading() ? (
             <View class="px-4 pb-3 gap-1.5">
-              <View class="flex-row items-center justify-between">
-                <Text class="text-ui-xs text-muted-foreground">{`正在下载 ${result()!.assetName ?? "更新包"}…`}</Text>
-                <Text class="text-ui-xs font-mono text-foreground">
+              <View class="flex-row items-center justify-between gap-2 min-w-0">
+                <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground line-clamp-1">{`正在下载 ${result()!.assetName ?? "更新包"}…`}</Text>
+                <Text class="shrink-0 text-ui-xs font-mono text-foreground">
                   {`${pct()}% · ${formatBytes(progress().received)}${progress().total || result()!.assetSize ? ` / ${formatBytes(progress().total || result()!.assetSize!)}` : ""}`}
                 </Text>
               </View>
@@ -1277,17 +1277,15 @@ function ExtensionsSection() {
 
       {/* Search + status tabs stay mounted continuously so typing never loses focus. */}
       <View class="gap-2">
-        <View class="flex-row items-center gap-2">
-          <View class="flex-1">
-            <SearchField
-              label="搜索扩展"
-              size="sm"
-              placeholder="搜索扩展名称、功能或入口…"
-              clearLabel="清除搜索"
-              value={query()}
-              onChange={(v) => query.set(v)}
-            />
-          </View>
+        <SearchField
+          label="搜索扩展"
+          size="sm"
+          placeholder="搜索扩展名称、功能或入口…"
+          clearLabel="清除搜索"
+          value={query()}
+          onChange={(v) => query.set(v)}
+        />
+        <View class="flex-row flex-wrap items-center gap-2">
           <Segmented<ExtFilterStatus>
             label="筛选扩展状态"
             bareLabels
@@ -1295,6 +1293,9 @@ function ExtensionsSection() {
             options={statusOptions()}
             onChange={(v) => statusFilter.set(v)}
           />
+          {hasActiveFilter() ? (
+            <Button label="重置筛选" variant="ghost" size="sm" onPress={resetFilters} />
+          ) : null}
         </View>
         <View class="flex-row flex-wrap items-center gap-1.5">
           {activeCategoryTabs().map((tab) => {
@@ -1303,23 +1304,20 @@ function ExtensionsSection() {
               <BaseButton
                 accessibilityLabel={`分类筛选 ${tab.label}`}
                 selected={active}
-                class={`flex-row items-center gap-1 px-2.5 h-6 rounded-full border ${
+                class={`flex-row items-center gap-1 px-2.5 h-6 shrink-0 rounded-(--radius) border transition-colors duration-100 ${
                   active
                     ? "bg-signal/12 border-signal/35"
                     : "bg-card border-border hover:bg-accent"
                 }`}
                 onPress={() => categoryFilter.set(tab.id)}
               >
-                <Text class={`text-ui-xs ${active ? "font-medium text-signal" : "text-muted-foreground"}`}>{tab.label}</Text>
+                <Text class={`text-ui-xs line-clamp-1 ${active ? "font-medium text-signal" : "text-muted-foreground"}`}>{tab.label}</Text>
                 {tab.id !== "all" ? (
                   <Text class={`text-ui-xs font-mono ${active ? "text-signal" : "text-muted-foreground/70"}`}>{String(tab.count)}</Text>
                 ) : null}
               </BaseButton>
             );
           })}
-          {hasActiveFilter() ? (
-            <Button label="重置筛选" variant="ghost" size="sm" onPress={resetFilters} />
-          ) : null}
         </View>
       </View>
 
@@ -1347,10 +1345,10 @@ function ExtensionsSection() {
             return (
               <View class={i > 0 ? "border-t border-border" : ""}>
                 <View class="flex-row items-center gap-3 px-4 min-h-14 py-2">
-                  <View class={`w-8 h-8 items-center justify-center rounded-(--radius) ${item.installed?.enabled ? "bg-signal/12" : "bg-muted"}`}>
+                  <View class={`w-8 h-8 shrink-0 items-center justify-center rounded-(--radius) ${item.installed?.enabled ? "bg-signal/12" : "bg-muted"}`}>
                     <Icon name={catMeta.icon} size={15} tone={item.installed?.enabled ? "signal" : "muted-foreground"} />
                   </View>
-                  <View class="flex-1 gap-0.5">
+                  <View class="flex-1 min-w-0 gap-0.5">
                     <View class="flex-row items-center gap-1.5 flex-wrap">
                       <Text class="text-ui font-medium text-foreground">{item.name}</Text>
                       <Text class="text-ui-xs font-mono text-muted-foreground">{`v${item.version}`}</Text>
@@ -1461,12 +1459,12 @@ function ExtensionsSection() {
       <View class="rounded-(--radius-panel) border border-border bg-card overflow-hidden">
         <BaseButton
           accessibilityLabel="展开开发调试本地扩展安装"
-          class="flex-row items-center gap-2 px-4 h-10 hover:bg-accent"
+          class="flex-row items-center gap-2 px-4 h-10 min-w-0 hover:bg-accent"
           onPress={() => devOpen.set(!devOpen())}
         >
           <Icon name={devOpen() ? "chevron-down" : "chevron-right"} size={12} tone="muted-foreground" />
-          <Text class="text-ui-sm text-muted-foreground flex-1">开发调试：按本地路径加载扩展</Text>
-          <Text class="text-ui-xs font-mono text-muted-foreground/70">{nativeExtensions.directory() || "extensions"}</Text>
+          <Text class="flex-1 min-w-0 text-ui-sm text-muted-foreground line-clamp-1">开发调试：按本地路径加载扩展</Text>
+          <Text class="max-w-[220px] shrink text-ui-xs font-mono text-muted-foreground/70 line-clamp-1">{nativeExtensions.directory() || "extensions"}</Text>
         </BaseButton>
         {devOpen() ? (
           <View class="px-4 py-2.5 border-t border-border flex-row items-center gap-2">
@@ -1606,12 +1604,14 @@ function GeneralSection() {
       <SectionTitle title="通用" />
       <Group>
         <SettingRow label="每页行数" detail="SELECT 结果按页读取；「全部行」一次取完" first>
-          <SelectField
-            label="查询结果每页行数"
-            value={String(resultPageSize())}
-            items={[...PAGE_SIZES.map((n) => ({ value: String(n), title: `${n} 行` })), { value: "0", title: "全部行" }]}
-            onChange={(value) => void setResultPageSize(Number(value))}
-          />
+          <View class="w-36 shrink-0">
+            <SelectField
+              label="查询结果每页行数"
+              value={String(resultPageSize())}
+              items={[...PAGE_SIZES.map((n) => ({ value: String(n), title: `${n} 行` })), { value: "0", title: "全部行" }]}
+              onChange={(value) => void setResultPageSize(Number(value))}
+            />
+          </View>
         </SettingRow>
       </Group>
 
@@ -1790,13 +1790,13 @@ export function SettingsDialog() {
   };
   return (
     <Panel label="设置" title="设置" width="xl" height="h-[540px]" closeButton onClose={close}>
-      <View class="flex-1 flex-row border-t border-border">
-        <View class="w-36 gap-0.5 p-2 border-r border-border bg-sidebar">
+      <View class="flex-1 flex-row border-t border-border min-w-0">
+        <View class="w-36 shrink-0 gap-0.5 p-2 border-r border-border bg-sidebar">
           {([["drivers", "database", "驱动"], ["extensions", "folder", "扩展"], ["appearance", "sun", "外观"], ["general", "settings", "通用"], ["update", "download", "更新"]] as [Section, IconName, string][]).map(([id, icon, label]) => (
             <NavItem icon={icon} label={label} badge={navBadge(id)} selected={section() === id} onPress={() => section.set(id)} />
           ))}
         </View>
-        <Scroll class="flex-1">
+        <Scroll class="flex-1 min-w-0">
           <View class="px-6 py-5">
             {section() === "drivers" ? <DriversSection /> : section() === "extensions" ? <ExtensionsSection /> : section() === "appearance" ? <AppearanceSection /> : section() === "update" ? <UpdateSection /> : <GeneralSection />}
           </View>

@@ -348,9 +348,9 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
       {/* Controls bar: target table picker + declarative extension options + exports */}
       <View class="px-4 py-2 gap-2 border-b border-border bg-muted/25">
         {needsTargetTable ? (
-          <View class="flex-row items-center gap-2">
-            <Text class="text-ui-xs text-muted-foreground">对比目标</Text>
-            <View class="w-40">
+          <View class="flex-row items-center gap-2 min-w-0">
+            <Text class="shrink-0 text-ui-xs text-muted-foreground">对比目标</Text>
+            <View class="w-40 shrink-0">
               <SelectField
                 label="目标连接"
                 compact
@@ -359,7 +359,7 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
                 onChange={(v) => targetConnId.set(v)}
               />
             </View>
-            <View class="w-36">
+            <View class="w-36 shrink-0">
               <SelectField
                 label="目标模式"
                 compact
@@ -369,7 +369,7 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
                 onChange={(v) => targetSchema.set(v)}
               />
             </View>
-            <View class="flex-1">
+            <View class="flex-1 min-w-0">
               <SelectField
                 label="目标表"
                 compact
@@ -439,18 +439,18 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
         ) : null}
 
         {(response()?.views.length ?? 0) > 1 ? (
-          <View class="flex-row items-center gap-1 pt-0.5">
+          <View class="flex-row flex-wrap items-center gap-1 pt-0.5">
             {response()!.views.map((v, idx) => {
               const active = () => activeViewIdx() === idx;
               return (
                 <BaseButton
                   accessibilityLabel={v.label}
-                  class={`px-2.5 h-6 justify-center rounded-(--radius) transition-colors duration-100 ${
+                  class={`px-2.5 h-6 shrink-0 justify-center rounded-(--radius) transition-colors duration-100 ${
                     active() ? "bg-signal text-signal-foreground" : "bg-background border border-border/70 hover:bg-accent"
                   }`}
                   onPress={() => activeViewIdx.set(idx)}
                 >
-                  <Text class={active() ? "text-ui-xs font-medium text-signal-foreground" : "text-ui-xs text-muted-foreground"}>
+                  <Text class={`line-clamp-1 ${active() ? "text-ui-xs font-medium text-signal-foreground" : "text-ui-xs text-muted-foreground"}`}>
                     {v.label}
                   </Text>
                 </BaseButton>
@@ -595,7 +595,6 @@ export function ExtensionDialog(props: { invocation: ExtensionInvocation; onClos
       icon="settings"
       width="xl"
       height="h-[540px]"
-      closeButton
       onClose={props.onClose}
       footer={<Button label="关闭" onPress={props.onClose} />}
     >

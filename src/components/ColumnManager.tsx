@@ -222,12 +222,12 @@ export function ColumnManager(props: ColumnManagerProps) {
         <View
           role="button"
           accessibilityLabel={props.accessibilityLabel}
-          class={`flex-row items-center justify-center h-6 px-2 gap-1 rounded-(--radius) transition-colors duration-100 hover:bg-accent active:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 ${
+          class={`flex-row items-center justify-center shrink-0 h-6 px-2 gap-1 rounded-(--radius) transition-colors duration-100 hover:bg-accent active:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 ${
             customized() || open() ? "bg-accent" : ""
           }`}
         >
           <Icon name="table" size={13} tone="foreground" />
-          <Text class="text-ui-sm text-foreground">{props.triggerLabel()}</Text>
+          <Text class="text-ui-sm text-foreground line-clamp-1">{props.triggerLabel()}</Text>
           <Hint text="搜索、勾选显隐、拖动调序或固定列" />
         </View>
       }
@@ -261,8 +261,8 @@ export function ColumnManager(props: ColumnManagerProps) {
               <BaseButton
                 class={
                   tab() === item.id
-                    ? "px-2 h-6 justify-center rounded bg-card border border-border shadow-xs"
-                    : "px-2 h-6 justify-center rounded border border-transparent hover:bg-card/70"
+                    ? "px-2 h-6 shrink-0 justify-center rounded-(--radius-inner) bg-card border border-border shadow-xs"
+                    : "px-2 h-6 shrink-0 justify-center rounded-(--radius-inner) border border-transparent hover:bg-card/70"
                 }
                 accessibilityLabel={item.label()}
                 selected={tab() === item.id}
@@ -396,7 +396,7 @@ export function ColumnManager(props: ColumnManagerProps) {
                   >
                     {/* Drag grip handle */}
                     <View
-                      class={`w-4 h-7 items-center justify-center rounded ${canDrag() ? "opacity-60 hover:opacity-100" : "opacity-20"}`}
+                      class={`w-4 h-7 shrink-0 items-center justify-center rounded ${canDrag() ? "opacity-60 hover:opacity-100" : "opacity-20"}`}
                       {...pan.panHandlers}
                     >
                       <Text class="text-ui-xs font-mono text-muted-foreground">⋮⋮</Text>
@@ -405,7 +405,7 @@ export function ColumnManager(props: ColumnManagerProps) {
 
                     {/* Clickable checkbox + column name & metadata (toggles visibility without closing) */}
                     <BaseButton
-                      class="flex-1 flex-row items-center gap-2 h-8 px-1 rounded focus-visible:ring-2 focus-visible:ring-ring/50"
+                      class="flex-1 min-w-0 flex-row items-center gap-2 h-8 px-1 rounded focus-visible:ring-2 focus-visible:ring-ring/50"
                       accessibilityLabel={isVisible() ? `隐藏列 ${col.name}` : `显示列 ${col.name}`}
                       onPress={() => {
                         activeKey.set(col.key);
@@ -413,23 +413,23 @@ export function ColumnManager(props: ColumnManagerProps) {
                       }}
                     >
                       <View
-                        class={`w-4 h-4 items-center justify-center rounded-[4px] border ${
+                        class={`w-4 h-4 shrink-0 items-center justify-center rounded-[4px] border ${
                           isVisible() ? "bg-signal border-signal" : "bg-card border-input"
                         }`}
                       >
                         {isVisible() ? <Icon name="check" size={10} tone="signal-foreground" /> : null}
                       </View>
-                      <View class="flex-1 justify-center overflow-hidden">
-                        <View class="flex-row items-center gap-1">
+                      <View class="flex-1 min-w-0 justify-center overflow-hidden">
+                        <View class="flex-row items-center gap-1 min-w-0">
                           <Text
-                            class={`text-ui-sm line-clamp-1 ${
+                            class={`min-w-0 shrink text-ui-sm line-clamp-1 ${
                               isVisible() ? "font-medium text-foreground" : "text-muted-foreground"
                             }`}
                           >
                             {col.name}
                           </Text>
                           {col.primaryKey ? (
-                            <View class="px-1 h-3.5 justify-center rounded bg-signal/15">
+                            <View class="px-1 h-3.5 shrink-0 justify-center rounded bg-signal/15">
                               <Text class="text-[10px] font-medium text-signal">PK</Text>
                             </View>
                           ) : null}
@@ -441,7 +441,7 @@ export function ColumnManager(props: ColumnManagerProps) {
                     </BaseButton>
 
                     {/* Move up / down buttons */}
-                    <View class="flex-row items-center gap-0.5">
+                    <View class="flex-row items-center gap-0.5 shrink-0">
                       <BaseButton
                         class="w-5 h-5 items-center justify-center rounded hover:bg-card disabled:opacity-25"
                         accessibilityLabel={`上移列 ${col.name}`}
@@ -464,7 +464,7 @@ export function ColumnManager(props: ColumnManagerProps) {
 
                     {/* Self-explanatory pin toggle */}
                     <BaseButton
-                      class={`px-1.5 h-5 justify-center rounded border transition-colors duration-100 ${
+                      class={`w-12 h-5 shrink-0 items-center justify-center rounded border transition-colors duration-100 ${
                         isPinned()
                           ? "bg-signal/15 border-signal/50"
                           : "border-transparent hover:border-border hover:bg-card"
@@ -476,7 +476,7 @@ export function ColumnManager(props: ColumnManagerProps) {
                         props.onTogglePin(col.key);
                       }}
                     >
-                      <Text class={isPinned() ? "text-[11px] font-medium text-signal" : "text-[11px] text-muted-foreground"}>
+                      <Text class={`line-clamp-1 ${isPinned() ? "text-[11px] font-medium text-signal" : "text-[11px] text-muted-foreground"}`}>
                         {isPinned() ? "已固定" : "固定"}
                       </Text>
                     </BaseButton>

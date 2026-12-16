@@ -70,7 +70,7 @@ function Transaction() {
                 state()!.pending ? "bg-warning" : state()!.autoCommit ? "bg-muted-foreground" : "bg-success"
               }`}
             />
-            <Text class={state()!.pending ? "text-ui-sm font-medium text-warning" : "text-ui-sm text-muted-foreground"}>
+            <Text class={`line-clamp-1 ${state()!.pending ? "text-ui-sm font-medium text-warning" : "text-ui-sm text-muted-foreground"}`}>
               {state()!.autoCommit ? "自动提交" : state()!.pending ? "手动提交 · 未提交" : "手动提交"}
             </Text>
           </BaseButton>
@@ -142,7 +142,7 @@ export function MainToolbar() {
             onPress={() => quickOpen.set(true)}
           >
             <Icon name="search" size={13} tone="muted-foreground" />
-            <Text class="flex-1 text-ui-sm text-muted-foreground line-clamp-1">搜索表、视图或命令</Text>
+            <Text class="flex-1 min-w-0 text-ui-sm text-muted-foreground line-clamp-1">搜索表、视图或命令</Text>
             <Kbd keys={SHORTCUTS.quickOpen} />
           </BaseButton>
           <Button

@@ -150,10 +150,10 @@ export const GRID_FONT_OPTIONS = [
   { value: "JetBrains Mono", title: "JetBrains Mono" },
 ];
 
-const RADIUS_VALUES: Record<RadiusPreset, { radius: string; panel: string }> = {
-  sharp: { radius: "3px", panel: "6px" },
-  normal: { radius: "6px", panel: "10px" },
-  rounded: { radius: "10px", panel: "14px" },
+const RADIUS_VALUES: Record<RadiusPreset, { radius: string; inner: string; panel: string }> = {
+  sharp: { radius: "3px", inner: "2px", panel: "6px" },
+  normal: { radius: "6px", inner: "4px", panel: "10px" },
+  rounded: { radius: "10px", inner: "8px", panel: "14px" },
 };
 
 const LINE_HEIGHT_MULT: Record<EditorLineHeight, number> = {
@@ -211,6 +211,7 @@ function buildTheme(settings: AppearanceSettings): Theme {
       theme: {
         ...baseTheme.cssVars.theme,
         radius: radius.radius,
+        "radius-inner": radius.inner,
         "radius-panel": radius.panel,
         "font-sans": settings.uiFont || "system-ui",
         "font-mono": `${settings.editorFont}, Menlo, monospace`,

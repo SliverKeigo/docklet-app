@@ -101,14 +101,14 @@ function ToggleChip(props: { label: string; accessibilityLabel: string; hint: st
     <BaseButton
       accessibilityLabel={props.accessibilityLabel}
       tooltip={props.hint}
-      class={`px-1.5 h-6 justify-center rounded border transition-colors duration-100 ${
+      class={`px-1.5 h-6 shrink-0 justify-center rounded border transition-colors duration-100 ${
         props.active
           ? "bg-signal text-signal-foreground border-signal"
           : "bg-card border-input hover:bg-accent"
       }`}
       onPress={props.onPress}
     >
-      <Text class={props.active ? "text-ui-xs font-mono font-medium text-signal-foreground" : "text-ui-xs font-mono text-muted-foreground"}>
+      <Text class={`line-clamp-1 ${props.active ? "text-ui-xs font-mono font-medium text-signal-foreground" : "text-ui-xs font-mono text-muted-foreground"}`}>
         {props.label}
       </Text>
     </BaseButton>
@@ -153,7 +153,7 @@ function SqlFindBar(props: { active: () => boolean }) {
         <Icon name="search" size={12} />
         <Input
           ref={(ref) => (findInput = ref)}
-          class="w-56 px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
+          class="w-48 min-w-28 shrink px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
           accessibilityLabel="查找 SQL"
           placeholder="在 SQL 中查找…"
           autoFocus
@@ -171,8 +171,8 @@ function SqlFindBar(props: { active: () => boolean }) {
         <Text
           class={
             searchResult().error || (findQuery() && searchResult().count === 0)
-              ? "text-ui-xs text-destructive min-w-14"
-              : "text-ui-xs font-mono text-muted-foreground min-w-14"
+              ? "shrink-0 text-ui-xs text-destructive min-w-14 line-clamp-1"
+              : "shrink-0 text-ui-xs font-mono text-muted-foreground min-w-14 line-clamp-1"
           }
         >
           {countText()}
@@ -184,9 +184,9 @@ function SqlFindBar(props: { active: () => boolean }) {
       </View>
 
       {replaceOpen() ? (
-        <View class="flex-row items-center gap-1.5 pl-7">
+        <View class="flex-row items-center gap-1.5 pl-12">
           <Input
-            class="w-56 px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
+            class="w-48 min-w-28 shrink px-2 h-6 rounded-(--radius) border border-input bg-card text-ui-sm font-mono text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-2 focus:ring-ring/20"
             accessibilityLabel="替换为"
             placeholder="替换为…"
             autoCorrect={false}

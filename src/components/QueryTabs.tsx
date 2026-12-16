@@ -22,7 +22,7 @@ function Item(props: { label: string; disabled?: boolean; onSelect: () => void }
       disabled={props.disabled}
       onSelect={props.onSelect}
     >
-      <Text class="text-ui text-foreground">{props.label}</Text>
+      <Text class="text-ui text-foreground line-clamp-1">{props.label}</Text>
     </MenuItem>
   );
 }
@@ -72,18 +72,18 @@ function TabItem(props: { tabId: string }) {
         <View
           class={
             active()
-              ? "h-7 flex-row items-center pl-2.5 pr-1 gap-1.5 rounded-md bg-background border border-border/80 shadow-2xs transition-colors duration-100"
-              : "h-7 flex-row items-center pl-2.5 pr-1 gap-1.5 rounded-md border border-transparent hover:bg-background/60 transition-colors duration-100"
+              ? "h-7 flex-row items-center pl-2.5 pr-1 gap-1.5 rounded-(--radius) bg-background border border-border/80 shadow-2xs transition-colors duration-100"
+              : "h-7 flex-row items-center pl-2.5 pr-1 gap-1.5 rounded-(--radius) border border-transparent hover:bg-background/60 transition-colors duration-100"
           }
         >
           <Button
-            class="flex-row items-center gap-1.5 max-w-64"
+            class="flex-row items-center gap-1.5 max-w-64 min-w-0"
             accessibilityLabel={tab().title}
             tooltip={connection() ? `${tab().title} · ${connection()!.name}` : `${tab().title} · 未选择连接`}
             onPress={() => activeTabId.set(props.tabId)}
           >
             {running() ? (
-              <View class="w-2 h-2 rounded-full bg-signal" />
+              <View class="w-2 h-2 shrink-0 rounded-full bg-signal" />
             ) : (
               <Icon
                 name={
@@ -104,14 +104,14 @@ function TabItem(props: { tabId: string }) {
             {connection()?.environment ? (
               <Dot tone={envTone()!} />
             ) : null}
-            <Text class={active() ? "text-ui-sm font-medium text-foreground line-clamp-1" : "text-ui-sm text-muted-foreground line-clamp-1"}>{tab().title}</Text>
+            <Text class={`min-w-0 shrink ${active() ? "text-ui-sm font-medium text-foreground line-clamp-1" : "text-ui-sm text-muted-foreground line-clamp-1"}`}>{tab().title}</Text>
             {connection() && duplicate() ? (
-              <Text class="text-ui-xs text-muted-foreground line-clamp-1">{`· ${connection()!.name}`}</Text>
+              <Text class="max-w-24 shrink-0 text-ui-xs text-muted-foreground line-clamp-1">{`· ${connection()!.name}`}</Text>
             ) : null}
           </Button>
-          {pending() ? <View class="w-1.5 h-1.5 rounded-full bg-warning" /> : null}
+          {pending() ? <View class="w-1.5 h-1.5 shrink-0 rounded-full bg-warning" /> : null}
           <Button
-            class={`w-4 h-4 items-center justify-center rounded hover:bg-accent transition-colors duration-100 ${active() ? "opacity-75 hover:opacity-100" : "opacity-40 hover:opacity-100"}`}
+            class={`w-4 h-4 shrink-0 items-center justify-center rounded hover:bg-accent transition-colors duration-100 ${active() ? "opacity-75 hover:opacity-100" : "opacity-40 hover:opacity-100"}`}
             accessibilityLabel={`关闭 ${tab().title}`}
             tooltip={<Hint text={pending() ? "关闭（有未保存的改动）" : "关闭标签"} keys={active() ? SHORTCUTS.closeTab : undefined} />}
             onPress={() => void closeTabAsking(props.tabId)}
@@ -136,7 +136,7 @@ export function QueryTabs() {
       </Scroll>
       <View class="w-px h-4 bg-border/80" />
       <Button
-        class="w-6 h-6 items-center justify-center rounded-md hover:bg-background/80 focus-visible:ring-2 focus-visible:ring-ring/50 transition-colors duration-100"
+        class="w-6 h-6 shrink-0 items-center justify-center rounded-(--radius) hover:bg-background/80 focus-visible:ring-2 focus-visible:ring-ring/50 transition-colors duration-100"
         accessibilityLabel="标签栏新建查询"
         tooltip={<Hint text="新建查询" keys={SHORTCUTS.newQuery} />}
         onPress={newQuery}

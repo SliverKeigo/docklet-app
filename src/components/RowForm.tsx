@@ -45,7 +45,7 @@ export function RowForm(props: {
       height="h-[480px]"
       onClose={props.onClose}
       footerStart={
-        <View class="flex-row items-center gap-2">
+        <View class="flex-1 min-w-0 flex-row items-center gap-2">
           {props.onRemove ? (
             <Button
               label="不新增这一行"
@@ -57,9 +57,9 @@ export function RowForm(props: {
               }}
             />
           ) : null}
-          <View>
-            {missing().length ? <Text class="text-ui-xs text-muted-foreground">{`必填项未填：${missing().join("、")}`}</Text> : null}
-          </View>
+          {missing().length ? (
+            <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground line-clamp-1">{`必填项未填：${missing().join("、")}`}</Text>
+          ) : null}
         </View>
       }
       footer={
@@ -74,10 +74,10 @@ export function RowForm(props: {
           {props.columns.map((column, index) => (
             <View class="gap-0.5">
               <View class="flex-row items-center gap-3">
-                <View class="w-48 flex-row items-center gap-1.5">
-                  <Text class="text-ui-sm font-mono text-foreground line-clamp-1">{column.name}</Text>
-                  {column.primaryKey ? <Text class="text-ui-xs text-signal">PK</Text> : null}
-                  {!column.nullable && column.defaultValue == null ? <Text class="text-ui-xs text-destructive">*</Text> : null}
+                <View class="w-48 shrink-0 overflow-hidden flex-row items-center gap-1.5">
+                  <Text class="min-w-0 shrink text-ui-sm font-mono text-foreground line-clamp-1">{column.name}</Text>
+                  {column.primaryKey ? <Text class="shrink-0 text-ui-xs text-signal">PK</Text> : null}
+                  {!column.nullable && column.defaultValue == null ? <Text class="shrink-0 text-ui-xs text-destructive">*</Text> : null}
                 </View>
                 {isBinary(column.dataType) ? (
                   <Text class="flex-1 text-ui-xs text-muted-foreground">二进制数据，无法在此填写</Text>

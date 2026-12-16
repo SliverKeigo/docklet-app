@@ -14,12 +14,12 @@ export function TabBar<T extends string>(props: {
     <Tabs class="flex-row self-stretch gap-1" accessibilityLabel={props.label} indicatorClass="bottom-0 h-[2px] rounded-full bg-signal">
       {props.tabs.map((tab) => (
         <Tab
-          class="px-2.5 justify-center rounded-t-(--radius) transition-colors duration-100 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
+          class="px-2.5 shrink-0 justify-center rounded-t-(--radius) transition-colors duration-100 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50"
           accessibilityLabel={tab.label}
           selected={tab.value === props.value}
           onPress={() => props.onChange(tab.value)}
         >
-          <Text class={tab.value === props.value ? "text-ui font-medium text-foreground" : "text-ui text-muted-foreground"}>{tab.label}</Text>
+          <Text class={`line-clamp-1 ${tab.value === props.value ? "text-ui font-medium text-foreground" : "text-ui text-muted-foreground"}`}>{tab.label}</Text>
         </Tab>
       ))}
     </Tabs>

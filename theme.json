@@ -2,6 +2,7 @@
   "cssVars": {
     "theme": {
       "radius": "6px",
+      "radius-inner": "4px",
       "radius-panel": "10px",
       "font-sans": "system-ui",
       "font-mono": "Menlo, monospace"
@@ -36,7 +37,7 @@
       "signal": "#0066dc",
       "signal-foreground": "#ffffff",
       "success": "#1f883d",
-      "warning": "#b4690e",
+      "warning": "#9a5607",
       "code-keyword": "#9b2393",
       "code-string": "#c41a16",
       "code-number": "#1c00cf",

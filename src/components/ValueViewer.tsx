@@ -168,9 +168,9 @@ function ValueEditor(props: {
       height="h-[460px]"
       onClose={props.onClose}
       footerStart={
-        <View class="flex-row items-center gap-3">
+        <View class="flex-1 min-w-0 flex-row items-center gap-3">
           <CheckField label="设为 NULL" checked={isNull()} onChange={(on) => isNull.set(on)} />
-          <View>{error() ? <Text class="text-ui-xs text-destructive">{error()!}</Text> : null}</View>
+          {error() ? <Text class="flex-1 min-w-0 text-ui-xs text-destructive line-clamp-1">{error()!}</Text> : null}
         </View>
       }
       footer={
@@ -182,10 +182,10 @@ function ValueEditor(props: {
     >
       <View class="flex-1">
         {!isNull() && jsonInfo().looksJson ? (
-          <View class="flex-row items-center gap-2 px-4 h-9 border-t border-border bg-muted/40">
+          <View class="flex-row items-center gap-2 px-4 h-9 border-t border-border bg-muted/40 min-w-0">
             <Badge tone={jsonInfo().valid ? "success" : "danger"} label={jsonInfo().valid ? "JSON 有效" : "JSON 语法错误"} />
             {jsonInfo().error ? (
-              <Text class="flex-1 text-ui-xs text-destructive line-clamp-1">{jsonInfo().error!}</Text>
+              <Text class="flex-1 min-w-0 text-ui-xs text-destructive line-clamp-1">{jsonInfo().error!}</Text>
             ) : (
               <View class="flex-1" />
             )}

@@ -294,9 +294,11 @@ export function CreateTableDialog(props: { connectionId: string; schema: string;
         <View class="px-5 py-3 gap-2 border-t border-border bg-muted/20">
           {runError() ? <Notice tone="danger" text={runError()!} /> : null}
           {touched() && errors().length ? <Notice tone="warning" text={errors()[0]} /> : null}
-          <View class="gap-1 px-3 py-2 rounded-(--radius) bg-muted border border-border max-h-24 overflow-hidden">
+          <View class="gap-1 px-3 py-2 rounded-(--radius) bg-muted border border-border">
             <Text class="text-ui-xs font-medium text-muted-foreground">SQL 预览</Text>
-            <Text class="text-ui-xs font-mono text-foreground">{statements().length ? statements().join("\n") : "填写完整表名与列信息后预览 SQL"}</Text>
+            <Scroll class="max-h-20">
+              <Text class="text-ui-xs font-mono text-foreground">{statements().length ? statements().join("\n") : "填写完整表名与列信息后预览 SQL"}</Text>
+            </Scroll>
           </View>
         </View>
       </View>

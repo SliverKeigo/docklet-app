@@ -197,8 +197,8 @@ export function ExportDialog() {
                           </View>
                           <View class="pl-6 flex-row flex-wrap">
                             {group.objects.map((o) => (
-                              <View class="w-1/3 pr-2">
-                                <CheckField label={o.name} checked={checked().has(keyOf(o))} onChange={(on) => toggle([keyOf(o)], on)} />
+                              <View class="w-1/3 pr-2 overflow-hidden">
+                                <CheckField label={o.name} truncate checked={checked().has(keyOf(o))} onChange={(on) => toggle([keyOf(o)], on)} />
                               </View>
                             ))}
                           </View>

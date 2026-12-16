@@ -488,8 +488,8 @@ export function ChartCanvas(props: { chart: () => ChartPayload; exportBaseName: 
 
   return (
     <View class="flex-1 bg-background">
-      <View class="flex-row items-center gap-2 px-3 h-8 border-b border-border bg-muted/35">
-        <Text class="flex-1 text-ui-xs font-mono text-muted-foreground line-clamp-1">
+      <View class="flex-row items-center gap-2 px-3 h-8 border-b border-border bg-muted/35 min-w-0">
+        <Text class="flex-1 min-w-0 text-ui-xs font-mono text-muted-foreground line-clamp-1">
           {hoverSummary() || `共 ${props.chart().categories.length} 项 · ${props.chart().series.length} 个数据系列（悬停查看明细）`}
         </Text>
         <Button

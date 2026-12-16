@@ -6,7 +6,7 @@ import { Canvas, colorScheme, computed, effect, OffscreenCanvas, Path2D, signal,
 import type { GraphEdge, GraphNode, GraphPayload, GraphPoint } from "../types/database";
 import { files } from "../state/native";
 import { status } from "../state/store";
-import { Button, IconButton } from "../ui/Button";
+import { Button } from "../ui/Button";
 import { SearchField } from "../ui/form";
 import { ToolbarSeparator } from "../ui/surface";
 
@@ -383,9 +383,9 @@ export function GraphCanvas(props: {
           onSubmit={locateSearch}
         />
         <View class="flex-1" />
-        <IconButton label="缩小" icon="chevron-left" size="sm" tone="muted-foreground" onPress={() => zoomBy(0.85)} />
-        <Text class="w-11 text-center text-ui-xs font-mono text-muted-foreground">{`${Math.round(scale() * 100)}%`}</Text>
-        <IconButton label="放大" icon="chevron-right" size="sm" tone="muted-foreground" onPress={() => zoomBy(1.18)} />
+        <Button label="−" accessibilityLabel="缩小" hint="缩小视图" variant="ghost" size="sm" onPress={() => zoomBy(0.85)} />
+        <Text class="w-11 shrink-0 text-center text-ui-xs font-mono text-muted-foreground">{`${Math.round(scale() * 100)}%`}</Text>
+        <Button label="+" accessibilityLabel="放大" hint="放大视图" variant="ghost" size="sm" onPress={() => zoomBy(1.18)} />
         <Button label="适应画布" variant="ghost" size="sm" onPress={fitToView} />
         <ToolbarSeparator />
         <Button label={exportingPng() ? "导出中…" : "导出高清 PNG"} icon="download" variant="ghost" size="sm" disabled={exportingPng()} onPress={() => void exportPng()} />

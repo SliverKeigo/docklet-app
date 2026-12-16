@@ -158,20 +158,20 @@ export function formatUnixTimestampHint(raw: string | null): { formatted: string
 export function SelectionStatsBar(props: { stats: SelectionStats | null; chips: StatChip[] }) {
   if (!props.stats || !props.chips.length) return null;
   return (
-    <View class="flex-row items-center gap-1">
+    <View class="flex-row items-center gap-1 shrink-0">
       {props.chips.map((chip) => (
         <BaseButton
           accessibilityLabel={`复制${chip.label}：${chip.display}`}
           tooltip={<Hint text={`点击复制${chip.label}（${chip.copyValue}）${props.stats?.partial ? " · 基于当前已加载行计算" : ""}`} />}
-          class="flex-row items-center gap-1 px-1.5 h-5 rounded bg-background/80 border border-border/80 hover:border-signal/60 hover:bg-accent transition-colors duration-100"
+          class="flex-row items-center gap-1 shrink-0 px-1.5 h-5 rounded bg-background/80 border border-border/80 hover:border-signal/60 hover:bg-accent transition-colors duration-100"
           onPress={() => void copyText(chip.copyValue, `${chip.label}（${chip.copyValue}）`)}
         >
-          <Text class="text-ui-xs text-muted-foreground">{chip.label}</Text>
-          <Text class="text-ui-xs font-mono font-medium text-foreground">{chip.display}</Text>
+          <Text class="text-ui-xs text-muted-foreground line-clamp-1">{chip.label}</Text>
+          <Text class="text-ui-xs font-mono font-medium text-foreground line-clamp-1">{chip.display}</Text>
         </BaseButton>
       ))}
       {props.stats.partial ? (
-        <Text class="text-ui-xs text-muted-foreground">{`(已统计 ${props.stats.scannedCells} 格)`}</Text>
+        <Text class="shrink-0 text-ui-xs text-muted-foreground line-clamp-1">{`(已统计 ${props.stats.scannedCells} 格)`}</Text>
       ) : null}
     </View>
   );
@@ -484,13 +484,13 @@ function InspectorFieldCard(props: {
 
   return (
     <View class={`rounded-(--radius) border p-2 gap-1.5 transition-colors duration-100 ${cardBorder()}`}>
-      <View class="flex-row items-center gap-1.5">
-        <Text class="flex-1 text-ui-xs font-mono font-semibold text-foreground line-clamp-1">{col()!.name}</Text>
+      <View class="flex-row items-center gap-1.5 min-w-0">
+        <Text class="flex-1 min-w-0 text-ui-xs font-mono font-semibold text-foreground line-clamp-1">{col()!.name}</Text>
         {props.info()?.primaryKey ? <Badge tone="signal" label="主键" /> : null}
         {isFk() ? <Badge tone="neutral" label="外键" /> : null}
         {isModified() ? <Badge tone="warning" label="待写入" /> : null}
         {jsonInfo().valid ? <Badge tone="signal" label="JSON" /> : null}
-        <Text class="text-ui-xs font-mono text-muted-foreground">{col()!.dataType}</Text>
+        <Text class="max-w-28 shrink text-ui-xs font-mono text-muted-foreground line-clamp-1">{col()!.dataType}</Text>
       </View>
 
       {props.info()?.comment ? (
@@ -500,7 +500,7 @@ function InspectorFieldCard(props: {
       {props.canEdit() && !isLongOrMultiline() ? (
         <View class="flex-row items-center gap-1">
           <Input
-            class={`flex-1 h-7 px-2 rounded-(--radius) border text-ui-sm font-mono bg-background text-foreground placeholder:text-muted-foreground ${
+            class={`flex-1 min-w-0 h-6 px-2 rounded-(--radius) border text-ui-sm font-mono bg-background text-foreground placeholder:text-muted-foreground ${
               validationError()
                 ? "border-destructive"
                 : draftNull()
@@ -568,7 +568,7 @@ function InspectorFieldCard(props: {
         </View>
       ) : null}
 
-      <View class="flex-row items-center gap-1 pt-0.5">
+      <View class="flex-row flex-wrap items-center gap-1 pt-0.5">
         {effectiveTyped() !== null ? (
           <Button
             label="复制"

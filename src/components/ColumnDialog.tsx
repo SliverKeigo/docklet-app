@@ -141,7 +141,7 @@ export function ColumnDialog(props: {
             <TextField label="默认值" value={draft().defaultValue} onChange={(defaultValue) => set({ defaultValue })} />
           </Row>
           {dialect !== "sqlite" ? (
-            <Row label="注释" hint={dialect === "mysql" ? "列注释（COMMENT）；可留空" : "COMMENT ON COLUMN；可留空"}>
+            <Row label="注释" hint={dialect === "mysql" ? "列注释（COMMENT）；可留空" : dialect === "mssql" ? "列扩展属性说明（MS_Description）；可留空" : "COMMENT ON COLUMN；可留空"}>
               <TextField label="注释" value={draft().comment ?? ""} onChange={(comment) => set({ comment })} />
             </Row>
           ) : null}

@@ -3,6 +3,7 @@
 import { computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton, Editor } from "nsh/base";
 import { highlight } from "../sql/highlight";
+import { appearance, editorLineHeightPx } from "../state/appearance";
 import { copyText } from "../state/commands";
 import { errorText } from "../state/live";
 import { vault } from "../state/native";
@@ -178,8 +179,9 @@ export function SnippetsDialog() {
                 language="sql"
                 highlighting={false}
                 decorations={highlight(draftSql())}
-                fontSize={13}
-                lineHeight={20}
+                fontFamily={appearance().editorFont}
+                fontSize={appearance().editorFontSize}
+                lineHeight={editorLineHeightPx()}
                 lineNumbers
                 classes={{ gutter: "pl-2 pr-2 bg-muted/40", lineNumber: "text-muted-foreground", content: "pl-1 pt-1 font-mono" }}
                 defaultValue={untracked(draftSql)}
@@ -197,6 +199,7 @@ export function SnippetsDialog() {
             <View class="flex-row items-center gap-2 px-4 py-2.5 border-b border-border bg-muted/40">
               <SearchField
                 class="flex-1"
+                size="sm"
                 label="搜索片段"
                 placeholder="按名称或 SQL 关键字筛选…"
                 clearLabel="清除搜索"
@@ -214,8 +217,8 @@ export function SnippetsDialog() {
                 <Notice tone="danger" text={error()!} />
               </View>
             ) : null}
-            <View class="flex-1 flex-row">
-              <View class="w-64 border-r border-border">
+            <View class="flex-1 flex-row min-w-0">
+              <View class="w-64 shrink-0 border-r border-border">
                 {entries() === null ? (
                   <Empty title="正在读取片段…" />
                 ) : entries()!.length === 0 ? (
@@ -235,8 +238,8 @@ export function SnippetsDialog() {
                           accessibilityLabel={s.title}
                           onPress={() => selectedId.set(s.id)}
                         >
-                          <View class="flex-row items-center gap-1.5">
-                            <Text class="flex-1 text-ui-sm font-medium text-foreground line-clamp-1">{s.title}</Text>
+                          <View class="flex-row items-center gap-1.5 min-w-0">
+                            <Text class="flex-1 min-w-0 text-ui-sm font-medium text-foreground line-clamp-1">{s.title}</Text>
                             <Badge label={dialectLabel(s.dialect)} />
                           </View>
                           <Text class="text-ui-xs font-mono text-muted-foreground line-clamp-1">{s.sql.replace(/\s+/g, " ").trim()}</Text>
@@ -246,11 +249,11 @@ export function SnippetsDialog() {
                   </Scroll>
                 )}
               </View>
-              <View class="flex-1">
+              <View class="flex-1 min-w-0">
                 {selected() ? (
                   <View class="flex-1">
-                    <View class="flex-row items-center gap-1.5 px-3 h-10 border-b border-border bg-muted/20">
-                      <Text class="flex-1 text-ui font-medium text-foreground line-clamp-1">{selected()!.title}</Text>
+                    <View class="flex-row items-center gap-1.5 px-3 h-10 border-b border-border bg-muted/20 min-w-0">
+                      <Text class="flex-1 min-w-0 text-ui font-medium text-foreground line-clamp-1">{selected()!.title}</Text>
                       <Button label="插入编辑器" icon="play" variant="primary" size="sm" onPress={() => insertIntoActive(selected()!)} />
                       <Button label="新标签打开" icon="query" variant="secondary" size="sm" onPress={() => openInNewTab(selected()!)} />
                       <IconButton label="复制 SQL" icon="copy" size="sm" onPress={() => void copyText(selected()!.sql, " SQL")} />

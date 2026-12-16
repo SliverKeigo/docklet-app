@@ -41,23 +41,22 @@ export function Panel(props: {
       onCancel={props.onClose}
     >
       <View class={`${WIDTH[props.width ?? "md"]} max-w-[96%] max-h-[92%] ${props.height ?? ""} rounded-(--radius-panel) bg-popover border border-border shadow-xl overflow-hidden`}>
-        <View class="flex-row items-center gap-3 px-5 pt-4 pb-3">
+        <View class="flex-row items-center gap-3 px-5 pt-4 pb-3 shrink-0">
           {props.icon ? (
-            <View class="w-8 h-8 items-center justify-center rounded-(--radius) bg-muted border border-border">
+            <View class="w-8 h-8 shrink-0 items-center justify-center rounded-(--radius) bg-muted border border-border">
               <Icon name={props.icon} size={16} tone="foreground" />
             </View>
           ) : null}
-          <View class="flex-1 gap-0.5">
-            <Text class="text-title font-semibold text-popover-foreground">{props.title}</Text>
+          <View class="flex-1 min-w-0 gap-0.5">
+            <Text class="text-title font-semibold text-popover-foreground line-clamp-1">{props.title}</Text>
             {props.subtitle ? <Text class="text-ui-sm text-muted-foreground line-clamp-1">{props.subtitle}</Text> : null}
           </View>
           {props.closeButton ? <IconButton label="关闭" icon="close" size="sm" quiet onPress={props.onClose} /> : null}
         </View>
-        <View class={props.height ? "flex-1" : ""}>{props.children}</View>
+        <View class={props.height ? "flex-1 min-h-0" : "shrink min-h-0 overflow-hidden"}>{props.children}</View>
         {props.footer ? (
-          <View class="flex-row items-center gap-2 px-5 py-3 border-t border-border bg-muted/60">
-            {props.footerStart ?? null}
-            <View class="flex-1" />
+          <View class="flex-row items-center gap-2 px-5 py-3 border-t border-border bg-muted/60 shrink-0">
+            <View class="flex-1 min-w-0 flex-row items-center">{props.footerStart ?? null}</View>
             {props.footer}
           </View>
         ) : null}
@@ -76,12 +75,12 @@ const BADGE: Record<BadgeTone, [string, string]> = {
 };
 
 /** A short state or classification: 表, 视图, 未提交 3 处. */
-export function Badge(props: { label: string; tone?: BadgeTone; mono?: boolean }) {
+export function Badge(props: { label: string; tone?: BadgeTone; mono?: boolean; class?: string }) {
   const frame = () => BADGE[props.tone ?? "neutral"][0];
   const text = () => BADGE[props.tone ?? "neutral"][1];
   return (
-    <View class={`self-center px-1.5 h-[18px] justify-center rounded ${frame()}`}>
-      <Text class={`text-ui-xs font-medium ${text()} ${props.mono ? "font-mono" : ""}`}>{props.label}</Text>
+    <View class={`self-center shrink-0 overflow-hidden px-1.5 h-[18px] justify-center rounded ${frame()} ${props.class ?? ""}`}>
+      <Text class={`text-ui-xs font-medium line-clamp-1 ${text()} ${props.mono ? "font-mono" : ""}`}>{props.label}</Text>
     </View>
   );
 }
@@ -114,7 +113,7 @@ const DOT_COLOR: Record<"success" | "warning" | "danger" | "neutral", string> = 
 
 /** A small round state light: connected, connecting, failed. */
 export function Dot(props: { tone: "success" | "warning" | "danger" | "neutral" }) {
-  return <View class={`w-1.5 h-1.5 rounded-full ${DOT_COLOR[props.tone]}`} />;
+  return <View class={`w-1.5 h-1.5 shrink-0 rounded-full ${DOT_COLOR[props.tone]}`} />;
 }
 
 /** What shows where content will be: what is missing and what to do next. */
@@ -135,7 +134,7 @@ export function Empty(props: { icon?: IconName; tone?: IconTone; title: string; 
 
 /** A thin rule between groups in a toolbar. */
 export function ToolbarSeparator() {
-  return <View class="w-px h-4 mx-1 bg-border" />;
+  return <View class="w-px h-4 mx-1 shrink-0 bg-border" />;
 }
 
 /** The look of every data grid: a quiet header, hairline rules, the signal colour for selection. */

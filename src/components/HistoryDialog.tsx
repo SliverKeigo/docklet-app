@@ -108,13 +108,13 @@ export function HistoryDialog() {
             <Scroll class="flex-1">
               <View class="py-1">
                 {listed().entries.map((entry) => (
-                  <View class="flex-row items-start gap-2 px-4 py-2 border-b border-border hover:bg-accent/60">
-                    <BaseButton class="flex-1 gap-1" accessibilityLabel={`打开：${entry.sql}`} onPress={() => open(entry)}>
+                  <View class="flex-row items-start gap-2 px-4 py-2 border-b border-border hover:bg-accent/60 min-w-0">
+                    <BaseButton class="flex-1 min-w-0 items-stretch gap-1" accessibilityLabel={`打开：${entry.sql}`} onPress={() => open(entry)}>
                       <Text class="text-ui-sm font-mono text-foreground line-clamp-2">{entry.sql.replace(/\s+/g, " ")}</Text>
-                      <View class="flex-row items-center gap-1.5">
+                      <View class="flex-row items-center gap-1.5 min-w-0">
                         <Dot tone={entry.error ? "danger" : "success"} />
-                        <Text class="text-ui-xs text-muted-foreground">{`${whenText(entry.ranAt)} · ${connectionName(entry.connectionId)}`}</Text>
-                        <Text class={`flex-1 text-ui-xs line-clamp-1 ${entry.error ? "text-destructive" : "text-muted-foreground"}`}>{`· ${outcomeText(entry)}`}</Text>
+                        <Text class="max-w-[45%] shrink-0 text-ui-xs text-muted-foreground line-clamp-1">{`${whenText(entry.ranAt)} · ${connectionName(entry.connectionId)}`}</Text>
+                        <Text class={`flex-1 min-w-0 text-ui-xs line-clamp-1 ${entry.error ? "text-destructive" : "text-muted-foreground"}`}>{`· ${outcomeText(entry)}`}</Text>
                       </View>
                     </BaseButton>
                     <IconButton label="复制这条 SQL" icon="copy" size="sm" tone="muted-foreground" onPress={() => void copyText(entry.sql, " SQL")} />

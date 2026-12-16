@@ -12,10 +12,10 @@ const LABEL_WIDTH = 72;
 export function Row(props: { label: string; hint?: string | null; error?: string | null; children: JSX.Element }) {
   return (
     <View class="flex-row gap-3">
-      <View class="h-7 justify-center items-end" style={{ width: LABEL_WIDTH }}>
-        <Text class="text-ui text-muted-foreground">{props.label}</Text>
+      <View class="h-7 shrink-0 justify-center items-end" style={{ width: LABEL_WIDTH }}>
+        <Text class="text-ui text-muted-foreground line-clamp-1">{props.label}</Text>
       </View>
-      <View class="flex-1 gap-1">
+      <View class="flex-1 min-w-0 gap-1">
         {props.children}
         {props.error ? (
           <Text class="text-ui-xs text-destructive">{props.error}</Text>
@@ -127,20 +127,20 @@ export function Segmented<T extends string>(props: {
   onChange: (value: T) => void;
 }) {
   return (
-    <View class="flex-row self-start p-0.5 rounded-(--radius) bg-muted border border-border">
+    <View class="flex-row self-start items-center h-7 p-0.5 rounded-(--radius) bg-muted border border-border shrink-0">
       {props.options.map((option) => (
         <Button
           class={
             option.value === props.value
-              ? "px-3 h-6 justify-center rounded bg-card border border-border shadow-xs"
-              : "px-3 h-6 justify-center rounded border border-transparent hover:bg-card/60 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-ring/50"
+              ? "px-2.5 h-[22px] shrink-0 justify-center rounded-(--radius-inner) bg-card border border-border shadow-2xs transition-colors duration-100"
+              : "px-2.5 h-[22px] shrink-0 justify-center rounded-(--radius-inner) border border-transparent hover:bg-card/60 disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-ring/50 transition-colors duration-100"
           }
           accessibilityLabel={props.bareLabels ? option.label : `${props.label}：${option.label}`}
           selected={option.value === props.value}
           disabled={option.disabled}
           onPress={() => props.onChange(option.value)}
         >
-          <Text class={option.value === props.value ? "text-ui-sm font-medium text-foreground" : "text-ui-sm text-muted-foreground"}>
+          <Text class={`line-clamp-1 ${option.value === props.value ? "text-ui-sm font-medium text-foreground" : "text-ui-sm text-muted-foreground"}`}>
             {option.label}
           </Text>
         </Button>
@@ -171,19 +171,27 @@ export function CheckField(props: {
   checked: boolean;
   /** A full-width list row with a hover band, its extra content at the end. */
   row?: boolean;
+  /** Clamps the label to one line inside fixed-width multi-column grids. */
+  truncate?: boolean;
   children?: JSX.Element;
   onChange: (checked: boolean) => void;
 }) {
   return (
     <Checkbox
-      class={`flex-row items-center gap-2 h-7 rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring/50 ${props.row ? "px-2 hover:bg-accent" : "self-start"}`}
-      indicatorClass="w-4 h-4 items-center justify-center rounded-[4px] border border-input bg-card checked:bg-signal checked:border-signal"
+      class={`flex-row items-center gap-2 min-h-7 py-0.5 rounded-(--radius) focus-visible:ring-2 focus-visible:ring-ring/50 ${
+        props.row ? "px-2 hover:bg-accent" : props.truncate ? "w-full" : "self-start max-w-full"
+      }`}
+      indicatorClass="w-4 h-4 shrink-0 items-center justify-center rounded-[4px] border border-input bg-card checked:bg-signal checked:border-signal"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       checked={props.checked}
       onChange={({ checked }) => props.onChange(checked)}
       indicator={props.checked ? <Icon name="check" size={11} tone="signal-foreground" /> : undefined}
     >
-      {props.hideLabel ? null : <Text class={`${props.row ? "flex-1" : ""} text-ui text-foreground`}>{props.label}</Text>}
+      {props.hideLabel ? null : (
+        <Text class={`${props.row || props.truncate ? "flex-1 min-w-0 line-clamp-1" : "shrink"} text-ui text-foreground`}>
+          {props.label}
+        </Text>
+      )}
       {props.children ?? null}
     </Checkbox>
   );
@@ -204,11 +212,11 @@ export function SearchField(props: {
 }) {
   return (
     <View
-      class={`flex-row items-center gap-1.5 px-2 ${props.size === "sm" ? "h-6" : "h-7"} rounded-(--radius) border border-input bg-card focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 ${props.class ?? ""}`}
+      class={`flex-row items-center gap-1.5 px-2 min-w-0 ${props.size === "sm" ? "h-6" : "h-7"} rounded-(--radius) border border-input bg-card focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 ${props.class ?? ""}`}
     >
       <Icon name="search" size={12} />
       <Input
-        class={`flex-1 ${props.size === "sm" ? "text-ui-sm" : "text-ui"} text-foreground placeholder:text-muted-foreground`}
+        class={`flex-1 min-w-0 ${props.size === "sm" ? "text-ui-sm" : "text-ui"} text-foreground placeholder:text-muted-foreground`}
         accessibilityLabel={props.label}
         placeholder={props.placeholder ?? props.label}
         value={props.value}
@@ -218,7 +226,7 @@ export function SearchField(props: {
         onSubmit={props.onSubmit}
       />
       {props.clearLabel && props.value ? (
-        <Button class="w-4 h-4 items-center justify-center rounded-full bg-muted-foreground/25 hover:bg-muted-foreground/40" accessibilityLabel={props.clearLabel} onPress={() => props.onChange("")}>
+        <Button class="w-4 h-4 shrink-0 items-center justify-center rounded-full bg-muted-foreground/25 hover:bg-muted-foreground/40" accessibilityLabel={props.clearLabel} onPress={() => props.onChange("")}>
           <Icon name="close" size={8} tone="foreground" />
         </Button>
       ) : null}
@@ -231,8 +239,11 @@ export function Divider() {
 }
 
 
-const POPUP_CLASS = "p-1 rounded-(--radius-panel) bg-popover border border-border shadow-lg";
-const ITEM_CLASS = "px-2 h-7 justify-center rounded-(--radius) focus:bg-accent selected:bg-accent";
+const POPUP_CLASS = "p-1 max-w-[360px] rounded-(--radius-panel) bg-popover border border-border shadow-lg";
+const LIST_CLASS = "max-h-64";
+const ITEM_CLASS = "px-2.5 h-7 justify-center rounded-(--radius-inner) focus:bg-accent selected:bg-accent";
+const GROUP_CLASS = "px-2.5 pt-1.5 pb-0.5 text-ui-xs font-medium text-muted-foreground";
+const SEARCH_CLASS = "mx-1 mb-1 h-7 px-2 rounded-(--radius-inner) border border-input bg-card text-ui-sm text-foreground placeholder:text-muted-foreground focus:border-ring";
 
 /** A `Select` with a trigger that shows the chosen item (the base one draws none). */
 export function SelectField(props: {
@@ -247,24 +258,34 @@ export function SelectField(props: {
   return (
     <Select
       accessibilityLabel={props.label}
+      cover={false}
+      offset={4}
       popupClass={POPUP_CLASS}
+      listClass={LIST_CLASS}
       itemClass={ITEM_CLASS}
+      groupClass={GROUP_CLASS}
+      searchClass={SEARCH_CLASS}
+      searchPlaceholder="筛选…"
       searchable={props.searchable}
       items={props.items}
       value={props.value}
       onChange={({ value }) => value && props.onChange(value)}
+      renderItem={(item) => (
+        <Text class="text-ui-sm text-popover-foreground line-clamp-1">{item.title}</Text>
+      )}
+      empty={<Text class="px-2.5 py-2 text-ui-xs text-muted-foreground text-center">无匹配项</Text>}
       trigger={
         <View
           class={
             props.compact
-              ? "flex-row items-center gap-1 h-6 px-2 rounded-(--radius) border border-input bg-card hover:bg-accent"
-              : "flex-row items-center gap-1.5 h-7 px-2 rounded-(--radius) border border-input bg-card hover:bg-accent"
+              ? "flex-row items-center gap-1 min-w-0 h-6 px-2 rounded-(--radius) border border-input bg-card hover:bg-accent transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
+              : "flex-row items-center gap-1.5 min-w-0 h-7 px-2 rounded-(--radius) border border-input bg-card hover:bg-accent transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-ring/50"
           }
         >
           {title() ? (
-            <Text class={`flex-1 ${props.compact ? "text-ui-sm" : "text-ui"} text-foreground line-clamp-1`}>{title()}</Text>
+            <Text class={`flex-1 min-w-0 ${props.compact ? "text-ui-sm" : "text-ui"} text-foreground line-clamp-1`}>{title()}</Text>
           ) : (
-            <Text class={`flex-1 ${props.compact ? "text-ui-sm" : "text-ui"} text-muted-foreground line-clamp-1`}>请选择</Text>
+            <Text class={`flex-1 min-w-0 ${props.compact ? "text-ui-sm" : "text-ui"} text-muted-foreground line-clamp-1`}>请选择</Text>
           )}
           <Icon name="chevron-down" size={12} />
         </View>
