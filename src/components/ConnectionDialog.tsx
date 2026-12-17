@@ -15,7 +15,7 @@ import { connectionGroups, driverRevision, saveConnection, settingsOpen } from "
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
 type EnvChoice = "none" | ConnectionEnvironment;
 type TunnelMode = "none" | "ssh" | "cloudflared";
-const ALL_KINDS: DatabaseKind[] = ["oracle", "postgres", "mysql", "mssql", "sqlite", "redis"];
+const ALL_KINDS: DatabaseKind[] = ["oracle", "postgres", "mysql", "mssql", "sqlite", "redis", "mongodb"];
 
 /** Extracts a pure hostname when a user pastes a full `cloudflared access tcp --hostname ...` command or URL. */
 export function extractCloudflaredHostname(raw: string): string {
@@ -27,7 +27,7 @@ export function extractCloudflaredHostname(raw: string): string {
   }
   return raw;
 }
-const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306", mssql: "1433", redis: "6379" };
+const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306", mssql: "1433", redis: "6379", mongodb: "27017" };
 const validPort = (raw: string) => {
   const n = Number(raw);
   return Number.isInteger(n) && n > 0 && n < 65536;
@@ -97,14 +97,19 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
           ? init.database
           : init?.kind === "redis"
             ? String(init.database ?? 0)
-            : initialKind === "mssql"
-              ? "master"
-              : initialKind === "mysql"
-                ? ""
-                : initialKind === "redis"
-                  ? "0"
-                  : "postgres",
+            : init?.kind === "mongodb"
+              ? (init.database ?? "")
+              : initialKind === "mssql"
+                ? "master"
+                : initialKind === "mysql" || initialKind === "mongodb"
+                  ? ""
+                  : initialKind === "redis"
+                    ? "0"
+                    : "postgres",
   );
+  const authSource = signal(init?.kind === "mongodb" ? (init.authSource ?? "") : "");
+  const mongoSrv = signal(init?.kind === "mongodb" ? Boolean(init.srv) : false);
+  const mongoDirect = signal(init?.kind === "mongodb" ? Boolean(init.directConnection) : false);
   const sslMode = signal<SslMode>(init && init.kind !== "sqlite" ? (init.sslMode ?? "disable") : "disable");
   const user = signal(init && init.kind !== "sqlite" ? (init.user ?? "") : "");
   const filePath = signal(init?.kind === "sqlite" ? init.path : "");
@@ -166,6 +171,11 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
       if (v.kind === "oracle") {
         if (v.connectBy) connectBy.set(v.connectBy);
         if (v.serviceName !== undefined) serviceName.set(v.serviceName);
+      } else if (v.kind === "mongodb") {
+        if (v.database !== undefined) database.set(v.database);
+        if (v.authSource !== undefined) authSource.set(v.authSource);
+        mongoSrv.set(Boolean(v.srv));
+        mongoDirect.set(Boolean(v.directConnection));
       } else if (v.database !== undefined) {
         database.set(v.database);
       }
@@ -190,6 +200,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
       if (next === "postgres" && (!database().trim() || database().trim() === "master" || database().trim() === "0")) database.set("postgres");
       if (next === "mssql" && (!database().trim() || database().trim() === "postgres" || database().trim() === "0")) database.set("master");
       if (next === "mysql" && (database().trim() === "postgres" || database().trim() === "master" || database().trim() === "0")) database.set("");
+      if (next === "mongodb" && (database().trim() === "postgres" || database().trim() === "master" || database().trim() === "0")) database.set("");
       if (next === "redis" && (!database().trim() || database().trim() === "postgres" || database().trim() === "master")) database.set("0");
     }
   }
@@ -213,7 +224,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     return {
       ...empty,
       host: tm === "cloudflared" || host().trim() ? null : "请输入主机地址",
-      port: tm === "cloudflared" || validPort(port()) ? null : "端口应为 1–65535",
+      port: tm === "cloudflared" || (k === "mongodb" && mongoSrv()) || validPort(port()) ? null : "端口应为 1–65535",
       serviceName: k === "oracle" && !serviceName().trim() ? (connectBy() === "sid" ? "请输入 SID" : "请输入服务名") : null,
       database:
         k === "postgres" && !database().trim()
@@ -221,7 +232,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
           : k === "redis" && database().trim() && (!Number.isInteger(Number(database().trim())) || Number(database().trim()) < 0 || Number(database().trim()) > 65535)
             ? "数据库编号应为 0–65535 的整数"
             : null,
-      user: k === "redis" ? null : user().trim() ? null : "请输入用户名",
+      user: k === "redis" || k === "mongodb" ? null : user().trim() ? null : "请输入用户名",
       sshHost: tm === "ssh" && !sshHost().trim() ? "请输入 SSH 跳板机地址" : null,
       sshPort: tm === "ssh" && !validPort(sshPort()) ? "SSH 端口应为 1–65535" : null,
       sshUser: tm === "ssh" && !sshUser().trim() ? "请输入 SSH 用户名" : null,
@@ -236,6 +247,11 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   const suggestedName = () => {
     const cfHost = tunnelMode() === "cloudflared" ? cfHostname().trim() : "";
     if (kind() === "redis") return cfHost ? `Redis ${cfHost}` : `Redis ${host().trim() || "localhost"}:${port().trim() || "6379"}`;
+    if (kind() === "mongodb") {
+      if (cfHost) return `MongoDB ${cfHost}`;
+      if (mongoSrv()) return `MongoDB ${host().trim() || "cluster"}`;
+      return `MongoDB ${host().trim() || "localhost"}:${port().trim() || "27017"}`;
+    }
     if (kind() !== "sqlite") return `${user().trim() || "user"}@${cfHost || host().trim() || "host"}`;
     const p = filePath().trim();
     return !p ? "SQLite" : p === ":memory:" ? "SQLite 内存库" : (p.split(/[\\/]/).filter(Boolean).pop() ?? "SQLite");
@@ -256,6 +272,22 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         database: Number.isInteger(dbNum) && dbNum >= 0 ? dbNum : 0,
         ...(u ? { user: u } : {}),
         ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }),
+      };
+    }
+    if (k === "mongodb") {
+      const db = database().trim();
+      const authSrc = authSource().trim();
+      const u = user().trim();
+      return {
+        kind: "mongodb",
+        host: effectiveHost,
+        port: effectivePort,
+        ...(db ? { database: db } : {}),
+        ...(authSrc ? { authSource: authSrc } : {}),
+        ...(u ? { user: u } : {}),
+        ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }),
+        ...(mongoSrv() ? { srv: true } : {}),
+        ...(mongoDirect() ? { directConnection: true } : {}),
       };
     }
     const base = { host: effectiveHost, port: effectivePort, user: user().trim(), ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }) };
@@ -302,7 +334,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
     try {
       requireDriver(kind());
       const savedId = props.editing?.id ?? null;
-      const pwd = kind() === "sqlite" ? null : password() ? password() : savedId ? null : kind() === "mysql" || kind() === "redis" ? "" : null;
+      const pwd = kind() === "sqlite" ? null : password() ? password() : savedId ? null : kind() === "mysql" || kind() === "redis" || kind() === "mongodb" ? "" : null;
       const sshPwd = sshPassword() ? sshPassword() : null;
       const summary = await native.testConnection(config(), pwd, tunnel(), sshPwd, savedId);
       test.set({ kind: "ok", text: summary.serverVersion ?? "连接成功" });
@@ -410,7 +442,7 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
             <Row
               label="快捷 URI"
               error={uriFeedback() && !uriFeedback()!.ok ? uriFeedback()!.text : null}
-              hint={uriFeedback()?.ok ? uriFeedback()!.text : "可选：粘贴 postgres://、mysql://、oracle://、mssql://、sqlite://、redis:// 或 rediss:// 一键拆填下方字段"}
+              hint={uriFeedback()?.ok ? uriFeedback()!.text : "可选：粘贴 postgres://、mysql://、oracle://、mssql://、sqlite://、redis:// 或 mongodb:// 一键拆填下方字段"}
             >
               <View class="flex-row items-center gap-2">
                 <View class="flex-1">
@@ -532,6 +564,24 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
                   <TextField label="默认库编号" mono value={database()} placeholder="0" invalid={!!shown("database")} onChange={(v) => database.set(v)} />
                 </Row>
               ) : null}
+              {kind() === "mongodb" ? (
+                <>
+                  <Row label="默认库" hint="可选；留空则连接后列出所有有权限的数据库">
+                    <TextField label="默认库" value={database()} placeholder="可留空" onChange={(v) => database.set(v)} />
+                  </Row>
+                  <Row label="认证库" hint="authSource（如 admin）；填写用户名密码且未指定时默认使用默认库或 admin">
+                    <TextField label="认证库" value={authSource()} placeholder="admin" onChange={(v) => authSource.set(v)} />
+                  </Row>
+                  <Row label="" hint="连接 MongoDB Atlas 等 SRV 集群时勾选（使用 mongodb+srv:// 且默认开启 TLS）">
+                    <CheckField label="使用 SRV 集群记录（mongodb+srv://）" checked={mongoSrv()} onChange={(on) => { mongoSrv.set(on); if (on && sslMode() === "disable") sslMode.set("require"); }} />
+                  </Row>
+                  {!mongoSrv() ? (
+                    <Row label="" hint="单节点容器、端口映射或副本集直连时建议勾选（SSH / Cloudflare 隧道会自动启用）">
+                      <CheckField label="直连单节点（directConnection）" checked={mongoDirect()} onChange={(on) => mongoDirect.set(on)} />
+                    </Row>
+                  ) : null}
+                </>
+              ) : null}
               <Row label="SSL / TLS" hint="连接云数据库或公网实例时建议开启强制加密">
                 <Segmented label="SSL 模式" value={sslMode()} options={[{ value: "disable", label: "关闭" }, { value: "prefer", label: "优先加密" }, { value: "require", label: "强制加密" }]} onChange={(v) => sslMode.set(v)} />
               </Row>
@@ -543,10 +593,20 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
         <View class="gap-3 px-5 py-4">
           {kind() !== "sqlite" ? (
             <>
-              <Row label="用户名" error={shown("user")} hint={kind() === "redis" ? "可选：仅 Redis 6+ 启用 ACL 用户名时填写，普通密码认证请留空" : undefined}>
-                <TextField label="用户名" value={user()} placeholder={kind() === "redis" ? "可选（ACL 用户名）" : undefined} invalid={!!shown("user")} onChange={(v) => user.set(v)} />
+              <Row
+                label="用户名"
+                error={shown("user")}
+                hint={
+                  kind() === "redis"
+                    ? "可选：仅 Redis 6+ 启用 ACL 用户名时填写，普通密码认证请留空"
+                    : kind() === "mongodb"
+                      ? "可选：无认证的本机 MongoDB 可留空"
+                      : undefined
+                }
+              >
+                <TextField label="用户名" value={user()} placeholder={kind() === "redis" ? "可选（ACL 用户名）" : kind() === "mongodb" ? "可选" : undefined} invalid={!!shown("user")} onChange={(v) => user.set(v)} />
               </Row>
-              <Row label="密码" hint={remember() ? (saved() ? "已保存密码；留空则沿用已保存密码（测试连接同样生效）" : kind() === "redis" ? "无密码的本机 Redis 可留空；填写后将加密保存在本机" : "加密保存在本机的 Docklet 数据文件中") : "不保存：每次连接时询问"}>
+              <Row label="密码" hint={remember() ? (saved() ? "已保存密码；留空则沿用已保存密码（测试连接同样生效）" : kind() === "redis" || kind() === "mongodb" ? "无密码的本机实例可留空；填写后将加密保存在本机" : "加密保存在本机的 Docklet 数据文件中") : "不保存：每次连接时询问"}>
                 <PasswordField label="密码" value={password()} placeholder={saved() && remember() ? "••••••••（已保存）" : undefined} onChange={(v) => password.set(v)} />
               </Row>
               <Row label=""><CheckField label="记住密码" checked={remember()} onChange={(on) => remember.set(on)} /></Row>

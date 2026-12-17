@@ -7,6 +7,7 @@ import { ExtensionDialog, ExtensionTabView } from "../components/ExtensionView";
 import { GlobalSearchDialog } from "../components/GlobalSearchDialog";
 import { ObjectSourceView } from "../components/ObjectSourceView";
 import { RedisBrowser } from "../components/RedisBrowser";
+import { MongoBrowser } from "../components/MongoBrowser";
 import { SnippetsDialog } from "../components/SnippetsDialog";
 import { SqlParamsDialog } from "../components/SqlParamsDialog";
 import { MainToolbar, SHORTCUTS } from "../components/MainToolbar";
@@ -55,6 +56,11 @@ const openObjectTabIds = computed(
 
 const openRedisTabIds = computed(
   () => tabs().filter((t) => t.kind === "redis").map((t) => t.id),
+  { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
+);
+
+const openMongoTabIds = computed(
+  () => tabs().filter((t) => t.kind === "mongo").map((t) => t.id),
   { equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]) },
 );
 
@@ -214,6 +220,11 @@ export function MainScreen() {
             {openRedisTabIds().map((id) => (
               <View class={activeTabId() === id ? "flex-1" : "hidden"}>
                 <RedisBrowser tabId={id} />
+              </View>
+            ))}
+            {openMongoTabIds().map((id) => (
+              <View class={activeTabId() === id ? "flex-1" : "hidden"}>
+                <MongoBrowser tabId={id} />
               </View>
             ))}
             {noTabs() ? <NoTabs /> : null}

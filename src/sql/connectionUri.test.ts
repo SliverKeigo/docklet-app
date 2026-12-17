@@ -147,10 +147,44 @@ test("parseConnectionUri parses PostgreSQL, MySQL, Oracle, JDBC, and SQLite URIs
   });
 
   expect(parseConnectionUri("redis://localhost/bad").ok).toBe(false);
+
+  const mongoStd = parseConnectionUri("mongodb://dev:p%40ss@127.0.0.1:27017/shop?authSource=admin&directConnection=true");
+  expect(mongoStd).toEqual({
+    ok: true,
+    value: {
+      kind: "mongodb",
+      host: "127.0.0.1",
+      port: 27017,
+      user: "dev",
+      password: "p@ss",
+      database: "shop",
+      authSource: "admin",
+      srv: false,
+      directConnection: true,
+      sslMode: undefined,
+    },
+  });
+
+  const mongoSrv = parseConnectionUri("mongodb+srv://ops:sec@cluster0.example.net/prod?authSource=admin");
+  expect(mongoSrv).toEqual({
+    ok: true,
+    value: {
+      kind: "mongodb",
+      host: "cluster0.example.net",
+      port: 27017,
+      user: "ops",
+      password: "sec",
+      database: "prod",
+      authSource: "admin",
+      srv: true,
+      directConnection: undefined,
+      sslMode: "require",
+    },
+  });
 });
 
 test("parseConnectionUri rejects unsupported schemes and invalid ports with clear errors", () => {
   expect(parseConnectionUri("").ok).toBe(false);
-  expect(parseConnectionUri("mongodb://localhost:27017/app").ok).toBe(false);
+  expect(parseConnectionUri("ftp://localhost:21/app").ok).toBe(false);
   expect(parseConnectionUri("postgres://user@localhost:99999/db").ok).toBe(false);
 });

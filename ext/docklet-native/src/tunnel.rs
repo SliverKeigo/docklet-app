@@ -127,6 +127,28 @@ pub fn rewrite_config(config: &ConnectionConfig, local_port: u16) -> Option<(Str
                 ssl_mode: *ssl_mode,
             },
         )),
+        ConnectionConfig::Mongodb {
+            host,
+            port,
+            database,
+            auth_source,
+            user,
+            ssl_mode,
+            ..
+        } => Some((
+            host.clone(),
+            *port,
+            ConnectionConfig::Mongodb {
+                host: "127.0.0.1".into(),
+                port: local_port,
+                database: database.clone(),
+                auth_source: auth_source.clone(),
+                user: user.clone(),
+                ssl_mode: *ssl_mode,
+                srv: false,
+                direct_connection: true,
+            },
+        )),
         ConnectionConfig::Sqlite { .. } => None,
     }
 }
@@ -662,5 +684,43 @@ mod tests {
         assert!(TUNNELS.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id));
         cleanup_tunnels_on_exit();
         assert!(!TUNNELS.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id));
+    }
+
+    #[test]
+    fn rewrite_config_mongodb_enforces_direct_connection_and_disables_srv() {
+        let cfg = ConnectionConfig::Mongodb {
+            host: "mongo.internal".into(),
+            port: 27017,
+            database: Some("shop".into()),
+            auth_source: Some("admin".into()),
+            user: Some("dev".into()),
+            ssl_mode: None,
+            srv: true,
+            direct_connection: false,
+        };
+        let (orig_host, orig_port, rewritten) = rewrite_config(&cfg, 54321).expect("mongodb rewrite");
+        assert_eq!(orig_host, "mongo.internal");
+        assert_eq!(orig_port, 27017);
+        match rewritten {
+            ConnectionConfig::Mongodb {
+                host,
+                port,
+                database,
+                auth_source,
+                user,
+                srv,
+                direct_connection,
+                ..
+            } => {
+                assert_eq!(host, "127.0.0.1");
+                assert_eq!(port, 54321);
+                assert_eq!(database.as_deref(), Some("shop"));
+                assert_eq!(auth_source.as_deref(), Some("admin"));
+                assert_eq!(user.as_deref(), Some("dev"));
+                assert!(!srv);
+                assert!(direct_connection);
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
     }
 }

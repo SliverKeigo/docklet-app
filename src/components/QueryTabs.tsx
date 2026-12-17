@@ -91,8 +91,12 @@ function TabItem(props: { tabId: string }) {
                     ? tab().object?.view
                       ? "view"
                       : "table"
-                    : tab().kind === "redis"
-                      ? "database"
+                    : tab().kind === "mongo"
+                      ? tab().mongo?.view
+                        ? "view"
+                        : "table"
+                      : tab().kind === "redis"
+                        ? "database"
                       : tab().kind === "object"
                         ? "file-code"
                         : tab().kind === "extension"

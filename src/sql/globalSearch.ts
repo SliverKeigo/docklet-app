@@ -210,6 +210,7 @@ export function buildStructureSearchSql(
     }
 
     case "redis":
+    case "mongodb":
       return null;
   }
 }

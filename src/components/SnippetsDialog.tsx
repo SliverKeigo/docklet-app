@@ -22,6 +22,7 @@ const DIALECT_OPTIONS = [
   { value: "mssql", title: KIND_LABELS.mssql },
   { value: "sqlite", title: KIND_LABELS.sqlite },
   { value: "redis", title: KIND_LABELS.redis },
+  { value: "mongodb", title: KIND_LABELS.mongodb },
 ];
 
 const dialectLabel = (dialect: string) => DIALECT_OPTIONS.find((d) => d.value === dialect)?.title ?? dialect;

@@ -424,7 +424,7 @@ test("Settings update badges reflect outdated installed drivers/extensions and c
 });
 
 test("ConnectionDialog only lists installed driver types, defaults to first installed, and uses a dropdown when >5 installed", async () => {
-  const mk = (id: "oracle" | "postgres" | "mysql" | "mssql" | "sqlite" | "redis", name: string) =>
+  const mk = (id: "oracle" | "postgres" | "mysql" | "mssql" | "sqlite" | "redis" | "mongodb", name: string) =>
     oracleDriver({ id, kind: id, name, executable: `docklet-driver-${id}` });
 
   // 1. Only MySQL and Redis installed: hides Oracle/PostgreSQL/SQL Server/SQLite and defaults to MySQL (3306).
@@ -439,7 +439,7 @@ test("ConnectionDialog only lists installed driver types, defaults to first inst
   expect(partial.value("端口")).toBe("3306");
   expect(partial.shows("安装更多…")).toBe(true);
 
-  // 2. All 6 drivers installed: switches to compact SelectField dropdown so options never overflow horizontally.
+  // 2. All 7 drivers installed: switches to compact SelectField dropdown so options never overflow horizontally.
   const all = await open([
     mk("oracle", "Oracle"),
     mk("postgres", "PostgreSQL"),
@@ -447,6 +447,7 @@ test("ConnectionDialog only lists installed driver types, defaults to first inst
     mk("mssql", "SQL Server"),
     mk("sqlite", "SQLite"),
     mk("redis", "Redis"),
+    mk("mongodb", "MongoDB"),
   ]);
   await all.press("新建连接");
   expect(all.shows("数据库类型")).toBe(true);

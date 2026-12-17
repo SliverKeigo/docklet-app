@@ -84,6 +84,8 @@ export function defaultSchemaOf(connection: SavedConnection): string {
       return "main";
     case "redis":
       return `db${connection.config.database ?? 0}`;
+    case "mongodb":
+      return connection.config.database?.trim() || "";
   }
 }
 
@@ -247,7 +249,14 @@ export async function loadSchemas(connection: SavedConnection, force = false) {
     put(schemaLists, connection.id, { state: "ready", value: schemas });
     // The schemas the tree shows (as `visibleSchemas` picks them) are read at once.
     const own = defaultSchemaOf(connection);
-    const shown = connection.schemas ? schemas.filter((s) => connection.schemas!.includes(s)) : schemas.includes(own) ? [own] : schemas;
+    const nonSysMongo = connection.config.kind === "mongodb" ? schemas.filter((s) => s !== "admin" && s !== "config" && s !== "local") : [];
+    const shown = connection.schemas
+      ? schemas.filter((s) => connection.schemas!.includes(s))
+      : schemas.includes(own)
+        ? [own]
+        : nonSysMongo.length > 0
+          ? nonSysMongo
+          : schemas;
     await Promise.all(shown.map((schema) => loadSchemaObjects(connection.id, schema, force)));
   } catch (error) {
     if (openNativeId(connection.id) !== nativeId) return;

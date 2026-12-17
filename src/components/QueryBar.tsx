@@ -35,6 +35,8 @@ export function QueryBar() {
   const connectionId = () => tab()?.connectionId ?? null;
   const connection = () => connectionOf(connectionId());
   const isRedis = () => connection()?.config.kind === "redis";
+  const isMongo = () => connection()?.config.kind === "mongodb";
+  const isNoSql = () => isRedis() || isMongo();
   const currentRedisDb = () => {
     const t = tab();
     if (t?.redisDb != null) return t.redisDb;
@@ -53,9 +55,9 @@ export function QueryBar() {
   const statements = queryStatements;
   const scopeText = () =>
     editorSelection()
-      ? (isRedis() ? "将运行选中的命令" : "将运行选中的 SQL")
+      ? (isNoSql() ? "将运行选中的命令" : "将运行选中的 SQL")
       : statements().length > 1
-        ? `共 ${statements().length} 条${isRedis() ? "命令" : "语句"}，将运行第 ${activeStatementIndex() + 1} 条`
+        ? `共 ${statements().length} 条${isNoSql() ? "命令" : "语句"}，将运行第 ${activeStatementIndex() + 1} 条`
         : "";
 
   return (
@@ -83,7 +85,7 @@ export function QueryBar() {
               label={editorSelection() ? "运行选中" : "运行"}
               variant="primary"
               size="sm"
-              hint={editorSelection() ? (isRedis() ? "运行选中的命令" : "运行选中的 SQL") : (isRedis() ? "运行光标所在的命令" : "运行光标所在的语句")}
+              hint={editorSelection() ? (isNoSql() ? "运行选中的命令" : "运行选中的 SQL") : (isNoSql() ? "运行光标所在的命令" : "运行光标所在的语句")}
               keys={SHORTCUTS.run}
               disabled={!tab() || !hasActiveQuerySql()}
               onPress={() => void runActiveQuery()}
@@ -97,7 +99,7 @@ export function QueryBar() {
               disabled={!tab() || !hasActiveQuerySql()}
               onPress={() => void runActiveScript()}
             />
-            {!isRedis() ? (
+            {!isNoSql() ? (
               <Button
                 label="执行计划"
                 accessibilityLabel="查看执行计划"
@@ -117,7 +119,7 @@ export function QueryBar() {
                   }
                 }}
               />
-            ) : (
+            ) : isRedis() ? (
               <Button
                 label="键浏览器"
                 icon="database"
@@ -127,11 +129,11 @@ export function QueryBar() {
                 disabled={!connectionId() || session()?.state !== "open"}
                 onPress={() => connectionId() && openRedisDb(connectionId()!, currentRedisDb())}
               />
-            )}
+            ) : null}
           </View>
         )}
         <ToolbarSeparator />
-        {!isRedis() ? (
+        {!isNoSql() ? (
           <Button
             icon="format"
             label="格式化"

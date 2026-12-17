@@ -110,7 +110,7 @@ export function GlobalSearchDialog(props: {
   onClose: () => void;
 }) {
   const openConnections = computed(() =>
-    connections().filter((c) => c.config.kind !== "redis" && sessions()[c.id]?.state === "open"),
+    connections().filter((c) => c.config.kind !== "redis" && c.config.kind !== "mongodb" && sessions()[c.id]?.state === "open"),
   );
   const defaultConn = () => {
     const open = openConnections();

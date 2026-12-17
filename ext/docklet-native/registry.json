@@ -225,6 +225,47 @@
           "size": 1279996
         }
       }
+    },
+    {
+      "repository": "docklet-db/docklet-ext-mongodb",
+      "id": "mongodb",
+      "kind": "mongodb",
+      "name": "MongoDB",
+      "description": "MongoDB 4.4 至 8.0 与 Atlas（纯 Go 官方驱动，支持 SRV、TLS、SCRAM 认证与文档浏览）",
+      "version": "0.1.0",
+      "apiVersion": "0.1.8",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mongodb/releases/download/v0.1.0/docklet-driver-mongodb-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "474ae946f2f384a717780ffbc95bc06bd3ca9e55ff167f9cb80a8c87e761b45f",
+          "size": 3714135
+        },
+        "darwin-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mongodb/releases/download/v0.1.0/docklet-driver-mongodb-0.1.0-darwin-x64.tar.gz",
+          "sha256": "207ef98627bda3488f0526ce07955fd6bdab11f74c7782d2e95c5fd732c330e8",
+          "size": 4026123
+        },
+        "linux-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mongodb/releases/download/v0.1.0/docklet-driver-mongodb-0.1.0-linux-arm64.tar.gz",
+          "sha256": "4d7c37a1d64158a957d3657cdd365c26d730f996d216ea9fb70a06d545398fbe",
+          "size": 3583991
+        },
+        "linux-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mongodb/releases/download/v0.1.0/docklet-driver-mongodb-0.1.0-linux-x64.tar.gz",
+          "sha256": "6f6d4dfcf6f991a7ec9e58365fcb4a2c0eeccb323eb0ef2eda2c5408184d57d5",
+          "size": 3975078
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mongodb/releases/download/v0.1.0/docklet-driver-mongodb-0.1.0-windows-arm64.tar.gz",
+          "sha256": "ebac370033d9eee388d6062400dbb1a4409748fc2a33d641646436e7fdd309a8",
+          "size": 3609762
+        },
+        "windows-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-mongodb/releases/download/v0.1.0/docklet-driver-mongodb-0.1.0-windows-x64.tar.gz",
+          "sha256": "5c04f59920094f10ba9a738a51080c044d18570d20f5cd5b6811c573bdd9196d",
+          "size": 4041413
+        }
+      }
     }
   ]
 }

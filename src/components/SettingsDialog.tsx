@@ -134,7 +134,7 @@ export async function loadLocalUpdateState() {
   }
 }
 
-const FALLBACK_APP_VERSION = "0.4.3";
+const FALLBACK_APP_VERSION = "0.4.4";
 
 /** Non-blocking background check against GitHub Releases (never downloads or installs, ignores offline errors). */
 export async function checkRemoteUpdatesSilent() {

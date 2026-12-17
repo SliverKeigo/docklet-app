@@ -9,6 +9,7 @@ import { Badge, Panel } from "../ui/surface";
 export function SchemaPickerDialog(props: { connectionId: string }) {
   const connection = connections().find((c) => c.id === props.connectionId)!;
   const isRedis = connection.config.kind === "redis";
+  const isMongo = connection.config.kind === "mongodb";
   const loaded = schemaLists()[props.connectionId];
   const all = loaded?.state === "ready" ? loaded.value : [];
   const own = defaultSchemaOf(connection);
@@ -39,12 +40,12 @@ export function SchemaPickerDialog(props: { connectionId: string }) {
     chosen.set(on ? [...chosen(), schema] : chosen().filter((s) => s !== schema));
 
   keymap.bind({ escape: close }, { when: "always" });
-  const heading = isRedis ? "选择显示的逻辑库" : "选择显示的模式";
+  const heading = isRedis ? "选择显示的逻辑库" : isMongo ? "选择显示的数据库" : "选择显示的模式";
 
   return (
     <Panel
       label={heading}
-      icon={isRedis ? "database" : "schema"}
+      icon={isRedis || isMongo ? "database" : "schema"}
       title={heading}
       subtitle={`${connection.name} · 共 ${all.length} 个，已选 ${chosen().length} 个`}
       onClose={close}
@@ -57,7 +58,7 @@ export function SchemaPickerDialog(props: { connectionId: string }) {
     >
       <View class="px-5 pb-2 gap-2">
         <SearchField
-          label={isRedis ? "查找逻辑库" : "查找模式"}
+          label={isRedis ? "查找逻辑库" : isMongo ? "查找数据库" : "查找模式"}
           clearLabel="清除查找"
           autoFocus
           value={query()}

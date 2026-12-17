@@ -386,7 +386,9 @@ export function SqlEditor() {
         placeholder={
           connectionKindOf(queryTab()?.connectionId) === "redis"
             ? "输入 Redis 命令（如 GET key、HGETALL user:1、SCAN 0 MATCH * COUNT 50、INFO）：⌘↵ 运行当前行，⇧⌘↵ 顺序运行全部"
-            : "输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘/ 注释，⌘F 查找，⌘⇧F 格式化"
+            : connectionKindOf(queryTab()?.connectionId) === "mongodb"
+              ? '输入 MongoDB 命令（如 show dbs、show collections、db.users.find({"status":"active"})、{"ping":1}）：⌘↵ 运行当前语句'
+              : "输入 SQL：⌘↵ 运行光标所在的语句（或选中的部分），⌘/ 注释，⌘F 查找，⌘⇧F 格式化"
         }
         fontFamily={appearance().editorFont}
         fontSize={appearance().editorFontSize}

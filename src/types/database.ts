@@ -1,7 +1,7 @@
 // The JSON shapes `docklet-native` returns, mirroring `docklet-driver-api`.
 // TSX never sees Rust types; only these DTOs cross the boundary.
 
-export type DatabaseKind = "sqlite" | "postgres" | "mysql" | "oracle" | "mssql" | "redis";
+export type DatabaseKind = "sqlite" | "postgres" | "mysql" | "oracle" | "mssql" | "redis" | "mongodb";
 
 export type SslMode = "disable" | "prefer" | "require";
 
@@ -11,7 +11,18 @@ export type ConnectionConfig =
   | { kind: "mysql"; host: string; port: number; database: string | null; user: string; sslMode?: SslMode }
   | { kind: "oracle"; host: string; port: number; serviceName: string; connectBy?: OracleConnectBy; user: string; sslMode?: SslMode }
   | { kind: "mssql"; host: string; port: number; database: string; user: string; sslMode?: SslMode }
-  | { kind: "redis"; host: string; port: number; database: number; user?: string | null; sslMode?: SslMode };
+  | { kind: "redis"; host: string; port: number; database: number; user?: string | null; sslMode?: SslMode }
+  | {
+      kind: "mongodb";
+      host: string;
+      port: number;
+      database?: string | null;
+      authSource?: string | null;
+      user?: string | null;
+      sslMode?: SslMode;
+      srv?: boolean;
+      directConnection?: boolean;
+    };
 
 /** How an Oracle config names its database; `serviceName` holds the SID with `"sid"`. */
 export type OracleConnectBy = "serviceName" | "sid";

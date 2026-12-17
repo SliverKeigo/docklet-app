@@ -42,10 +42,10 @@ const PROGRAMMABLE_ORDER: ProgrammableKind[] = ["PROCEDURE", "FUNCTION", "PACKAG
 
 export type TablePane = "data" | "columns" | "indexes" | "constraints" | "foreignKeys" | "triggers" | "info" | "ddl";
 
-/** A query editor, one table (`object`), a programmable object source (`routine`), an optional tool extension tab (`extension`), or a Redis key browser (`redis`). */
+/** A query editor, one table (`object`), a programmable object source (`routine`), an optional tool extension tab (`extension`), a Redis key browser (`redis`), or a MongoDB collection browser (`mongo`). */
 export interface QueryTab {
   id: string;
-  kind: "query" | "table" | "extension" | "object" | "redis";
+  kind: "query" | "table" | "extension" | "object" | "redis" | "mongo";
   object: TableRef | null;
   /** Programmable object tabs (`kind === "object"`): procedure, function, package, sequence, or trigger. */
   routine?: ProgrammableRef;
@@ -53,6 +53,8 @@ export interface QueryTab {
   extension?: ExtensionInvocation;
   /** Redis key browser tabs (`kind === "redis"`): logical database index (`0..15`). */
   redis?: { db: number };
+  /** MongoDB collection browser tabs (`kind === "mongo"`): target database and collection name. */
+  mongo?: { db: string; collection: string; view?: boolean };
   /** Redis command console query tabs: target logical database index (`0..15`). */
   redisDb?: number;
   /** Column changes staged in the structure tab, not yet applied to the database. */
@@ -315,7 +317,12 @@ export const isHiddenSchemasNode = (nodeId: string) => nodeId.endsWith("/__schem
 export function visibleSchemas(connection: SavedConnection, all: string[]): string[] {
   if (connection.schemas) return all.filter((s) => connection.schemas!.includes(s));
   const own = defaultSchemaOf(connection);
-  return all.includes(own) ? [own] : all;
+  if (all.includes(own)) return [own];
+  if (connection.config.kind === "mongodb") {
+    const biz = all.filter((s) => s !== "admin" && s !== "config" && s !== "local");
+    if (biz.length > 0) return biz;
+  }
+  return all;
 }
 
 /** Shows `schemas` in the tree for `connectionId`, saved with the connection. */
@@ -340,7 +347,9 @@ function liveChildren(connection: SavedConnection, query: string): ObjectNode[] 
   if (session.state === "connecting") return hint(base, session.installing ? `正在下载安装 ${session.installing} 驱动…` : "正在连接…");
   if (session.state === "error") return hint(base, `连接失败：${session.message}`);
   const list = schemaLists()[connection.id];
-  if (!list || list.state === "loading") return hint(base, connection.config.kind === "redis" ? "正在读取数据库…" : "正在读取模式…");
+  if (!list || list.state === "loading") {
+    return hint(base, connection.config.kind === "redis" || connection.config.kind === "mongodb" ? "正在读取数据库…" : "正在读取模式…");
+  }
   if (list.state === "error") return hint(base, list.message);
   if (connection.config.kind === "redis") {
     const ksLoaded = redisKeyspaces()[connection.id];
@@ -365,8 +374,11 @@ function liveChildren(connection: SavedConnection, query: string): ObjectNode[] 
   const shown = visibleSchemas(connection, list.value);
   // The user's own schema first: it is where their tables are.
   const schemas = [...shown].sort((a, b) => (a === own ? -1 : b === own ? 1 : a.localeCompare(b)));
+  const isMongo = connection.config.kind === "mongodb";
   const hidden = list.value.length - shown.length;
-  const more: ObjectNode[] = hidden ? [{ id: `${base}/__schemas`, label: `另有 ${hidden} 个模式未显示 · 点击选择` }] : [];
+  const more: ObjectNode[] = hidden
+    ? [{ id: `${base}/__schemas`, label: isMongo ? `另有 ${hidden} 个库未显示 · 点击选择` : `另有 ${hidden} 个模式未显示 · 点击选择` }]
+    : [];
   return [...schemas.map((schema) => {
     const id = `${base}/${schema}`;
     const objects = schemaObjects()[`${connection.id}/${schema}`];
@@ -403,7 +415,7 @@ function liveChildren(connection: SavedConnection, query: string): ObjectNode[] 
       id,
       label: schema,
       children: [
-        { id: `${base}/${schema}.tables`, label: `表 (${tables.length})`, children: tables },
+        { id: `${base}/${schema}.tables`, label: `${isMongo ? "集合" : "表"} (${tables.length})`, children: tables },
         { id: `${base}/${schema}.views`, label: `视图 (${views.length})`, children: views },
         ...routineFolders,
       ],
@@ -620,7 +632,13 @@ export function newQueryTab(sql = "", title?: string, connectionId?: string | nu
     kind: "query",
     object: null,
     ...tabFields(),
-    title: title ?? (conn?.config.kind === "redis" ? `Redis db${defaultRedisDb ?? 0}` : `查询 ${nextTab}`),
+    title:
+      title ??
+      (conn?.config.kind === "redis"
+        ? `Redis db${defaultRedisDb ?? 0}`
+        : conn?.config.kind === "mongodb"
+          ? `MongoDB ${conn.config.database?.trim() || "终端"}`
+          : `查询 ${nextTab}`),
     connectionId: resolvedConn,
     ...(defaultRedisDb !== undefined ? { redisDb: defaultRedisDb } : {}),
     sql,
@@ -649,11 +667,45 @@ export function openRedisDb(connectionId: string, db: number) {
   activeTabId.set(id);
 }
 
+/** Opens (or focuses) the dedicated MongoDB collection browser tab. */
+export function openMongoCollection(connectionId: string, db: string, collection: string, view = false) {
+  const existing = tabs().find(
+    (t) =>
+      t.kind === "mongo" &&
+      t.connectionId === connectionId &&
+      t.mongo?.db === db &&
+      t.mongo?.collection === collection,
+  );
+  if (existing) {
+    activeTabId.set(existing.id);
+    return;
+  }
+  const id = `tab-${nextTab++}`;
+  tabs.set([
+    ...tabs(),
+    {
+      id,
+      kind: "mongo",
+      object: null,
+      mongo: { db, collection, view },
+      ...tabFields(),
+      title: collection,
+      connectionId,
+      sql: "",
+    },
+  ]);
+  activeTabId.set(id);
+}
+
 /** Opens a tab that selects from the table or view of `nodeId`. */
 export function openObject(nodeId: string) {
   const object = objectOfNode(nodeId);
   if (!object) return;
   const connId = connectionOfNode(nodeId);
+  if (connectionKindOf(connId) === "mongodb") {
+    newQueryTab(`use ${object.schema};\ndb.${object.name}.find({})`, `${object.name} 终端`, connId);
+    return;
+  }
   newQueryTab(`SELECT *\nFROM ${qualifyTable(object.schema, object.name, connectionKindOf(connId))}`, `${object.name} 查询`, connId);
 }
 
@@ -665,6 +717,10 @@ export function openTable(nodeId: string, pane: TablePane = "data") {
 
 /** Opens (or brings back) the tab of `object` on `connectionId`, on `pane`. */
 export function openTableOf(connectionId: string | null, object: TableRef, pane: TablePane = "data") {
+  if (connectionId && connectionKindOf(connectionId) === "mongodb") {
+    openMongoCollection(connectionId, object.schema, object.name, object.view);
+    return;
+  }
   const existing = tabs().find(
     (t) =>
       t.kind === "table" &&

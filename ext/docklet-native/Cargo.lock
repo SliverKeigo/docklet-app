@@ -511,8 +511,8 @@ dependencies = [
 
 [[package]]
 name = "docklet-driver-api"
-version = "0.1.7"
-source = "git+https://github.com/docklet-db/docklet-driver-api.git?tag=v0.1.7#00e591a155770832c34917ed370411d54dffb009"
+version = "0.1.8"
+source = "git+https://github.com/docklet-db/docklet-driver-api.git?tag=v0.1.8#6e53137acc30c32e39d453020329754892cafdfc"
 dependencies = [
  "async-trait",
  "futures-executor",
@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "docklet-native"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "aes-gcm",
  "calamine",

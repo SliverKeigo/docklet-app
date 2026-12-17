@@ -123,28 +123,30 @@ function RowMenu(props: { entry: TreeEntry }) {
 
   if (entry.depth === 0 && connectionId) {
     const open = () => sessions()[connectionId]?.state === "open";
-    const isRedis = connectionKindOf(connectionId) === "redis";
+    const kind = connectionKindOf(connectionId);
+    const isRedis = kind === "redis";
+    const isMongo = kind === "mongodb";
     const defaultDb = (() => {
       const cfg = connections().find((c) => c.id === connectionId)?.config;
       return cfg?.kind === "redis" ? (cfg.database ?? 0) : 0;
     })();
-    const connExt = () => (open() && !isRedis ? extensionCommandsFor("connection") : []);
+    const connExt = () => (open() && !isRedis && !isMongo ? extensionCommandsFor("connection") : []);
     return (
       <>
         {open() ? (
           <>
             {isRedis ? (
               <Item label={`打开键浏览器 (db${defaultDb})`} onSelect={() => openRedisDb(connectionId, defaultDb)} />
-            ) : (
+            ) : !isMongo ? (
               <Item label="在此连接中全局搜索…" onSelect={() => globalSearchDialog.set({ connectionId })} />
-            )}
+            ) : null}
             {connExt().map(({ extension, command }) => (
               <Item
                 label={command.label}
                 onSelect={() => openExtension({ extension, command, connectionId })}
               />
             ))}
-            <Item label={isRedis ? "选择显示的库…" : "选择显示的模式…"} onSelect={() => schemaPicker.set(connectionId)} />
+            <Item label={isRedis || isMongo ? "选择显示的库…" : "选择显示的模式…"} onSelect={() => schemaPicker.set(connectionId)} />
             <Item label={isRedis ? "刷新键数量" : "刷新"} onSelect={() => void refresh(connectionId)} />
             <Item label="断开连接" onSelect={() => void disconnect(connectionId)} />
           </>
@@ -153,7 +155,7 @@ function RowMenu(props: { entry: TreeEntry }) {
         )}
         <Separator />
         <Item
-          label={isRedis ? "打开 Redis 命令终端" : "新建查询"}
+          label={isRedis ? "打开 Redis 命令终端" : isMongo ? "打开 MongoDB 命令终端" : "新建查询"}
           onSelect={() => newQueryTab(undefined, undefined, connectionId)}
         />
         <Separator />
@@ -176,8 +178,26 @@ function RowMenu(props: { entry: TreeEntry }) {
   }
   if (object) {
     const qualified = `${object.schema}.${object.name}`;
-    const tableExt = () => (!object.view && connectionId ? extensionCommandsFor("table") : []);
+    const isMongo = connectionKindOf(connectionId) === "mongodb";
     const pinned = () => isPinnedTable(connectionId, object.schema, object.name);
+    if (isMongo) {
+      return (
+        <>
+          <Item label={object.view ? "打开视图文档" : "打开集合文档"} onSelect={() => openTable(entry.id, "data")} />
+          <Item label="在 MongoDB 命令终端中查询" onSelect={() => openObject(entry.id)} />
+          {connectionId ? (
+            <Item
+              label={pinned() ? "取消置顶收藏" : "置顶收藏"}
+              onSelect={() => void togglePinTable({ connectionId, schema: object.schema, name: object.name, view: object.view })}
+            />
+          ) : null}
+          <Separator />
+          <Item label="复制名称" onSelect={() => copyText(object.name, "名称")} />
+          <Item label="复制完整名称" onSelect={() => copyText(qualified, "完整名称")} />
+        </>
+      );
+    }
+    const tableExt = () => (!object.view && connectionId ? extensionCommandsFor("table") : []);
     return (
       <>
         <Item label={object.view ? "打开视图" : "打开表"} onSelect={() => openTable(entry.id, "data")} />
@@ -388,6 +408,8 @@ export function Sidebar() {
       selectNode(`${connectionNodeId(tab.connectionId)}/${schema}.${view ? "view" : "table"}.${name}`);
     } else if (tab.kind === "redis" && tab.redis) {
       selectNode(`${connectionNodeId(tab.connectionId)}/redis.db.${tab.redis.db}`);
+    } else if (tab.kind === "mongo" && tab.mongo) {
+      selectNode(`${connectionNodeId(tab.connectionId)}/${tab.mongo.db}.${tab.mongo.view ? "view" : "table"}.${tab.mongo.collection}`);
     }
   });
 

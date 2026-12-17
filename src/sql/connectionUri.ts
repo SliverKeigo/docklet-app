@@ -10,6 +10,9 @@ export interface ParsedConnectionUri {
   user?: string;
   password?: string;
   database?: string;
+  authSource?: string;
+  srv?: boolean;
+  directConnection?: boolean;
   serviceName?: string;
   connectBy?: OracleConnectBy;
   filePath?: string;
@@ -25,6 +28,7 @@ const DEFAULT_PORT: Record<Exclude<DatabaseKind, "sqlite">, number> = {
   mysql: 3306,
   mssql: 1433,
   redis: 6379,
+  mongodb: 27017,
 };
 
 function decode(raw: string): string {
@@ -236,7 +240,7 @@ export function parseConnectionUri(input: string): ParseUriResult {
   const normalized = raw.replace(/^jdbc:/i, "");
   const schemeMatch = normalized.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
   if (!schemeMatch) {
-    return { ok: false, error: "缺少协议前缀，支持 postgres://、mysql://、oracle://、mssql://、sqlite://、redis://、rediss:// 或 jdbc:..." };
+    return { ok: false, error: "缺少协议前缀，支持 postgres://、mysql://、oracle://、mssql://、sqlite://、redis://、mongodb://、mongodb+srv:// 或 jdbc:..." };
   }
 
   const scheme = schemeMatch[1].toLowerCase();
@@ -258,6 +262,7 @@ export function parseConnectionUri(input: string): ParseUriResult {
 
   let kind: Exclude<DatabaseKind, "sqlite">;
   let sslFallback: SslMode | undefined;
+  let mongoSrv = false;
   if (scheme === "postgres" || scheme === "postgresql" || scheme === "pg") kind = "postgres";
   else if (scheme === "mysql" || scheme === "mysql2" || scheme === "mariadb") kind = "mysql";
   else if (scheme === "oracle" || scheme === "oracle+thin" || scheme === "oracledb") kind = "oracle";
@@ -266,7 +271,13 @@ export function parseConnectionUri(input: string): ParseUriResult {
   else if (scheme === "rediss" || scheme === "valkeys") {
     kind = "redis";
     sslFallback = "require";
-  } else return { ok: false, error: `不支持的数据库协议「${scheme}://」，支持 postgres、mysql、oracle、mssql、sqlite、redis` };
+  } else if (scheme === "mongodb") {
+    kind = "mongodb";
+  } else if (scheme === "mongodb+srv") {
+    kind = "mongodb";
+    mongoSrv = true;
+    sslFallback = "require";
+  } else return { ok: false, error: `不支持的数据库协议「${scheme}://」，支持 postgres、mysql、oracle、mssql、sqlite、redis、mongodb` };
 
   const slashIdx = authorityAndPath.indexOf("/");
   const authority = slashIdx === -1 ? authorityAndPath : authorityAndPath.slice(0, slashIdx);
@@ -294,6 +305,27 @@ export function parseConnectionUri(input: string): ParseUriResult {
         user,
         password,
         database: String(dbNum),
+        sslMode,
+      },
+    };
+  }
+
+  if (kind === "mongodb") {
+    const authSource = params["authsource"] || undefined;
+    const dcParam = (params["directconnection"] ?? "").toLowerCase();
+    const directConnection = dcParam === "true" || dcParam === "1";
+    return {
+      ok: true,
+      value: {
+        kind: "mongodb",
+        host: auth.host,
+        port: auth.port ?? DEFAULT_PORT.mongodb,
+        user,
+        password,
+        database: pathRaw || params["database"] || "",
+        authSource,
+        srv: mongoSrv,
+        directConnection: directConnection || undefined,
         sslMode,
       },
     };

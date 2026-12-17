@@ -33,6 +33,7 @@ import {
   updateTab,
 } from "./store";
 import { isRedisMutation, scopeRedisCommand, splitRedisCommands } from "../redis/commands";
+import { isMutatingMongoCommand } from "../mongo/commands";
 import { changeSql, orderedChanges, structureSql } from "../sql/ddl";
 import { explainSteps } from "../sql/explain";
 import { detectSqlParams } from "../sql/params";
@@ -198,18 +199,20 @@ export async function confirmMutation(connectionId: string, sql: string): Promis
   const connectionName = connection?.name ?? "";
   const isProd = connection?.environment === "prod";
   const isRedis = connection?.config.kind === "redis";
+  const isMongo = connection?.config.kind === "mongodb";
+  const isNoSql = isRedis || isMongo;
   const shown = sql.length > 400 ? `${sql.slice(0, 400)}…` : sql;
-  const pending = !isRedis && hasPending(connectionId) ? "当前未提交的改动也会一并提交。" : "";
+  const pending = !isNoSql && hasPending(connectionId) ? "当前未提交的改动也会一并提交。" : "";
   const state = transactionOf(connectionId);
-  const commitNote = isRedis
+  const commitNote = isNoSql
     ? "命令执行后立即生效，无法撤销。"
     : !state || state.autoCommit || isDdl(sql)
       ? "语句执行后立即提交，无法撤销。"
       : "语句将在当前事务中执行，稍后需点击「提交」才生效。";
   const { action } = await AlertDialog.show({
     title: isProd
-      ? (isRedis ? "【生产环境】确认执行 Redis 写入命令？" : "【生产环境】确认执行修改语句？")
-      : (isRedis ? "执行会修改 Redis 数据的命令？" : "执行会修改数据库的语句？"),
+      ? (isRedis ? "【生产环境】确认执行 Redis 写入命令？" : isMongo ? "【生产环境】确认执行 MongoDB 写入命令？" : "【生产环境】确认执行修改语句？")
+      : (isRedis ? "执行会修改 Redis 数据的命令？" : isMongo ? "执行会修改 MongoDB 数据的命令？" : "执行会修改数据库的语句？"),
     description: `${isProd ? "注意：这是标记为「生产」的连接，请仔细核对后再执行。\n" : ""}连接「${connectionName}」。${commitNote}${pending}\n\n${shown}`,
     actions: [
       { id: "cancel", label: "取消", role: "cancel" },
@@ -332,14 +335,16 @@ function recordRun(tabId: string, connectionId: string, sql: string, started: nu
 }
 
 async function runLive(tabId: string, connectionId: string, sql: string, allowMutation: boolean) {
-  const isRedis = connectionKindOf(connectionId) === "redis";
+  const kind = connectionKindOf(connectionId);
+  const isRedis = kind === "redis";
+  const isNoSql = isRedis || kind === "mongodb";
   const tab = tabs().find((t) => t.id === tabId);
   const wireSql = isRedis ? scopeRedisCommand(sql, tab?.redisDb) : sql;
   const confirmed = allowMutation;
-  allowMutation ||= !isRedis && heldBack(connectionId, sql);
+  allowMutation ||= !isNoSql && heldBack(connectionId, sql);
   const size = resultPageSize();
   const started = Date.now();
-  if (!isRedis && !confirmed && size > 0 && pageable(sql) && (await runPage(tabId, connectionId, sql, 0, size))) {
+  if (!isNoSql && !confirmed && size > 0 && pageable(sql) && (await runPage(tabId, connectionId, sql, 0, size))) {
     recordRun(tabId, connectionId, sql, started);
     return;
   }
@@ -424,8 +429,9 @@ async function runStatements(tabId: string, statements: string[]) {
     updateTab(tab.id, { run: { sql: statements[0], result: null, error: "这个查询没有连接：先在编辑器上方选择一个连接。" } });
     return;
   }
-  const isRedis = connectionKindOf(tab.connectionId) === "redis";
-  const resolved = isRedis ? statements : await resolveSqlParams(statements, tab.connectionId, "代入参数并执行");
+  const kind = connectionKindOf(tab.connectionId);
+  const isNoSql = kind === "redis" || kind === "mongodb";
+  const resolved = isNoSql ? statements : await resolveSqlParams(statements, tab.connectionId, "代入参数并执行");
   if (!resolved) {
     status.set("已取消执行");
     return;
@@ -436,17 +442,22 @@ async function runStatements(tabId: string, statements: string[]) {
 }
 
 async function runScript(tabId: string, connectionId: string, statements: string[]) {
-  const isRedis = connectionKindOf(connectionId) === "redis";
+  const kind = connectionKindOf(connectionId);
+  const isRedis = kind === "redis";
+  const isMongo = kind === "mongodb";
+  const isNoSql = isRedis || isMongo;
   const tab = tabs().find((t) => t.id === tabId);
   const readOnly = isReadOnlyConnection(connectionId);
-  const mutations = statements.filter((sql) => (isRedis ? isRedisMutation(sql) : isModifyingStatement(sql)));
+  const mutations = statements.filter((sql) =>
+    isRedis ? isRedisMutation(sql) : isMongo ? isMutatingMongoCommand(sql) : isModifyingStatement(sql),
+  );
   if (mutations.length && readOnly) {
     updateTab(tabId, { run: { sql: mutations[0], result: null, error: READ_ONLY_BLOCK_MSG } });
     status.set(READ_ONLY_BLOCK_MSG);
     return;
   }
-  const committing = isRedis ? mutations : mutations.filter((sql) => !heldBack(connectionId, sql));
-  if (committing.length && !(await confirmMutation(connectionId, committing.map((s) => (isRedis ? s : `${s};`)).join("\n")))) {
+  const committing = isNoSql ? mutations : mutations.filter((sql) => !heldBack(connectionId, sql));
+  if (committing.length && !(await confirmMutation(connectionId, committing.map((s) => (isNoSql ? s : `${s};`)).join("\n")))) {
     status.set("已取消执行");
     return;
   }
