@@ -2,14 +2,12 @@ name: Release
 
 on:
   push:
+    # Only trigger Release builds on version tags (`v*`). Pushing `main` alongside a
+    # version bump used to launch a second full 5-job workflow concurrently (6 macOS
+    # arm64 runners at once), starving the tag release on hosted macOS capacity.
+    # Run `workflow_dispatch` on `main` manually whenever Rust/NSH deps change to
+    # refresh the shared `refs/heads/main` build cache.
     tags: ["v*"]
-    # Warm refs/heads/main caches whenever Rust/NSH dependencies or workflow change
-    # so every subsequent v* release tag inherits warm caches instead of cold-building.
-    branches: ["main"]
-    paths:
-      - "ext/docklet-native/Cargo.toml"
-      - "ext/docklet-native/Cargo.lock"
-      - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
       version:

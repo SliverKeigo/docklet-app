@@ -1,11 +1,14 @@
 import { expect, test } from "nsh/test";
 import {
+  buildBatchDeleteCommand,
   buildPrefixTree,
+  chunkKeys,
   formatBytes,
   formatTtl,
   isRedisMutation,
   parseInspectRows,
   parseKeyspaceRows,
+  parseRedisIntReply,
   parseScanRows,
   quoteRedisArg,
   redisCommandAt,
@@ -92,4 +95,28 @@ test("keyspace, scan, inspect parsers and prefix tree work cleanly", () => {
   expect(formatTtl(-1)).toBe("永不过期");
   expect(formatTtl(65_000)).toBe("1m 5s");
   expect(formatBytes(2048)).toBe("2.0 KB");
+});
+
+test("chunkKeys, buildBatchDeleteCommand, and parseRedisIntReply handle batch UNLINK/DEL safely", () => {
+  expect(chunkKeys([], 2)).toEqual([]);
+  expect(chunkKeys(["a", "b", "c", "d", "e"], 2)).toEqual([["a", "b"], ["c", "d"], ["e"]]);
+  expect(buildBatchDeleteCommand([])).toBe("");
+  expect(buildBatchDeleteCommand(['k:1', 'a "b" c', 'x\\y'], "UNLINK")).toBe('UNLINK "k:1" "a \\"b\\" c" "x\\\\y"');
+  expect(buildBatchDeleteCommand(["k:1"], "DEL")).toBe('DEL "k:1"');
+  expect(
+    parseRedisIntReply({
+      queryId: "q4",
+      columns: [{ name: "result", dataType: "TEXT" }],
+      rows: [[{ type: "int", value: 42 }]],
+      rowsAffected: null,
+      truncated: false,
+      elapsedMs: 1,
+    }),
+  ).toBe(42);
+  expect(
+    parseRedisIntReply(
+      { queryId: "q5", columns: [], rows: [], rowsAffected: null, truncated: false, elapsedMs: 1 },
+      7,
+    ),
+  ).toBe(7);
 });

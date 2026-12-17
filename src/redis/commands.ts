@@ -60,6 +60,30 @@ export function quoteRedisArg(raw: string): string {
   return `${out}"`;
 }
 
+/** Splits keys into fixed-size batches for non-blocking multi-key UNLINK / DEL calls. */
+export function chunkKeys(keys: readonly string[], batchSize = 200): string[][] {
+  const size = Math.max(1, Math.trunc(batchSize));
+  const chunks: string[][] = [];
+  for (let i = 0; i < keys.length; i += size) {
+    chunks.push(keys.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/** Builds a safely quoted `UNLINK` (or `DEL`) command for a non-empty batch of keys. */
+export function buildBatchDeleteCommand(keys: readonly string[], op: "UNLINK" | "DEL" = "UNLINK"): string {
+  if (!keys.length) return "";
+  return `${op} ${keys.map(quoteRedisArg).join(" ")}`;
+}
+
+/** Parses the integer count returned by Redis `DEL` / `UNLINK`, falling back when unavailable. */
+export function parseRedisIntReply(res: QueryResult, fallback = 0): number {
+  const cell = res.rows[0]?.[0];
+  if (!cell || cell.type === "null" || cell.type === "bytes") return fallback;
+  const n = Number(cell.value);
+  return Number.isFinite(n) ? Math.trunc(n) : fallback;
+}
+
 /** Splits a multi-line Redis command editor buffer into individual commands with offsets. */
 export function splitRedisCommands(input: string): RedisCommandSlice[] {
   const out: RedisCommandSlice[] = [];

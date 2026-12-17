@@ -2,13 +2,16 @@
 // - Left pane: SCAN incremental key list / `:` prefix tree with pattern & type filters
 // - Right pane: inspector & CRUD editor for String (with JSON formatting & KEEPTTL),
 //   Hash, List, Set, ZSet, and Stream, plus TTL / Rename / Delete & read-only/prod guards.
-import { computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
 import { AlertDialog, Button as BaseButton, Editor, ResizablePanel, ResizablePanelGroup, type EditorRef } from "nsh/base";
 import {
+  buildBatchDeleteCommand,
   buildPrefixTree,
+  chunkKeys,
   formatBytes,
   formatTtl,
   parseInspectRows,
+  parseRedisIntReply,
   parseScanRows,
   quoteRedisArg,
   REDIS_TYPE_META,
@@ -33,6 +36,9 @@ type KeyViewMode = "flat" | "tree";
 
 const SCAN_COUNT = 100;
 const INSPECT_LIMIT = 500;
+const UNLINK_BATCH_SIZE = 200;
+const MAX_BATCH_SCAN_KEYS = 20_000;
+const BATCH_PREVIEW_LIMIT = 50;
 
 function typeBadge(type: string, fixedWidth = false) {
   const meta = REDIS_TYPE_META[type] ?? { short: type.slice(0, 4).toUpperCase() || "KEY", label: type, tone: "neutral" as const };
@@ -244,6 +250,266 @@ function KeyMetaModal(props: {
   );
 }
 
+/** Modal for scanning & previewing keys by glob pattern, then deleting them in non-blocking UNLINK batches. */
+function BatchDeleteModal(props: {
+  db: number;
+  connectionId: string;
+  connectionName: string;
+  isProd: boolean;
+  initialPattern: string;
+  onDeleteKeys: (
+    targetKeys: string[],
+    onProgress: (done: number, total: number) => void,
+    isCancelled: () => boolean,
+  ) => Promise<{ deleted: number; cancelled: boolean; error: string | null }>;
+  onClose: () => void;
+}) {
+  const pat = signal(props.initialPattern.trim() || "*");
+  const scanning = signal(false);
+  const deleting = signal(false);
+  const scanned = signal(false);
+  const scannedPattern = signal("");
+  const scanStopped = signal(false);
+  const matched = signal<RedisKeyMeta[]>([]);
+  const capped = signal(false);
+  const progress = signal({ done: 0, total: 0 });
+  const error = signal<string | null>(null);
+
+  let alive = true;
+  let scanSeq = 0;
+  let cancelScan = false;
+  let cancelDelete = false;
+  cleanup(() => {
+    alive = false;
+    cancelScan = true;
+    cancelDelete = true;
+  });
+
+  async function scanPreview() {
+    if (deleting()) return;
+    const p = pat().trim();
+    if (!p) {
+      error.set("请输入匹配模式，例如 user:* 或 rq:job:*");
+      return;
+    }
+    const seq = ++scanSeq;
+    cancelScan = false;
+    scanning.set(true);
+    scanned.set(false);
+    scanStopped.set(false);
+    capped.set(false);
+    error.set(null);
+    matched.set([]);
+
+    const seen = new Set<string>();
+    const collected: RedisKeyMeta[] = [];
+    let cur = "0";
+    try {
+      while (alive && seq === scanSeq && !cancelScan) {
+        const res = await execute(
+          props.connectionId,
+          `@SCAN ${props.db} ${quoteRedisArg(cur)} ${quoteRedisArg(p)} 500`,
+          { maxRows: 2000 },
+        );
+        if (!alive || seq !== scanSeq) return;
+        const parsed = parseScanRows(res);
+        for (const item of parsed.keys) {
+          if (!seen.has(item.key)) {
+            seen.add(item.key);
+            collected.push(item);
+            if (collected.length >= MAX_BATCH_SCAN_KEYS) {
+              capped.set(true);
+              break;
+            }
+          }
+        }
+        matched.set([...collected]);
+        cur = parsed.cursor;
+        if (cur === "0" || collected.length >= MAX_BATCH_SCAN_KEYS) break;
+      }
+      if (alive && seq === scanSeq) {
+        scannedPattern.set(p);
+        scanStopped.set(cancelScan);
+        scanned.set(true);
+      }
+    } catch (err) {
+      if (alive && seq === scanSeq) error.set(`扫描失败：${errorText(err)}`);
+    } finally {
+      if (alive && seq === scanSeq) scanning.set(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (scanning() || deleting()) return;
+    const p = pat().trim();
+    const list = matched();
+    if (!scanned() || scannedPattern() !== p || !list.length) return;
+
+    if (props.isProd || p === "*") {
+      const { action } = await AlertDialog.show({
+        title: props.isProd ? `【生产环境】确认永久删除 ${list.length} 个键？` : `确认删除 db${props.db} 中的全部 ${list.length} 个键？`,
+        description: `${props.isProd ? "注意：这是标记为「生产」的 Redis 连接。\n" : ""}连接「${props.connectionName}」· db${props.db}\n匹配模式：${p}\n\n将使用 UNLINK 异步永久删除这 ${list.length} 个键，删除后无法恢复。`,
+        actions: [
+          { id: "cancel", label: "取消", role: "cancel" },
+          { id: "ok", label: props.isProd ? `确认在生产环境删除 ${list.length} 个键` : `确认永久删除 ${list.length} 个键`, role: "destructive" },
+        ],
+        closeOnEscape: true,
+      });
+      if (action !== "ok" || !alive) return;
+    }
+
+    cancelDelete = false;
+    deleting.set(true);
+    error.set(null);
+    progress.set({ done: 0, total: list.length });
+    const res = await props.onDeleteKeys(
+      list.map((m) => m.key),
+      (done, total) => {
+        if (alive) progress.set({ done, total });
+      },
+      () => cancelDelete || !alive,
+    );
+    if (!alive) return;
+    deleting.set(false);
+    if (res.error) {
+      error.set(res.error);
+    } else {
+      props.onClose();
+    }
+  }
+
+  // Run initial dry-run preview right when opened so the user immediately sees matched keys.
+  void scanPreview();
+
+  const close = () => {
+    if (deleting()) {
+      cancelDelete = true;
+      return;
+    }
+    cancelScan = true;
+    props.onClose();
+  };
+
+  keymap.bind({ escape: close }, { when: "always" });
+
+  const patternStale = computed(() => scanned() && scannedPattern() !== pat().trim());
+  const canDelete = computed(
+    () => !scanning() && !deleting() && scanned() && !patternStale() && matched().length > 0,
+  );
+  const previewRows = computed(() => matched().slice(0, BATCH_PREVIEW_LIMIT));
+
+  return (
+    <Panel
+      label="按模式批量删除键"
+      icon="trash"
+      title="按模式批量删除 Redis 键"
+      subtitle={`${props.connectionName} · db${props.db} · 先 SCAN 预览，再按批 UNLINK 异步删除`}
+      width="md"
+      onClose={close}
+      footerStart={
+        deleting() ? (
+          <Button label="停止删除" variant="ghost" onPress={() => { cancelDelete = true; }} />
+        ) : undefined
+      }
+      footer={
+        <>
+          <Button label="取消" disabled={deleting()} onPress={close} />
+          <Button
+            label={
+              deleting()
+                ? `删除中 (${progress().done}/${progress().total})…`
+                : props.isProd
+                  ? `在生产环境永久删除 ${matched().length} 个键`
+                  : `永久删除 ${matched().length} 个键`
+            }
+            icon="trash"
+            variant="danger"
+            loading={deleting()}
+            disabled={!canDelete()}
+            onPress={() => void confirmDelete()}
+          />
+        </>
+      }
+    >
+      <View class="gap-3 px-5 py-3">
+        <Row label="匹配模式" hint="支持通配符 *、?、[abc]；修改模式后需点「扫描匹配键」重新预览">
+          <View class="flex-row items-center gap-1.5">
+            <View class="flex-1 min-w-0">
+              <SearchField
+                label="批量删除匹配模式"
+                size="sm"
+                autoFocus
+                clearLabel="清除匹配模式"
+                placeholder="例如 rq:job:* 或 session:*"
+                value={pat()}
+                onChange={(v) => pat.set(v)}
+                onSubmit={() => void scanPreview()}
+              />
+            </View>
+            {scanning() ? (
+              <Button label="停止扫描" variant="secondary" size="sm" onPress={() => { cancelScan = true; }} />
+            ) : (
+              <Button label="扫描匹配键" icon="search" variant="secondary" size="sm" disabled={deleting()} onPress={() => void scanPreview()} />
+            )}
+          </View>
+        </Row>
+
+        {props.isProd ? (
+          <Notice tone="danger" text="当前连接标记为「生产」环境，批量删除后无法恢复，请仔细核对下方匹配列表。" />
+        ) : null}
+        {pat().trim() === "*" ? (
+          <Notice tone="danger" text={`警告：模式「*」将匹配 db${props.db} 中的全部键，请确认这不是误操作。`} />
+        ) : null}
+
+        <View class="rounded-(--radius) border border-border bg-muted/20 overflow-hidden">
+          <View class="flex-row items-center justify-between gap-2 px-3 h-7 border-b border-border bg-muted/35">
+            <Text class="text-ui-xs font-medium text-muted-foreground line-clamp-1">
+              {scanning()
+                ? `正在全库扫描… 已找到 ${matched().length} 个键`
+                : patternStale()
+                  ? "匹配模式已修改，请点击「扫描匹配键」刷新预览"
+                  : !scanned()
+                    ? "点击「扫描匹配键」预览待删除的键"
+                    : matched().length === 0
+                      ? `db${props.db} 中没有匹配「${scannedPattern()}」的键`
+                      : scanStopped()
+                        ? `已停止扫描：当前已找到 ${matched().length} 个键（仅包含已扫描部分）`
+                        : `共匹配 ${matched().length} 个键${capped() ? `（单次上限 ${MAX_BATCH_SCAN_KEYS}，删完后可再扫描剩余键）` : ""}`}
+            </Text>
+            {matched().length > BATCH_PREVIEW_LIMIT ? (
+              <Text class="shrink-0 text-ui-xs text-muted-foreground">{`仅预览前 ${BATCH_PREVIEW_LIMIT} 个`}</Text>
+            ) : null}
+          </View>
+          <Scroll class="max-h-52">
+            <View class="p-1.5 gap-0.5">
+              {previewRows().length === 0 ? (
+                <Text class="px-2 py-4 text-center text-ui-sm text-muted-foreground">
+                  {scanning() ? "正在扫描匹配的键…" : "暂无可删除的匹配键"}
+                </Text>
+              ) : (
+                previewRows().map((item) => (
+                  <View class="flex-row items-center gap-2 px-2 h-6 rounded">
+                    {typeBadge(item.type, true)}
+                    <Text class="flex-1 min-w-0 text-ui-sm font-mono text-foreground line-clamp-1">{item.key}</Text>
+                    <Text class="shrink-0 text-ui-xs font-mono text-muted-foreground">
+                      {item.pttl === -1 ? "∞" : formatTtl(item.pttl)}
+                    </Text>
+                  </View>
+                ))
+              )}
+            </View>
+          </Scroll>
+        </View>
+
+        {deleting() ? (
+          <Notice tone="warning" text={`正在使用 UNLINK 异步批量删除… ${progress().done} / ${progress().total}`} />
+        ) : null}
+        {error() ? <Notice tone="danger" text={error()!} /> : null}
+      </View>
+    </Panel>
+  );
+}
+
 export function RedisBrowser(props: { tabId: string }) {
   const tab = computed(() => tabs().find((t) => t.id === props.tabId) ?? null);
   const connectionId = computed(() => tab()?.connectionId ?? null);
@@ -278,6 +544,13 @@ export function RedisBrowser(props: { tabId: string }) {
   const addScore = signal("0");
   const editListIndex = signal<number | null>(null);
   const actionError = signal<string | null>(null);
+
+  // Multi-select & batch delete state
+  const selectMode = signal(false);
+  const checkedKeys = signal<string[]>([]);
+  const checkedSet = computed(() => new Set(checkedKeys()));
+  const batchDeletePattern = signal<string | null>(null);
+  const batchDeleting = signal(false);
 
   // Sub-modals
   const newKeyOpen = signal(false);
@@ -450,6 +723,8 @@ export function RedisBrowser(props: { tabId: string }) {
     redisRefreshRevision();
     if (!cid || !openNativeId(cid)) return;
     void currentDb;
+    selectMode.set(false);
+    checkedKeys.set([]);
     selectedKey.set(null);
     detail.set(null);
     void scanKeys(true);
@@ -480,10 +755,127 @@ export function RedisBrowser(props: { tabId: string }) {
     if (!ok) return;
     const cid = connectionId();
     keys.set(keys().filter((k) => k.key !== keyName));
+    checkedKeys.set(checkedKeys().filter((k) => k !== keyName));
     selectedKey.set(null);
     detail.set(null);
     status.set(`已删除键「${keyName}」`);
     if (cid) void loadRedisKeyspace(cid, true);
+  }
+
+  /**
+   * Deletes `targetKeys` in non-blocking `UNLINK` chunks (falling back to `DEL` on Redis < 4.0).
+   * Caller must have already confirmed the operation with the user.
+   */
+  async function deleteKeysBatch(
+    targetKeys: string[],
+    onProgress?: (done: number, total: number) => void,
+    isCancelled?: () => boolean,
+  ): Promise<{ deleted: number; cancelled: boolean; error: string | null }> {
+    const cid = connectionId();
+    if (!cid || !openNativeId(cid)) return { deleted: 0, cancelled: false, error: "Redis 尚未连接" };
+    if (readOnly()) return { deleted: 0, cancelled: false, error: "当前连接已开启「只读保护」，禁止删除数据" };
+    if (!targetKeys.length) return { deleted: 0, cancelled: false, error: null };
+
+    const chunks = chunkKeys(targetKeys, UNLINK_BATCH_SIZE);
+    const removed = new Set<string>();
+    let op: "UNLINK" | "DEL" = "UNLINK";
+    let serverDeleted = 0;
+    let processed = 0;
+    let cancelled = false;
+    let errMsg: string | null = null;
+
+    batchDeleting.set(true);
+    actionError.set(null);
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        if (isCancelled?.()) {
+          cancelled = true;
+          break;
+        }
+        const chunk = chunks[i];
+        let cmd = buildBatchDeleteCommand(chunk, op);
+        try {
+          const res = await execute(cid, `@DB ${db()} ${cmd}`, { allowMutation: true, maxRows: 10 });
+          serverDeleted += parseRedisIntReply(res, chunk.length);
+        } catch (err) {
+          const msg = errorText(err);
+          // Graceful fallback for Redis < 4.0 that predates UNLINK.
+          if (op === "UNLINK" && /unknown command/i.test(msg)) {
+            op = "DEL";
+            cmd = buildBatchDeleteCommand(chunk, op);
+            const res = await execute(cid, `@DB ${db()} ${cmd}`, { allowMutation: true, maxRows: 10 });
+            serverDeleted += parseRedisIntReply(res, chunk.length);
+          } else {
+            errMsg = `批量删除中断（已删除 ${serverDeleted} 个）：${msg}`;
+            break;
+          }
+        }
+        for (const k of chunk) removed.add(k);
+        processed += chunk.length;
+        onProgress?.(processed, targetKeys.length);
+      }
+    } catch (err) {
+      errMsg = `批量删除失败（已删除 ${serverDeleted} 个）：${errorText(err)}`;
+    } finally {
+      batchDeleting.set(false);
+    }
+
+    if (removed.size > 0) {
+      keys.set(keys().filter((k) => !removed.has(k.key)));
+      checkedKeys.set(checkedKeys().filter((k) => !removed.has(k)));
+      const cur = selectedKey();
+      if (cur && removed.has(cur)) {
+        selectedKey.set(null);
+        detail.set(null);
+      }
+      void loadRedisKeyspace(cid, true);
+      status.set(
+        cancelled
+          ? `已中止批量删除：已删除 ${serverDeleted} / ${targetKeys.length} 个键（${op}）`
+          : `已批量删除 ${serverDeleted} 个键（${op}）`,
+      );
+    }
+    if (errMsg) actionError.set(errMsg);
+    return { deleted: serverDeleted, cancelled, error: errMsg };
+  }
+
+  async function deleteCheckedKeys() {
+    const selected = checkedKeys();
+    if (!selected.length || readOnly() || batchDeleting()) return;
+    const preview = selected.slice(0, 5).join("\n");
+    const extra = selected.length > 5 ? `\n…等共 ${selected.length} 个键` : "";
+    const { action } = await AlertDialog.show({
+      title: isProd() ? `【生产环境】永久删除已选的 ${selected.length} 个键？` : `永久删除已选的 ${selected.length} 个键？`,
+      description: `${isProd() ? "注意：这是标记为「生产」的 Redis 连接，请谨慎确认。\n" : ""}连接「${connection()?.name ?? ""}」· db${db()}\n\n${preview}${extra}\n\n将使用 UNLINK 异步永久删除这些键，操作不可撤销。`,
+      actions: [
+        { id: "cancel", label: "取消", role: "cancel" },
+        { id: "ok", label: isProd() ? `确认在生产环境永久删除 ${selected.length} 个键` : `永久删除 ${selected.length} 个键`, role: "destructive" },
+      ],
+      closeOnEscape: true,
+    });
+    if (action !== "ok") return;
+    const res = await deleteKeysBatch(selected);
+    if (!res.error) {
+      selectMode.set(false);
+      checkedKeys.set([]);
+    }
+  }
+
+  function toggleKeyChecked(keyName: string) {
+    const cur = checkedKeys();
+    checkedKeys.set(cur.includes(keyName) ? cur.filter((k) => k !== keyName) : [...cur, keyName]);
+  }
+
+  function toggleFolderChecked(folderKeys: string[]) {
+    const set = checkedSet();
+    const allIn = folderKeys.length > 0 && folderKeys.every((k) => set.has(k));
+    if (allIn) {
+      const remove = new Set(folderKeys);
+      checkedKeys.set(checkedKeys().filter((k) => !remove.has(k)));
+    } else {
+      const merged = new Set([...checkedKeys(), ...folderKeys]);
+      checkedKeys.set([...merged]);
+    }
   }
 
   async function handleSaveTtl(seconds: number | null): Promise<string | null> {
@@ -603,18 +995,37 @@ export function RedisBrowser(props: { tabId: string }) {
     }
   }
 
+  const allVisibleChecked = computed(() => {
+    const vis = visibleKeys();
+    if (!vis.length) return false;
+    const set = checkedSet();
+    return vis.every((k) => set.has(k.key));
+  });
+
   function renderKeyRow(meta: RedisKeyMeta, indent = false) {
-    const isSelected = selectedKey() === meta.key;
+    const selecting = selectMode();
+    const isChecked = selecting && checkedSet().has(meta.key);
+    const isSelected = !selecting && selectedKey() === meta.key;
     return (
       <BaseButton
         class={`flex-row items-center gap-2 h-8 ${indent ? "pl-6 pr-2" : "px-2"} rounded-(--radius) transition-colors duration-100 ${
-          isSelected ? "bg-signal/15 border border-signal/35" : "border border-transparent hover:bg-accent"
+          isChecked || isSelected ? "bg-signal/15 border border-signal/35" : "border border-transparent hover:bg-accent"
         }`}
-        accessibilityLabel={`Redis 键 ${meta.key}`}
-        onPress={() => void inspectKey(meta.key)}
+        accessibilityLabel={selecting ? `选择键 ${meta.key}` : `Redis 键 ${meta.key}`}
+        selected={isChecked || isSelected}
+        onPress={() => (selecting ? toggleKeyChecked(meta.key) : void inspectKey(meta.key))}
       >
+        {selecting ? (
+          <View
+            class={`w-3.5 h-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
+              isChecked ? "bg-signal border-signal" : "border-input bg-card"
+            }`}
+          >
+            {isChecked ? <Icon name="check" size={9} tone="signal-foreground" /> : null}
+          </View>
+        ) : null}
         <View class="shrink-0">{typeBadge(meta.type, true)}</View>
-        <Text class={`flex-1 min-w-0 text-ui-sm font-mono line-clamp-1 ${isSelected ? "text-foreground font-medium" : "text-foreground"}`}>
+        <Text class={`flex-1 min-w-0 text-ui-sm font-mono line-clamp-1 ${isChecked || isSelected ? "text-foreground font-medium" : "text-foreground"}`}>
           {meta.key}
         </Text>
         <Text class={`shrink-0 text-ui-xs font-mono ${meta.pttl === -1 ? "text-muted-foreground/55" : "text-warning"}`}>
@@ -719,6 +1130,67 @@ export function RedisBrowser(props: { tabId: string }) {
       <ResizablePanelGroup class="flex-1 min-h-0" axis="horizontal" handleClass="w-px bg-border hover:bg-signal/60 active:bg-signal transition-colors duration-100">
         <ResizablePanel size={284} minSize={200} maxSize={460}>
           <View class="flex-1 bg-card/40">
+            {/* Batch selection / pattern-delete sub-bar */}
+            {selectMode() ? (
+              <View class="flex-row items-center gap-1 px-2 h-8 border-b border-signal/30 bg-signal/8">
+                <Button
+                  label={allVisibleChecked() ? "取消全选" : "全选"}
+                  variant="ghost"
+                  size="sm"
+                  disabled={batchDeleting() || visibleKeys().length === 0}
+                  onPress={() => {
+                    if (allVisibleChecked()) checkedKeys.set([]);
+                    else checkedKeys.set(visibleKeys().map((k) => k.key));
+                  }}
+                />
+                <View class="flex-1" />
+                <Button
+                  label={batchDeleting() ? "删除中…" : `删除已选 (${checkedKeys().length})`}
+                  icon="trash"
+                  variant="danger"
+                  size="sm"
+                  loading={batchDeleting()}
+                  disabled={readOnly() || checkedKeys().length === 0 || batchDeleting()}
+                  onPress={() => void deleteCheckedKeys()}
+                />
+                <Button
+                  label="完成"
+                  accessibilityLabel="退出多选模式"
+                  variant="ghost"
+                  size="sm"
+                  disabled={batchDeleting()}
+                  onPress={() => {
+                    selectMode.set(false);
+                    checkedKeys.set([]);
+                  }}
+                />
+              </View>
+            ) : (
+              <View class="flex-row items-center justify-between gap-1 px-2 h-8 border-b border-border bg-muted/20">
+                <Button
+                  label="多选"
+                  accessibilityLabel="开启多选批量删除"
+                  variant="ghost"
+                  size="sm"
+                  hint="勾选列表中的多个键后一次性异步删除（UNLINK）"
+                  disabled={readOnly() || visibleKeys().length === 0 || batchDeleting()}
+                  onPress={() => {
+                    checkedKeys.set([]);
+                    selectMode.set(true);
+                  }}
+                />
+                <Button
+                  label="按模式删除…"
+                  accessibilityLabel="按模式批量删除键"
+                  icon="trash"
+                  variant="ghost"
+                  size="sm"
+                  hint="按通配模式（如 user:*）全库扫描预览后分批异步删除（UNLINK）"
+                  disabled={readOnly() || !openNativeId(connectionId() ?? "") || batchDeleting()}
+                  onPress={() => batchDeletePattern.set(pattern().trim() || "*")}
+                />
+              </View>
+            )}
             {scanError() ? (
               <View class="p-3">
                 <Notice tone="danger" text={scanError()!} />
@@ -739,30 +1211,50 @@ export function RedisBrowser(props: { tabId: string }) {
                 ) : viewMode() === "flat" ? (
                   visibleKeys().map((meta) => renderKeyRow(meta))
                 ) : (
-                  prefixNodes().map((node) =>
-                    node.kind === "key" && node.keyMeta ? (
-                      renderKeyRow(node.keyMeta)
-                    ) : (
+                  prefixNodes().map((node) => {
+                    if (node.kind === "key" && node.keyMeta) return renderKeyRow(node.keyMeta);
+                    const folderKeys = (node.children ?? []).map((c) => c.keyMeta?.key).filter((k): k is string => !!k);
+                    const folderAllChecked = folderKeys.length > 0 && folderKeys.every((k) => checkedSet().has(k));
+                    return (
                       <View class="gap-0.5">
-                        <BaseButton
-                          class="flex-row items-center gap-1.5 h-8 px-2 rounded-(--radius) hover:bg-accent"
-                          accessibilityLabel={`键前缀分组 ${node.label}`}
-                          onPress={() => {
-                            const cur = openFolders();
-                            openFolders.set({ ...cur, [node.id]: !(cur[node.id] ?? true) });
-                          }}
-                        >
-                          <Icon name={(openFolders()[node.id] ?? true) ? "chevron-down" : "chevron-right"} size={12} tone="muted-foreground" />
-                          <Icon name="folder" size={13} tone="signal" />
-                          <Text class="flex-1 min-w-0 text-ui-sm font-mono font-medium text-foreground line-clamp-1">{node.label}</Text>
-                          <Badge tone="neutral" label={`${node.count}`} />
-                        </BaseButton>
+                        <View class="flex-row items-center gap-1 pr-1 rounded-(--radius) hover:bg-accent">
+                          <BaseButton
+                            class="flex-1 min-w-0 flex-row items-center gap-1.5 h-8 pl-2 pr-1"
+                            accessibilityLabel={`键前缀分组 ${node.label}`}
+                            onPress={() => {
+                              const cur = openFolders();
+                              openFolders.set({ ...cur, [node.id]: !(cur[node.id] ?? true) });
+                            }}
+                          >
+                            <Icon name={(openFolders()[node.id] ?? true) ? "chevron-down" : "chevron-right"} size={12} tone="muted-foreground" />
+                            <Icon name="folder" size={13} tone="signal" />
+                            <Text class="flex-1 min-w-0 text-ui-sm font-mono font-medium text-foreground line-clamp-1">{node.label}</Text>
+                            <Badge tone="neutral" label={`${node.count}`} />
+                          </BaseButton>
+                          {selectMode() ? (
+                            <Button
+                              label={folderAllChecked ? "取消" : "选组"}
+                              accessibilityLabel={folderAllChecked ? `取消选择分组 ${node.label}` : `全选分组 ${node.label}`}
+                              variant="ghost"
+                              size="sm"
+                              onPress={() => toggleFolderChecked(folderKeys)}
+                            />
+                          ) : !readOnly() ? (
+                            <IconButton
+                              label={`按前缀批量删除 ${node.label}`}
+                              icon="trash"
+                              size="sm"
+                              tone="muted-foreground"
+                              onPress={() => batchDeletePattern.set(node.label)}
+                            />
+                          ) : null}
+                        </View>
                         {(openFolders()[node.id] ?? true)
                           ? (node.children ?? []).map((child) => (child.keyMeta ? renderKeyRow(child.keyMeta, true) : null))
                           : null}
                       </View>
-                    ),
-                  )
+                    );
+                  })
                 )}
               </View>
             </Scroll>
@@ -1101,6 +1593,18 @@ export function RedisBrowser(props: { tabId: string }) {
           onSaveTtl={handleSaveTtl}
           onRename={handleRename}
           onClose={() => metaModal.set(null)}
+        />
+      ) : null}
+
+      {batchDeletePattern() !== null && connectionId() ? (
+        <BatchDeleteModal
+          db={db()}
+          connectionId={connectionId()!}
+          connectionName={connection()?.name ?? ""}
+          isProd={isProd()}
+          initialPattern={batchDeletePattern()!}
+          onDeleteKeys={(targetKeys, onProgress, isCancelled) => deleteKeysBatch(targetKeys, onProgress, isCancelled)}
+          onClose={() => batchDeletePattern.set(null)}
         />
       ) : null}
     </View>

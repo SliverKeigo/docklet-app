@@ -214,7 +214,7 @@ function redisStubs(opts: { initialConnections?: unknown[]; passwords?: Record<s
           cmdArgs = args.slice(2);
         }
         const op = (cmdArgs[0] ?? "").toUpperCase();
-        const isMut = ["SET", "DEL", "EXPIRE", "PERSIST", "RENAME", "HSET", "HDEL"].includes(op);
+        const isMut = ["SET", "DEL", "UNLINK", "EXPIRE", "PERSIST", "RENAME", "HSET", "HDEL"].includes(op);
         if (isMut && !req.allowMutation) return fail({ code: "mutationNotConfirmed" });
 
         const dbMap = (store[db] ??= {});
@@ -244,9 +244,15 @@ function redisStubs(opts: { initialConnections?: unknown[]; passwords?: Record<s
           if (e) e.pttl = Number(cmdArgs[2] ?? "0") * 1000;
           return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "int", value: e ? 1 : 0 }]]);
         }
-        if (op === "DEL") {
-          const existed = delete dbMap[cmdArgs[1] ?? ""];
-          return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "int", value: existed ? 1 : 0 }]]);
+        if (op === "DEL" || op === "UNLINK") {
+          let removed = 0;
+          for (const k of cmdArgs.slice(1)) {
+            if (k in dbMap) {
+              delete dbMap[k];
+              removed++;
+            }
+          }
+          return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "int", value: removed }]]);
         }
         return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "text", value: "PONG" }]]);
       },
@@ -391,6 +397,8 @@ test("read-only Redis connection disables write controls in Key Browser and bloc
   expect(app.texts()).toContain("只读保护已开启：当前仅可浏览键值，禁止修改、重命名与删除。");
   expect(app.enabled("新建键")).toBe(false);
   expect(app.enabled("删除键")).toBe(false);
+  expect(app.enabled("开启多选批量删除")).toBe(false);
+  expect(app.enabled("按模式批量删除键")).toBe(false);
 
   // Console mutation must be blocked by read-only protection.
   await app.press("命令终端");
@@ -431,4 +439,79 @@ test("RedisBrowser top toolbar and key header fit without clipping at narrow 900
     expect(box!.x + box!.width).toBeLessThanOrEqual(900);
     expect(Math.abs(box!.y + box!.height / 2 - refCenter)).toBeLessThanOrEqual(1);
   }
+  const subBarBoxes = ["开启多选批量删除", "按模式批量删除键"].map((sel) => app.layout(sel));
+  for (const box of subBarBoxes) {
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThan(10);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(900);
+  }
+  expect(
+    Math.abs((subBarBoxes[0]!.y + subBarBoxes[0]!.height / 2) - (subBarBoxes[1]!.y + subBarBoxes[1]!.height / 2)),
+  ).toBeLessThanOrEqual(1);
+});
+
+test("Redis batch key deletion: multi-select UNLINK, prefix folder batch delete, and pattern modal stale/wildcard guards", async () => {
+  const log: string[] = [];
+  const app = await open(
+    redisStubs({
+      log,
+      initialConnections: [
+        {
+          id: "c-batch-redis",
+          name: "测试缓存",
+          config: { kind: "redis", host: "127.0.0.1", port: 6379, database: 0 },
+        },
+      ],
+    }),
+  );
+
+  await app.press("测试缓存");
+  await app.press("db0 (4 键)");
+  expect(app.texts()).toContain("已加载 4 个键");
+
+  // 1. Prefix folder delete in tree view: click folder trash icon on `user:*`, preview 2 keys, delete via UNLINK.
+  await app.press("分层");
+  expect(app.texts()).toContain("user:*");
+  await app.press("按前缀批量删除 user:*");
+  expect(app.texts()).toContain("按模式批量删除 Redis 键");
+  expect(app.texts()).toContain("共匹配 2 个键");
+  expect(app.enabled("永久删除 2 个键")).toBe(true);
+
+  // Editing pattern invalidates stale preview until re-scanned (prevents accidental mismatched delete).
+  await app.press("清除匹配模式");
+  await app.type("批量删除匹配模式", "order:*");
+  expect(app.texts()).toContain("匹配模式已修改，请点击「扫描匹配键」刷新预览");
+  expect(app.enabled("永久删除 2 个键")).toBe(false);
+  await app.press("扫描匹配键");
+  expect(app.texts()).toContain("共匹配 1 个键");
+  expect(app.enabled("永久删除 1 个键")).toBe(true);
+  await app.press("永久删除 1 个键");
+
+  expect(log.some((c) => c === '@DB 0 UNLINK "order:9"')).toBe(true);
+  expect(app.texts()).toContain("已加载 3 个键");
+  expect(app.texts()).not.toContain("order:9");
+
+  // 2. Multi-select mode in flat view: select 2 keys and UNLINK them together in one command.
+  await app.press("平铺");
+  await app.press("开启多选批量删除");
+  expect(app.enabled("删除已选 (0)")).toBe(false);
+  await app.press("选择键 user:1");
+  await app.press("选择键 user:2");
+  expect(app.enabled("删除已选 (2)")).toBe(true);
+  app.onDialog(() => "永久删除 2 个键");
+  await app.press("删除已选 (2)");
+
+  expect(log.some((c) => c === '@DB 0 UNLINK "user:1" "user:2"')).toBe(true);
+  expect(app.texts()).toContain("已加载 1 个键");
+  expect(app.texts()).toContain("rank:daily");
+
+  // 3. Pattern delete with `*` shows wildcard danger warning and requires explicit confirmation dialog.
+  await app.press("按模式批量删除键");
+  expect(app.texts()).toContain("警告：模式「*」将匹配 db0 中的全部键，请确认这不是误操作。");
+  expect(app.texts()).toContain("共匹配 1 个键");
+  app.onDialog(() => "确认永久删除 1 个键");
+  await app.press("永久删除 1 个键");
+
+  expect(log.some((c) => c === '@DB 0 UNLINK "rank:daily"')).toBe(true);
+  expect(app.texts()).toContain("已加载 0 个键");
 });
