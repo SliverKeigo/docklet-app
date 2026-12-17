@@ -1,13 +1,13 @@
-//! Local TCP port forwarding over OpenSSH (`ssh -N -L`), shared by every
-//! network database driver (Oracle, PostgreSQL, MySQL).
+//! Local TCP port forwarding over OpenSSH (`ssh -N -L`) or Cloudflare Access
+//! (`cloudflared access tcp`), shared by every network database driver.
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::{LazyLock, Mutex, Once};
+use std::sync::{LazyLock, Mutex, Once, mpsc};
 use std::time::{Duration, Instant};
 
 use docklet_driver_api::{ConnectionConfig, ConnectionId, DatabaseError, Secret};
@@ -200,12 +200,216 @@ fn fail(msg: impl Into<String>) -> DatabaseError {
     DatabaseError::ConnectionFailed { message: msg.into() }
 }
 
+/// Validates Cloudflare Access TCP hostname to prevent flag injection or malformed endpoints.
+pub(crate) fn validate_cf_hostname(raw: &str) -> Result<&str, DatabaseError> {
+    let s = raw.trim();
+    let bad = s.is_empty()
+        || s.starts_with('-')
+        || s.contains("://")
+        || s.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '@' | ':' | '\0'));
+    if bad {
+        return Err(DatabaseError::InvalidConfig {
+            message: "Cloudflare Access 主机名格式无效（请填写纯域名，如 redis.example.com）".into(),
+        });
+    }
+    Ok(s)
+}
+
+/// Resolves the `cloudflared` executable path (GUI apps on macOS often omit Homebrew dirs from PATH).
+pub(crate) fn resolve_cloudflared_bin(custom: Option<&str>) -> Result<PathBuf, DatabaseError> {
+    if let Some(raw) = custom.map(str::trim).filter(|s| !s.is_empty()) {
+        if raw.contains('\0') {
+            return Err(DatabaseError::InvalidConfig {
+                message: "cloudflared 路径包含非法字符".into(),
+            });
+        }
+        return Ok(PathBuf::from(raw));
+    }
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        let exe_name = if cfg!(windows) { "cloudflared.exe" } else { "cloudflared" };
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    let fallbacks: &[&str] = &[
+        "/opt/homebrew/bin/cloudflared",
+        "/usr/local/bin/cloudflared",
+        "/opt/local/bin/cloudflared",
+    ];
+    #[cfg(target_os = "linux")]
+    let fallbacks: &[&str] = &[
+        "/usr/local/bin/cloudflared",
+        "/usr/bin/cloudflared",
+        "/snap/bin/cloudflared",
+    ];
+    #[cfg(windows)]
+    let fallbacks: &[&str] = &[
+        r"C:\Program Files\cloudflared\cloudflared.exe",
+        r"C:\Program Files (x86)\cloudflared\cloudflared.exe",
+    ];
+
+    for p in fallbacks {
+        let pb = PathBuf::from(p);
+        if pb.is_file() {
+            return Ok(pb);
+        }
+    }
+
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let pb = PathBuf::from(local).join("cloudflared").join("cloudflared.exe");
+        if pb.is_file() {
+            return Ok(pb);
+        }
+    }
+
+    Ok(PathBuf::from(if cfg!(windows) { "cloudflared.exe" } else { "cloudflared" }))
+}
+
+fn open_cloudflared(
+    tunnel: &SshTunnelConfig,
+    service_token_secret: Option<&Secret>,
+) -> Result<ActiveTunnel, DatabaseError> {
+    let hostname = validate_cf_hostname(tunnel.cf_hostname.as_deref().unwrap_or(""))?;
+    let bin = resolve_cloudflared_bin(tunnel.cf_bin_path.as_deref())?;
+    let local_port = pick_local_port()?;
+    let listen_url = format!("127.0.0.1:{local_port}");
+
+    let mut cmd = Command::new(&bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args(["access", "tcp", "--hostname", hostname, "--url", &listen_url]);
+
+    if let Some(id) = tunnel.cf_service_token_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.env("TUNNEL_SERVICE_TOKEN_ID", id);
+        if let Some(secret) = service_token_secret.filter(|s| !s.expose().is_empty()) {
+            cmd.env("TUNNEL_SERVICE_TOKEN_SECRET", secret.expose());
+        }
+    }
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            fail("找不到 cloudflared 客户端。请先安装 cloudflared（macOS: brew install cloudflared）或在连接设置中指定可执行文件路径")
+        } else {
+            fail(format!("无法启动 cloudflared（{}）：{e}", bin.display()))
+        }
+    })?;
+
+    // Stream stderr on a background reader so we detect listener readiness WITHOUT sending a
+    // dummy TCP probe (which would trigger a duplicate Cloudflare Zero Trust browser login),
+    // and continue draining stderr afterwards so pipe buffers never deadlock.
+    let (tx, rx) = mpsc::channel::<String>();
+    if let Some(stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut line = String::new();
+            let mut notify = Some(tx);
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if let Some(sender) = &notify {
+                            if sender.send(line.clone()).is_err() {
+                                notify = None;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    let mut log_tail: Vec<String> = Vec::new();
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(12);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], local_port));
+
+    loop {
+        while let Ok(line) = rx.try_recv() {
+            let lower = line.to_ascii_lowercase();
+            let ready = lower.contains("websocket listener") || lower.contains("listening on");
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                log_tail.push(trimmed.to_string());
+                if log_tail.len() > 8 {
+                    log_tail.remove(0);
+                }
+            }
+            if ready {
+                return Ok(ActiveTunnel {
+                    child,
+                    local_port,
+                    askpass_script: None,
+                });
+            }
+        }
+
+        if let Ok(Some(status)) = child.try_wait() {
+            // Drain any remaining buffered lines sent just before exit.
+            std::thread::sleep(Duration::from_millis(20));
+            while let Ok(line) = rx.try_recv() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    log_tail.push(trimmed.to_string());
+                }
+            }
+            let detail = log_tail.join(" | ");
+            return Err(fail(if detail.is_empty() {
+                format!("Cloudflare Access 隧道启动失败（退出码 {status}）")
+            } else {
+                format!("Cloudflare Access 隧道启动失败：{detail}")
+            }));
+        }
+
+        // Fallback probe only if a custom wrapper suppresses INFO logs after 1.5s.
+        if started.elapsed() >= Duration::from_millis(1500)
+            && TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok()
+        {
+            return Ok(ActiveTunnel {
+                child,
+                local_port,
+                askpass_script: None,
+            });
+        }
+
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let detail = log_tail.join(" | ");
+            return Err(fail(if detail.is_empty() {
+                "Cloudflare Access 隧道启动超时（12 秒内未监听本地转发端口）".into()
+            } else {
+                format!("Cloudflare Access 隧道启动超时：{detail}")
+            }));
+        }
+
+        std::thread::sleep(Duration::from_millis(35));
+    }
+}
+
 pub fn open(
     tunnel: &SshTunnelConfig,
     target_host: &str,
     target_port: u16,
     ssh_password: Option<&Secret>,
 ) -> Result<ActiveTunnel, DatabaseError> {
+    if tunnel.is_cloudflared() {
+        return open_cloudflared(tunnel, ssh_password);
+    }
     let (user, host) = validate_tunnel_endpoint(tunnel)?;
     let local_port = pick_local_port()?;
     let forward = format_forward_spec(local_port, target_host, target_port);
@@ -368,14 +572,71 @@ mod tests {
 
     #[test]
     fn rejects_ssh_option_injection_and_brackets_ipv6() {
-        let bad_user = SshTunnelConfig { enabled: true, host: "bastion".into(), port: 22, user: "-oProxyCommand=id".into(), auth: "key".into(), key_path: None };
-        let bad_host = SshTunnelConfig { enabled: true, host: "-oProxyCommand=id".into(), port: 22, user: "root".into(), auth: "key".into(), key_path: None };
-        let bad_ws = SshTunnelConfig { enabled: true, host: "a b".into(), port: 22, user: "root".into(), auth: "key".into(), key_path: None };
+        let bad_user = SshTunnelConfig { enabled: true, host: "bastion".into(), port: 22, user: "-oProxyCommand=id".into(), auth: "key".into(), ..Default::default() };
+        let bad_host = SshTunnelConfig { enabled: true, host: "-oProxyCommand=id".into(), port: 22, user: "root".into(), auth: "key".into(), ..Default::default() };
+        let bad_ws = SshTunnelConfig { enabled: true, host: "a b".into(), port: 22, user: "root".into(), auth: "key".into(), ..Default::default() };
         assert!(validate_tunnel_endpoint(&bad_user).is_err());
         assert!(validate_tunnel_endpoint(&bad_host).is_err());
         assert!(validate_tunnel_endpoint(&bad_ws).is_err());
         assert_eq!(format_forward_spec(12345, "::1", 5432), "127.0.0.1:12345:[::1]:5432");
         assert_eq!(format_forward_spec(12345, "db.internal", 5432), "127.0.0.1:12345:db.internal:5432");
+    }
+
+    #[test]
+    fn validates_cloudflared_hostnames_and_preserves_legacy_ssh_json() {
+        assert_eq!(validate_cf_hostname("redis.sliverkeigo.fun").unwrap(), "redis.sliverkeigo.fun");
+        assert_eq!(validate_cf_hostname("  pg.sliverkeigo.fun ").unwrap(), "pg.sliverkeigo.fun");
+        for bad in ["", "   ", "-hostname", "https://pg.example.com", "a b", "pg.example.com:5432", "u@h", "pg/path", "bad\nline"] {
+            assert!(validate_cf_hostname(bad).is_err(), "accepted bad cf hostname: {bad:?}");
+        }
+
+        // Existing saved SSH tunnel JSON (without `kind`) must deserialize as SSH.
+        let legacy: SshTunnelConfig = serde_json::from_str(
+            r#"{"enabled":true,"host":"bastion.internal","port":22,"user":"ops","auth":"key"}"#,
+        ).unwrap();
+        assert!(!legacy.is_cloudflared());
+
+        let cf: SshTunnelConfig = serde_json::from_str(
+            r#"{"enabled":true,"kind":"cloudflared","cfHostname":"redis.sliverkeigo.fun","cfServiceTokenId":"tok-1"}"#,
+        ).unwrap();
+        assert!(cf.is_cloudflared());
+        assert_eq!(cf.cf_hostname.as_deref(), Some("redis.sliverkeigo.fun"));
+        assert_eq!(cf.cf_service_token_id.as_deref(), Some("tok-1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_cloudflared_launches_listener_passes_service_token_env_and_cleans_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut rnd = [0u8; 6];
+        let _ = getrandom::fill(&mut rnd);
+        let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("docklet-cf-test-{hex}"));
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("fake-cloudflared.sh");
+        let args_out = dir.join("args.txt");
+        let body = format!(
+            "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$*\" \"$TUNNEL_SERVICE_TOKEN_ID\" \"$TUNNEL_SERVICE_TOKEN_SECRET\" > \"{}\"\nprintf '2026-12-17T00:00:00Z INF Start Websocket listener host=%s\\n' \"$6\" >&2\nsleep 20\n",
+            args_out.display()
+        );
+        fs::write(&script, body).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let cfg = SshTunnelConfig {
+            enabled: true,
+            kind: Some("cloudflared".into()),
+            cf_hostname: Some("redis.sliverkeigo.fun".into()),
+            cf_service_token_id: Some("id-abc".into()),
+            cf_bin_path: Some(script.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let active = open(&cfg, "localhost", 6379, Some(&Secret::new("sec-xyz"))).unwrap();
+        assert!(active.local_port > 0);
+        let recorded = fs::read_to_string(&args_out).unwrap();
+        assert!(recorded.contains("access tcp --hostname redis.sliverkeigo.fun --url 127.0.0.1:"));
+        assert!(recorded.contains("|id-abc|sec-xyz"));
+        drop(active);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

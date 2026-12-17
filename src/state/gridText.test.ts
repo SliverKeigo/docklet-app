@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
-import type { Value } from "../types/database";
-import { cellFilter, cellText, rangeText, wholeRows } from "./gridText";
+import type { ColumnInfo, Value } from "../types/database";
+import { cellFilter, cellText, looksLikeHeaderRow, mapPastedRowsToInserts, parseTabularPaste, rangeText, wholeRows } from "./gridText";
 
 const rows: Value[][] = [
   [{ type: "int", value: 100 }, { type: "text", value: "Steven" }, { type: "null" }],
@@ -48,4 +48,44 @@ test("what touches the row numbers widens to whole rows", () => {
   const cells = { row: 1, column: 2, range: { start: { row: 0, column: 1 }, end: { row: 1, column: 2 } } };
   expect(wholeRows(cells, 1, 3)).toBe(cells);
   expect(wholeRows(drag, 0, 3)).toBe(drag);
+});
+
+test("parseTabularPaste and mapPastedRowsToInserts handle Excel TSV, quoted CSV, headers, and NULLs", () => {
+  const tsv = parseTabularPaste("ID\tNAME\tNOTE\n201\tAlice\tNULL\n202\t\"Bob\nJr\"\t\n\n");
+  expect(tsv.delimiter).toBe("\t");
+  expect(tsv.rows).toEqual([
+    ["ID", "NAME", "NOTE"],
+    ["201", "Alice", "NULL"],
+    ["202", "Bob\nJr", ""],
+  ]);
+
+  const csv = parseTabularPaste('201,"Smith, Alice",hello\n202,"O""Connor",world');
+  expect(csv.delimiter).toBe(",");
+  expect(csv.rows).toEqual([
+    ["201", "Smith, Alice", "hello"],
+    ["202", 'O"Connor', "world"],
+  ]);
+
+  const cols: ColumnInfo[] = [
+    { name: "ID", dataType: "NUMBER", nullable: false, primaryKey: true, defaultValue: null, comment: null },
+    { name: "NAME", dataType: "VARCHAR2(50)", nullable: false, primaryKey: false, defaultValue: null, comment: null },
+    { name: "NOTE", dataType: "VARCHAR2(100)", nullable: true, primaryKey: false, defaultValue: null, comment: null },
+  ];
+  expect(looksLikeHeaderRow(tsv.rows[0], cols.map((c) => c.name))).toBe(true);
+  expect(looksLikeHeaderRow(csv.rows[0], cols.map((c) => c.name))).toBe(false);
+
+  const mapped = mapPastedRowsToInserts(tsv.rows, cols, true);
+  expect(mapped.errors).toEqual([]);
+  expect(mapped.matchedColumns).toEqual(["ID", "NAME", "NOTE"]);
+  expect(mapped.inserts).toEqual([
+    { ID: "201", NAME: "Alice", NOTE: null },
+    { ID: "202", NAME: "Bob\nJr", NOTE: null },
+  ]);
+
+  const positional = mapPastedRowsToInserts(csv.rows, cols, false);
+  expect(positional.errors).toEqual([]);
+  expect(positional.inserts).toEqual([
+    { ID: "201", NAME: "Smith, Alice", NOTE: "hello" },
+    { ID: "202", NAME: 'O"Connor', NOTE: "world" },
+  ]);
 });

@@ -14,7 +14,19 @@ import { connectionGroups, driverRevision, saveConnection, settingsOpen } from "
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
 type EnvChoice = "none" | ConnectionEnvironment;
+type TunnelMode = "none" | "ssh" | "cloudflared";
 const ALL_KINDS: DatabaseKind[] = ["oracle", "postgres", "mysql", "mssql", "sqlite", "redis"];
+
+/** Extracts a pure hostname when a user pastes a full `cloudflared access tcp --hostname ...` command or URL. */
+export function extractCloudflaredHostname(raw: string): string {
+  const s = raw.trim();
+  const flagMatch = /(?:--hostname|--tunnel-host|-T)(?:=|\s+)([^\s"']+)/.exec(s);
+  if (flagMatch) return flagMatch[1].replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  if (/^(?:https?|tcp):\/\//i.test(s)) {
+    return s.replace(/^(?:https?|tcp):\/\//i, "").replace(/[:/].*$/, "");
+  }
+  return raw;
+}
 const DEFAULT_PORTS: Record<Exclude<DatabaseKind, "sqlite">, string> = { oracle: "1521", postgres: "5432", mysql: "3306", mssql: "1433", redis: "6379" };
 const validPort = (raw: string) => {
   const n = Number(raw);
@@ -102,7 +114,12 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   const password = signal("");
   const remember = signal(true);
 
-  const sshEnabled = signal(Boolean(initTunnel?.enabled));
+  const initialTunnelMode: TunnelMode = !initTunnel?.enabled
+    ? "none"
+    : initTunnel.kind === "cloudflared"
+      ? "cloudflared"
+      : "ssh";
+  const tunnelMode = signal<TunnelMode>(initialTunnelMode);
   const sshHost = signal(initTunnel?.host ?? "");
   const sshPort = signal(String(initTunnel?.port ?? 22));
   const sshUser = signal(initTunnel?.user ?? "");
@@ -110,6 +127,9 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   const sshKeyPath = signal(initTunnel?.keyPath ?? "");
   const sshPassword = signal("");
   const sshSaved = signal(false);
+  const cfHostname = signal(initTunnel?.cfHostname ?? "");
+  const cfServiceTokenId = signal(initTunnel?.cfServiceTokenId ?? "");
+  const cfBinPath = signal(initTunnel?.cfBinPath ?? "");
 
   const saved = signal(false);
   const saving = signal(false);
@@ -176,12 +196,24 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
 
   const errors = computed(() => {
     const k = kind();
-    const empty = { host: null as string | null, port: null as string | null, serviceName: null as string | null, database: null as string | null, user: null as string | null, path: null as string | null, sshHost: null as string | null, sshPort: null as string | null, sshUser: null as string | null };
+    const tm = tunnelMode();
+    const empty = {
+      host: null as string | null,
+      port: null as string | null,
+      serviceName: null as string | null,
+      database: null as string | null,
+      user: null as string | null,
+      path: null as string | null,
+      sshHost: null as string | null,
+      sshPort: null as string | null,
+      sshUser: null as string | null,
+      cfHostname: null as string | null,
+    };
     if (k === "sqlite") return { ...empty, path: filePath().trim() ? null : "请输入数据库文件路径" };
     return {
       ...empty,
-      host: host().trim() ? null : "请输入主机地址",
-      port: validPort(port()) ? null : "端口应为 1–65535",
+      host: tm === "cloudflared" || host().trim() ? null : "请输入主机地址",
+      port: tm === "cloudflared" || validPort(port()) ? null : "端口应为 1–65535",
       serviceName: k === "oracle" && !serviceName().trim() ? (connectBy() === "sid" ? "请输入 SID" : "请输入服务名") : null,
       database:
         k === "postgres" && !database().trim()
@@ -190,16 +222,21 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
             ? "数据库编号应为 0–65535 的整数"
             : null,
       user: k === "redis" ? null : user().trim() ? null : "请输入用户名",
-      sshHost: sshEnabled() && !sshHost().trim() ? "请输入 SSH 跳板机地址" : null,
-      sshPort: sshEnabled() && !validPort(sshPort()) ? "SSH 端口应为 1–65535" : null,
-      sshUser: sshEnabled() && !sshUser().trim() ? "请输入 SSH 用户名" : null,
+      sshHost: tm === "ssh" && !sshHost().trim() ? "请输入 SSH 跳板机地址" : null,
+      sshPort: tm === "ssh" && !validPort(sshPort()) ? "SSH 端口应为 1–65535" : null,
+      sshUser: tm === "ssh" && !sshUser().trim() ? "请输入 SSH 用户名" : null,
+      cfHostname:
+        tm === "cloudflared" && (!cfHostname().trim() || /[\s/:@]/.test(cfHostname().trim()))
+          ? "请输入 Cloudflare Access 域名（如 redis.example.com）"
+          : null,
     };
   });
   const valid = computed(() => Object.values(errors()).every((e) => e === null));
   const shown = (key: keyof ReturnType<typeof errors>) => (touched() ? errors()[key] : null);
   const suggestedName = () => {
-    if (kind() === "redis") return `Redis ${host().trim() || "localhost"}:${port().trim() || "6379"}`;
-    if (kind() !== "sqlite") return `${user().trim() || "user"}@${host().trim() || "host"}`;
+    const cfHost = tunnelMode() === "cloudflared" ? cfHostname().trim() : "";
+    if (kind() === "redis") return cfHost ? `Redis ${cfHost}` : `Redis ${host().trim() || "localhost"}:${port().trim() || "6379"}`;
+    if (kind() !== "sqlite") return `${user().trim() || "user"}@${cfHost || host().trim() || "host"}`;
     const p = filePath().trim();
     return !p ? "SQLite" : p === ":memory:" ? "SQLite 内存库" : (p.split(/[\\/]/).filter(Boolean).pop() ?? "SQLite");
   };
@@ -207,36 +244,56 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
   const config = (): ConnectionConfig => {
     const k = kind();
     if (k === "sqlite") return { kind: "sqlite", path: filePath().trim(), readOnly: readOnly() };
+    const effectiveHost = host().trim() || (tunnelMode() === "cloudflared" ? cfHostname().trim() : "") || "localhost";
+    const effectivePort = validPort(port()) ? Number(port()) : Number(DEFAULT_PORTS[k]);
     if (k === "redis") {
       const dbNum = database().trim() ? Number(database().trim()) : 0;
       const u = user().trim();
       return {
         kind: "redis",
-        host: host().trim(),
-        port: Number(port()),
+        host: effectiveHost,
+        port: effectivePort,
         database: Number.isInteger(dbNum) && dbNum >= 0 ? dbNum : 0,
         ...(u ? { user: u } : {}),
         ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }),
       };
     }
-    const base = { host: host().trim(), port: Number(port()), user: user().trim(), ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }) };
+    const base = { host: effectiveHost, port: effectivePort, user: user().trim(), ...(sslMode() === "disable" ? {} : { sslMode: sslMode() }) };
     if (k === "postgres") return { kind: "postgres", ...base, database: database().trim() };
     if (k === "mysql") return { kind: "mysql", ...base, database: database().trim() || null };
     if (k === "mssql") return { kind: "mssql", ...base, database: database().trim() };
     return { kind: "oracle", ...base, serviceName: serviceName().trim(), connectBy: connectBy() };
   };
 
-  const tunnel = (): SshTunnelConfig | undefined =>
-    kind() === "sqlite" || !sshEnabled()
-      ? undefined
-      : {
-          enabled: true,
-          host: sshHost().trim(),
-          port: Number(sshPort()),
-          user: sshUser().trim(),
-          auth: sshAuth(),
-          ...(sshAuth() === "key" && sshKeyPath().trim() ? { keyPath: sshKeyPath().trim() } : {}),
-        };
+  const tunnel = (): SshTunnelConfig | undefined => {
+    if (kind() === "sqlite") return undefined;
+    const tm = tunnelMode();
+    if (tm === "none") return undefined;
+    if (tm === "cloudflared") {
+      const tokenId = cfServiceTokenId().trim();
+      const bin = cfBinPath().trim();
+      return {
+        enabled: true,
+        kind: "cloudflared",
+        host: "",
+        port: 0,
+        user: "",
+        auth: "key",
+        cfHostname: cfHostname().trim(),
+        ...(tokenId ? { cfServiceTokenId: tokenId } : {}),
+        ...(bin ? { cfBinPath: bin } : {}),
+      };
+    }
+    return {
+      enabled: true,
+      kind: "ssh",
+      host: sshHost().trim(),
+      port: Number(sshPort()),
+      user: sshUser().trim(),
+      auth: sshAuth(),
+      ...(sshAuth() === "key" && sshKeyPath().trim() ? { keyPath: sshKeyPath().trim() } : {}),
+    };
+  };
 
   async function runTest() {
     touched.set(true);
@@ -525,10 +582,28 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
           <>
             <Divider />
             <View class="gap-3 px-5 py-4">
-              <Row label="SSH 隧道" hint="通过跳板机转发端口连接内网数据库（依赖本机 OpenSSH）">
-                <CheckField label="通过 SSH 跳板机连接" checked={sshEnabled()} onChange={(on) => sshEnabled.set(on)} />
+              <Row
+                label="网络隧道"
+                hint={
+                  tunnelMode() === "cloudflared"
+                    ? "连接时自动运行 cloudflared access tcp 并分配随机本地端口，断线或退出时自动清理，无需在终端手动开启"
+                    : tunnelMode() === "ssh"
+                      ? "通过跳板机转发端口连接内网数据库（依赖本机 OpenSSH）"
+                      : "可选：通过 SSH 跳板机或 Cloudflare Access TCP 隧道连接内网数据库"
+                }
+              >
+                <Segmented<TunnelMode>
+                  label="网络隧道类型"
+                  value={tunnelMode()}
+                  options={[
+                    { value: "none", label: "不使用" },
+                    { value: "ssh", label: "SSH 跳板机" },
+                    { value: "cloudflared", label: "Cloudflare Access" },
+                  ]}
+                  onChange={(v) => tunnelMode.set(v)}
+                />
               </Row>
-              {sshEnabled() ? (
+              {tunnelMode() === "ssh" ? (
                 <>
                   <HostPortRow
                     label="跳板机"
@@ -562,6 +637,36 @@ export function ConnectionDialog(props: { editing: SavedConnection | null; onClo
                     hint={sshSaved() ? "已加密保存；留空则沿用已保存密码" : sshAuth() === "key" ? "无口令私钥可留空" : "加密保存在本机 Docklet 数据文件中"}
                   >
                     <PasswordField label={sshAuth() === "key" ? "SSH 私钥口令" : "SSH 密码"} value={sshPassword()} placeholder={sshSaved() ? "••••••••（已保存）" : undefined} onChange={(v) => sshPassword.set(v)} />
+                  </Row>
+                </>
+              ) : null}
+              {tunnelMode() === "cloudflared" ? (
+                <>
+                  <Row
+                    label="CF 域名"
+                    error={shown("cfHostname")}
+                    hint="填写 Cloudflare Access 域名（如 redis.sliverkeigo.fun），也可直接粘贴整条 cloudflared access tcp 命令自动提取"
+                  >
+                    <TextField
+                      label="Cloudflare Access 域名"
+                      mono
+                      value={cfHostname()}
+                      placeholder="redis.sliverkeigo.fun"
+                      invalid={!!shown("cfHostname")}
+                      onChange={(v) => cfHostname.set(extractCloudflaredHostname(v))}
+                    />
+                  </Row>
+                  <Row label="Token ID" hint="可选：使用 Cloudflare Service Token 免浏览器登录时填写（CF-Access-Client-Id）">
+                    <TextField label="Cloudflare Service Token ID" mono value={cfServiceTokenId()} placeholder="可留空（使用浏览器 SSO 登录）" onChange={(v) => cfServiceTokenId.set(v)} />
+                  </Row>
+                  <Row
+                    label="Token 密钥"
+                    hint={sshSaved() ? "已加密保存；留空则沿用已保存密钥" : "可选：CF-Access-Client-Secret，加密保存在本机 Docklet 数据文件中"}
+                  >
+                    <PasswordField label="Cloudflare Service Token 密钥" value={sshPassword()} placeholder={sshSaved() ? "••••••••（已保存）" : "可留空"} onChange={(v) => sshPassword.set(v)} />
+                  </Row>
+                  <Row label="程序路径" hint="可选：留空时自动检测 PATH 与 Homebrew 路径（如 /opt/homebrew/bin/cloudflared）">
+                    <TextField label="cloudflared 可执行文件路径" mono value={cfBinPath()} placeholder="自动检测 cloudflared" onChange={(v) => cfBinPath.set(v)} />
                   </Row>
                 </>
               ) : null}

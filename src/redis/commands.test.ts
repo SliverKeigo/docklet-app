@@ -4,11 +4,15 @@ import {
   buildPrefixTree,
   chunkKeys,
   formatBytes,
+  formatDurationUs,
+  formatHitRate,
   formatTtl,
   isRedisMutation,
   parseInspectRows,
   parseKeyspaceRows,
+  parseRedisInfoRows,
   parseRedisIntReply,
+  parseRedisSlowlogRows,
   parseScanRows,
   quoteRedisArg,
   redisCommandAt,
@@ -119,4 +123,36 @@ test("chunkKeys, buildBatchDeleteCommand, and parseRedisIntReply handle batch UN
       7,
     ),
   ).toBe(7);
+
+  const info = parseRedisInfoRows({
+    queryId: "q6",
+    columns: [],
+    rows: [
+      [{ type: "text", value: "Server" }, { type: "text", value: "redis_version" }, { type: "text", value: "8.0.1" }],
+      [{ type: "text", value: "Memory" }, { type: "text", value: "used_memory_human" }, { type: "text", value: "13.5M" }],
+      [{ type: "text", value: "Stats" }, { type: "text", value: "keyspace_hits" }, { type: "text", value: "900" }],
+      [{ type: "text", value: "Stats" }, { type: "text", value: "keyspace_misses" }, { type: "text", value: "100" }],
+    ],
+    rowsAffected: null,
+    truncated: false,
+    elapsedMs: 1,
+  });
+  expect(info.flat.redis_version).toBe("8.0.1");
+  expect(info.flat.used_memory_human).toBe("13.5M");
+  expect(formatHitRate(info.flat.keyspace_hits, info.flat.keyspace_misses)).toBe("90.0%");
+
+  const slow = parseRedisSlowlogRows({
+    queryId: "q7",
+    columns: [],
+    rows: [
+      [{ type: "int", value: 0 }, { type: "text", value: JSON.stringify([7, 1734400000, 15250, ["KEYS", "*"], "127.0.0.1:5001", "cli"]) }],
+    ],
+    rowsAffected: null,
+    truncated: false,
+    elapsedMs: 1,
+  });
+  expect(slow).toEqual([
+    { id: 7, timestampSec: 1734400000, durationUs: 15250, command: "KEYS *", client: "127.0.0.1:5001 (cli)" },
+  ]);
+  expect(formatDurationUs(15250)).toBe("15.25 ms");
 });

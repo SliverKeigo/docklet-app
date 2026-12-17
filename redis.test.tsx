@@ -244,6 +244,37 @@ function redisStubs(opts: { initialConnections?: unknown[]; passwords?: Record<s
           if (e) e.pttl = Number(cmdArgs[2] ?? "0") * 1000;
           return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "int", value: e ? 1 : 0 }]]);
         }
+        if (op === "PERSIST") {
+          const e = dbMap[cmdArgs[1] ?? ""];
+          if (e) e.pttl = -1;
+          return reply(req.queryId, [{ name: "result", dataType: "TEXT" }], [[{ type: "int", value: e ? 1 : 0 }]]);
+        }
+        if (op === "INFO") {
+          return reply(
+            req.queryId,
+            [{ name: "section", dataType: "TEXT" }, { name: "key", dataType: "TEXT" }, { name: "value", dataType: "TEXT" }],
+            [
+              [{ type: "text", value: "Server" }, { type: "text", value: "redis_version" }, { type: "text", value: "8.0.1" }],
+              [{ type: "text", value: "Server" }, { type: "text", value: "redis_mode" }, { type: "text", value: "standalone" }],
+              [{ type: "text", value: "Server" }, { type: "text", value: "uptime_in_days" }, { type: "text", value: "12" }],
+              [{ type: "text", value: "Memory" }, { type: "text", value: "used_memory_human" }, { type: "text", value: "13.5M" }],
+              [{ type: "text", value: "Memory" }, { type: "text", value: "used_memory_peak_human" }, { type: "text", value: "18.2M" }],
+              [{ type: "text", value: "Clients" }, { type: "text", value: "connected_clients" }, { type: "text", value: "6" }],
+              [{ type: "text", value: "Stats" }, { type: "text", value: "instantaneous_ops_per_sec" }, { type: "text", value: "42" }],
+              [{ type: "text", value: "Stats" }, { type: "text", value: "keyspace_hits" }, { type: "text", value: "900" }],
+              [{ type: "text", value: "Stats" }, { type: "text", value: "keyspace_misses" }, { type: "text", value: "100" }],
+            ],
+          );
+        }
+        if (op === "SLOWLOG") {
+          return reply(
+            req.queryId,
+            [{ name: "index", dataType: "INT" }, { name: "value", dataType: "TEXT" }],
+            [
+              [{ type: "int", value: 0 }, { type: "text", value: JSON.stringify([9, 1734400000, 15250, ["KEYS", "*"], "127.0.0.1:5001", "cli"]) }],
+            ],
+          );
+        }
         if (op === "DEL" || op === "UNLINK") {
           let removed = 0;
           for (const k of cmdArgs.slice(1)) {
@@ -514,4 +545,58 @@ test("Redis batch key deletion: multi-select UNLINK, prefix folder batch delete,
 
   expect(log.some((c) => c === '@DB 0 UNLINK "rank:daily"')).toBe(true);
   expect(app.texts()).toContain("已加载 0 个键");
+});
+
+test("Redis polish & Cloudflare Access tunnel: command paste, collection full-value editor, batch TTL, and INFO/SLOWLOG modal", async () => {
+  const log: string[] = [];
+  let savedConns: unknown[] = [];
+  const stubs = redisStubs({ log }) as Record<string, (...args: any[]) => unknown>;
+  const origSave = stubs["Vault.saveConnections"];
+  stubs["Vault.saveConnections"] = (json: string) => {
+    savedConns = JSON.parse(json);
+    return origSave(json);
+  };
+  const app = await open(stubs);
+
+  // 1. Configure Cloudflare Access TCP tunnel by pasting the full `cloudflared access tcp` command.
+  await app.press("新建连接");
+  await app.press("网络隧道类型：Cloudflare Access");
+  await app.type("Cloudflare Access 域名", "cloudflared access tcp --hostname redis.sliverkeigo.fun --url localhost:6379");
+  await app.press("保存");
+  expect(app.texts()).toContain("Redis redis.sliverkeigo.fun");
+  const cfConn = savedConns[0] as { tunnel?: { enabled: boolean; kind?: string; cfHostname?: string } };
+  expect(cfConn.tunnel?.enabled).toBe(true);
+  expect(cfConn.tunnel?.kind).toBe("cloudflared");
+  expect(cfConn.tunnel?.cfHostname).toBe("redis.sliverkeigo.fun");
+
+  // 2. Connect & open db0.
+  await app.press("Redis redis.sliverkeigo.fun");
+  await app.press("db0 (4 键)");
+
+  // 3. Open Server Status & Slowlog modal: verify INFO cards and SLOWLOG tab.
+  await app.press("服务状态与慢日志");
+  expect(app.texts()).toContain("13.5M");
+  expect(app.texts()).toContain("90.0%");
+  await app.press("慢日志 (1)");
+  expect(app.texts()).toContain("KEYS *");
+  expect(app.texts()).toContain("15.25 ms");
+  await app.press("关闭");
+
+  // 4. Open Hash field in full-value modal editor, save updated value via HSET.
+  await app.press("Redis 键 order:9");
+  await app.press("查看完整值 >> nth=0");
+  expect(app.texts()).toContain("查看并编辑完整值");
+  await app.type("集合项完整值编辑器", "v2_");
+  await app.press("保存修改");
+  expect(log.some((c) => c.includes('@DB 0 HSET "order:9" "status"') && c.includes("v2_"))).toBe(true);
+
+  // 5. Multi-select batch TTL: set EXPIRE 1800 across 2 selected keys.
+  await app.press("开启多选批量删除");
+  await app.press("选择键 user:1");
+  await app.press("选择键 user:2");
+  await app.press("批量修改已选键的 TTL");
+  await app.type("批量 TTL 秒数", "1800");
+  await app.press("确认写入");
+  expect(log.some((c) => c === '@DB 0 EXPIRE "user:1" 1800')).toBe(true);
+  expect(log.some((c) => c === '@DB 0 EXPIRE "user:2" 1800')).toBe(true);
 });

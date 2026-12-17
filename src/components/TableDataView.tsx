@@ -2,8 +2,8 @@
 // SQL and paging at the bottom. Conditions are edited as a draft and take
 // effect on 应用筛选 (or Return in a value), as against a real database each
 // change is a round trip.
-import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
-import { DataTable, type DataTableContextMenu, type DataTableRef, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
+import { Clipboard, cleanup, computed, effect, keymap, Scroll, signal, Text, untracked, View } from "nsh";
+import { DataTable, type DataTableContextMenu, type DataTableRef, Editor, type EditorRef, Input, ResizablePanel, ResizablePanelGroup } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import {
   activeFilters,
@@ -21,9 +21,9 @@ import { qualifyTable } from "../sql/ddl";
 import { type DataEdits, editCount, editStatements, isBinary, keyId, type Typed, validateTyped, valueText } from "../sql/edits";
 import { copyText, saveDataEdits } from "../state/commands";
 import { EXPORT_FORMATS, exportTableRows } from "../state/exporting";
-import { cellFilter, cellText } from "../state/gridText";
+import { cellFilter, cellText, looksLikeHeaderRow, mapPastedRowsToInserts, parseTabularPaste } from "../state/gridText";
 import { cachedDetails, ensureDetails, errorText } from "../state/live";
-import { gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
+import { appearance, editorLineHeightPx, gridFontFamily, gridFontSize, gridRowHeight, gridStripe, nullDisplayText } from "../state/appearance";
 import {
   applyHeaderColumnMove,
   columnLayoutBadge,
@@ -45,7 +45,7 @@ import {
 import { ColumnManager, type ManagedColumn } from "./ColumnManager";
 import { activeTabId, connectionKindOf, exportDialog, hasOpenModal, importDialog, isReadOnlyConnection, openTableFiltered, setDataEdits, setFilterDraft, setTableQuery, status, tableColumns, tableColumnsState, tableDataRevision, tabs } from "../state/store";
 import { fetchLiveCount, fetchLivePage, getCachedPage, prefetchLivePage, setCachedPage, type TablePage } from "../state/tableData";
-import { CheckField, SelectField, TextField } from "../ui/form";
+import { CheckField, Row, SelectField, TextField } from "../ui/form";
 import { Button, IconButton } from "../ui/Button";
 import { gridSelection } from "./gridSelection";
 import { FindBar, gridFind } from "./FindBar";
@@ -55,7 +55,7 @@ import { type ForeignKeyLink, foreignKeyLinksForCell, RowInspector, SelectionSta
 import type { IconName } from "../ui/Icon";
 import { columnWidth, formatValue, isNumericColumn } from "./ResultGrid";
 import type { ColumnInfo, QueryColumn, Value } from "../types/database";
-import { Badge, Empty, Panel, GRID_CLASSES, NUMERIC_CELL, SqlCodeView, ToolbarSeparator } from "../ui/surface";
+import { Badge, Empty, Notice, Panel, GRID_CLASSES, NUMERIC_CELL, SqlCodeView, ToolbarSeparator } from "../ui/surface";
 
 function BarButton(props: { label: string; primary?: boolean; disabled?: boolean; icon?: IconName; onPress: () => void }) {
   return <Button label={props.label} icon={props.icon} size="sm" variant={props.primary ? "primary" : "ghost"} disabled={props.disabled} onPress={props.onPress} />;
@@ -402,6 +402,7 @@ export function TableDataView(props: { tabId: string }) {
     else delete updates[id];
     setEdits({ updates });
   }
+
   const editedCell = computed(() => {
     const cell = viewed();
     if (!cell || !editable()) return null;
@@ -457,6 +458,66 @@ export function TableDataView(props: { tabId: string }) {
     ROW_NUMBER,
     isActiveData,
   );
+  /** Every editable `(row, origColIndex, info)` cell covered by the active grid selection. */
+  const editableTargetsInSelection = computed(() => {
+    if (!editable()) return [];
+    const r = cells.range();
+    if (!r) return [];
+    const vis = visibleColIndices();
+    const out: { row: number; index: number; info: ColumnInfo }[] = [];
+    for (let row = Math.max(0, r.top); row <= Math.min(page().rows.length - 1, r.bottom); row++) {
+      if (!keyOf(row)) continue;
+      for (let vc = Math.max(0, r.left); vc <= Math.min(vis.length - 1, r.right); vc++) {
+        const idx = vis[vc];
+        const col = page().columns[idx];
+        const info = col ? columnInfo(col.name) : undefined;
+        if (info && !info.primaryKey && !isBinary(info.dataType)) {
+          out.push({ row, index: idx, info });
+        }
+      }
+    }
+    return out;
+  });
+
+  /** Stages a uniform value (or NULL) across all eligible cells in the current selection. */
+  function stageBatchValue(value: Typed): { applied: number; skipped: number; error: string | null } {
+    const targets = editableTargetsInSelection();
+    if (!targets.length) return { applied: 0, skipped: 0, error: "当前选区中没有可编辑的非主键单元格" };
+    let applied = 0;
+    let skipped = 0;
+    const updates = { ...edits().updates };
+    for (const { row, index, info } of targets) {
+      if (value === null && !info.nullable) {
+        skipped++;
+        continue;
+      }
+      const err = validateTyped(value, info);
+      if (err) {
+        return { applied: 0, skipped: 0, error: `列「${info.name}」校验失败：${err}` };
+      }
+      const key = keyOf(row)!;
+      const id = keyId(key);
+      const name = info.name;
+      const values = { ...(updates[id]?.values ?? {}) };
+      if (value === valueText(page().rows[row][index])) delete values[name];
+      else values[name] = value;
+      if (Object.keys(values).length) updates[id] = { key, values };
+      else delete updates[id];
+      applied++;
+    }
+    if (applied > 0) {
+      setEdits({ updates });
+      const label = value === null ? "NULL" : `「${value}」`;
+      status.set(
+        skipped > 0
+          ? `已批量将 ${applied} 个单元格设为 ${label}（跳过 ${skipped} 个非空列；尚未写入数据库）`
+          : `已批量将 ${applied} 个单元格设为 ${label}（尚未写入数据库，点「写入数据库」生效）`,
+      );
+    } else if (skipped > 0) {
+      return { applied: 0, skipped, error: "所选列均不允许为空（NOT NULL），无法设为 NULL" };
+    }
+    return { applied, skipped, error: null };
+  }
   const find = gridFind(
     () => visiblePageRows(),
     ROW_NUMBER,
@@ -562,6 +623,8 @@ export function TableDataView(props: { tabId: string }) {
   }
 
   const rowForm = signal<{ index: number | null } | null>(null);
+  const bulkEditOpen = signal(false);
+  const pasteRowsOpen = signal(false);
   const preview = signal(false);
   const statements = computed(() =>
     editStatements(object().schema, object().name, columns(), edits(), dialect()).map((s) => `${s.sql};`).join("\n"),
@@ -762,6 +825,14 @@ export function TableDataView(props: { tabId: string }) {
         ...(canEditCell && info!.nullable && value!.type !== "null" && event.row != null
           ? [{ label: "设为 NULL", onSelect: () => stage(event.row!, index, null) }]
           : []),
+        ...(editableTargetsInSelection().length > 1
+          ? [
+              { label: `批量设为同一值（${editableTargetsInSelection().length} 格）…`, onSelect: () => bulkEditOpen.set(true) },
+              ...(editableTargetsInSelection().some((t) => t.info.nullable)
+                ? [{ label: "批量设为 NULL", onSelect: () => { const res = stageBatchValue(null); if (res.error) status.set(res.error); } }]
+                : []),
+            ]
+          : []),
         ...(fkItems.length ? [{ type: "separator" as const }, ...fkItems] : []),
         ...(editable() && event.row != null
           ? [{ label: selectionDeleted() ? "取消删除选中行" : "标记删除选中行", onSelect: deleteSelected }]
@@ -897,6 +968,15 @@ export function TableDataView(props: { tabId: string }) {
           <View class="flex-row items-center gap-0.5 shrink-0">
             <Button label="新增行" icon="plus" variant="ghost" size="sm" onPress={() => rowForm.set({ index: null })} />
             <Button
+              label="粘贴多行"
+              accessibilityLabel="粘贴多行数据"
+              icon="upload"
+              variant="ghost"
+              size="sm"
+              hint="从 Excel / CSV 粘贴多行数据加入待写入新增行（自动识别表头）"
+              onPress={() => pasteRowsOpen.set(true)}
+            />
+            <Button
               label="快速编辑"
               icon="pencil"
               variant="ghost"
@@ -907,15 +987,27 @@ export function TableDataView(props: { tabId: string }) {
               selected={!!quickEdit()}
               onPress={() => openQuickEdit()}
             />
-            <Button
-              label="编辑单元格"
-              icon="pencil"
-              variant="ghost"
-              size="sm"
-              hint="在弹窗编辑器中修改或格式化 JSON / 长文本"
-              disabled={!singleCell()}
-              onPress={() => viewCell(singleCell()!.top, singleCell()!.left + ROW_NUMBER)}
-            />
+            {editableTargetsInSelection().length > 1 ? (
+              <Button
+                label={`批量设值 (${editableTargetsInSelection().length})`}
+                accessibilityLabel="批量设置选中单元格值"
+                icon="pencil"
+                variant="secondary"
+                size="sm"
+                hint="将当前选中的多个可编辑单元格统一设为同一值或 NULL"
+                onPress={() => bulkEditOpen.set(true)}
+              />
+            ) : (
+              <Button
+                label="编辑单元格"
+                icon="pencil"
+                variant="ghost"
+                size="sm"
+                hint="在弹窗编辑器中修改或格式化 JSON / 长文本"
+                disabled={!singleCell()}
+                onPress={() => viewCell(singleCell()!.top, singleCell()!.left + ROW_NUMBER)}
+              />
+            )}
             <Button
               label={selectionDeleted() ? "取消删除选中行" : "删除选中行"}
               icon={selectionDeleted() ? "undo" : "trash"}
@@ -1276,6 +1368,30 @@ export function TableDataView(props: { tabId: string }) {
           }}
         />
       ) : null}
+      {bulkEditOpen() && editableTargetsInSelection().length > 0 ? (
+        <BulkEditModal
+          count={editableTargetsInSelection().length}
+          anyNullable={editableTargetsInSelection().some((t) => t.info.nullable)}
+          onApply={(val) => stageBatchValue(val)}
+          onClose={() => bulkEditOpen.set(false)}
+        />
+      ) : null}
+
+      {pasteRowsOpen() ? (
+        <PasteRowsModal
+          tableName={object().name}
+          columns={visiblePageCols()
+            .map((c) => columnInfo(c.name))
+            .filter((c): c is ColumnInfo => !!c)}
+          allColumns={columns()}
+          onInsert={(rows) => {
+            setEdits({ inserts: [...edits().inserts, ...rows] });
+            status.set(`已添加 ${rows.length} 行待写入记录（尚未写入数据库，点「写入数据库」生效）`);
+          }}
+          onClose={() => pasteRowsOpen.set(false)}
+        />
+      ) : null}
+
       {preview() ? (
         <Panel
           label="将执行的 SQL"
@@ -1380,5 +1496,197 @@ function QuickEditBar(props: {
       </View>
       {error() ? <Text class="text-ui-xs text-destructive pl-1">{error()!}</Text> : null}
     </View>
+  );
+}
+
+/** Modal for staging a single uniform value or NULL across multiple selected table cells. */
+function BulkEditModal(props: {
+  count: number;
+  anyNullable: boolean;
+  onApply: (value: Typed) => { applied: number; skipped: number; error: string | null };
+  onClose: () => void;
+}) {
+  const value = signal("");
+  const error = signal<string | null>(null);
+
+  function submit(val: Typed) {
+    const res = props.onApply(val);
+    if (res.error) error.set(res.error);
+    else props.onClose();
+  }
+
+  keymap.bind({ escape: props.onClose }, { when: "always" });
+
+  return (
+    <Panel
+      label="批量设置选中单元格值"
+      icon="pencil"
+      title={`批量修改 ${props.count} 个选中单元格`}
+      subtitle="修改先加入待写入改动，核对无误后点击顶部「写入数据库」生效"
+      width="sm"
+      onClose={props.onClose}
+      footerStart={
+        props.anyNullable ? (
+          <Button label="全部设为 NULL" variant="ghost" onPress={() => submit(null)} />
+        ) : undefined
+      }
+      footer={
+        <>
+          <Button label="取消" onPress={props.onClose} />
+          <Button label={`应用到 ${props.count} 格`} variant="primary" onPress={() => submit(value())} />
+        </>
+      }
+    >
+      <View class="gap-3 px-5 py-3">
+        <Row label="统一新值" hint="主键列与二进制列已自动跳过；数值/日期列会先按列类型校验">
+          <TextField
+            label="批量设置的新值"
+            mono
+            autoFocus
+            placeholder="输入要批量写入的值"
+            value={value()}
+            onChange={(v) => {
+              value.set(v);
+              if (error()) error.set(null);
+            }}
+            onSubmit={() => submit(value())}
+          />
+        </Row>
+        {error() ? <Notice tone="danger" text={error()!} /> : null}
+      </View>
+    </Panel>
+  );
+}
+
+/** Modal for pasting multi-row TSV/CSV data (e.g. from Excel) into staged table insert rows. */
+function PasteRowsModal(props: {
+  tableName: string;
+  columns: ColumnInfo[];
+  allColumns: ColumnInfo[];
+  onInsert: (rows: Record<string, Typed>[]) => void;
+  onClose: () => void;
+}) {
+  const raw = signal("");
+  const hasHeader = signal(false);
+  const userToggledHeader = signal(false);
+  let editorRef: EditorRef | undefined;
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+
+  function loadText(text: string) {
+    raw.set(text);
+    editorRef?.setValue(text);
+    if (!userToggledHeader()) {
+      const parsed = parseTabularPaste(text);
+      if (parsed.rows.length > 0) {
+        hasHeader.set(looksLikeHeaderRow(parsed.rows[0], props.allColumns.map((c) => c.name)));
+      }
+    }
+  }
+
+  async function readClipboard() {
+    try {
+      const text = await Clipboard.readText();
+      if (alive && text && text.trim()) loadText(text);
+    } catch {
+      // Ignore unavailable clipboard in headless/restricted environments cleanly.
+    }
+  }
+
+  void readClipboard();
+
+  const parsed = computed(() => parseTabularPaste(raw()));
+  const mapped = computed(() =>
+    mapPastedRowsToInserts(parsed().rows, hasHeader() ? props.allColumns : props.columns, hasHeader()),
+  );
+
+  function apply() {
+    const res = mapped();
+    if (!res.inserts.length || res.errors.length > 0) return;
+    props.onInsert(res.inserts);
+    props.onClose();
+  }
+
+  keymap.bind({ escape: props.onClose, "mod+enter": apply }, { when: "always" });
+
+  return (
+    <Panel
+      label="粘贴多行数据"
+      icon="upload"
+      title={`粘贴多行数据到「${props.tableName}」`}
+      subtitle="支持直接粘贴 Excel / Numbers（制表符分隔）或 CSV；先加入待写入新增行，确认后再写入数据库"
+      width="lg"
+      height="h-[520px]"
+      onClose={props.onClose}
+      footerStart={
+        <Button label="重新读取剪贴板" icon="copy" variant="ghost" onPress={() => void readClipboard()} />
+      }
+      footer={
+        <>
+          <Button label="取消" onPress={props.onClose} />
+          <Button
+            label={`加入待写入列表 (${mapped().inserts.length} 行)`}
+            variant="primary"
+            disabled={mapped().inserts.length === 0 || mapped().errors.length > 0}
+            onPress={apply}
+          />
+        </>
+      }
+    >
+      <View class="flex-1 min-h-0 px-5 pb-3 gap-2.5">
+        <View class="flex-row items-center justify-between gap-2">
+          <CheckField
+            label="首行为列名（按列名匹配字段）"
+            checked={hasHeader()}
+            onChange={(checked) => {
+              userToggledHeader.set(true);
+              hasHeader.set(checked);
+            }}
+          />
+          <Text class="text-ui-xs font-mono text-muted-foreground">
+            {parsed().rows.length > 0
+              ? `已识别 ${parsed().delimiter === "\t" ? "TSV (Excel)" : "CSV"} · ${mapped().inserts.length} 行 · ${mapped().matchedColumns.length} 列`
+              : "等待粘贴数据…"}
+          </Text>
+        </View>
+        <View class="flex-1 min-h-[160px] rounded-(--radius) border border-input overflow-hidden">
+          <Editor
+            ref={(ref) => (editorRef = ref)}
+            class="flex-1 bg-card"
+            accessibilityLabel="粘贴多行数据文本框"
+            softWrap={false}
+            highlighting={false}
+            fontFamily={appearance().editorFont}
+            fontSize={appearance().editorFontSize}
+            lineHeight={editorLineHeightPx()}
+            classes={{ content: "px-3 py-2 font-mono", selection: "bg-signal/25" }}
+            defaultValue={untracked(raw)}
+            onChange={({ value }) => {
+              raw.set(value);
+              if (!userToggledHeader()) {
+                const p = parseTabularPaste(value);
+                if (p.rows.length > 0) hasHeader.set(looksLikeHeaderRow(p.rows[0], props.allColumns.map((c) => c.name)));
+              }
+            }}
+          />
+        </View>
+        {mapped().matchedColumns.length > 0 ? (
+          <View class="flex-row flex-wrap items-center gap-1">
+            <Text class="text-ui-xs text-muted-foreground">映射列：</Text>
+            {mapped().matchedColumns.slice(0, 12).map((col) => (
+              <Badge tone="signal" mono label={col} />
+            ))}
+            {mapped().matchedColumns.length > 12 ? (
+              <Badge tone="neutral" label={`+${mapped().matchedColumns.length - 12}`} />
+            ) : null}
+          </View>
+        ) : null}
+        {mapped().errors.length > 0 ? (
+          <Notice tone="danger" text={mapped().errors.join("\n")} />
+        ) : null}
+      </View>
+    </Panel>
   );
 }

@@ -84,6 +84,97 @@ export function parseRedisIntReply(res: QueryResult, fallback = 0): number {
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
 
+export interface RedisInfoEntry {
+  section: string;
+  key: string;
+  value: string;
+}
+
+export interface RedisServerInfo {
+  entries: RedisInfoEntry[];
+  flat: Record<string, string>;
+}
+
+/** Parses `INFO` rows (`[section, key, value]` from `docklet-ext-redis`, or raw `# Section\nk:v` text). */
+export function parseRedisInfoRows(res: QueryResult): RedisServerInfo {
+  const entries: RedisInfoEntry[] = [];
+  const flat: Record<string, string> = {};
+  if (res.rows.length === 1 && res.rows[0].length === 1) {
+    const raw = asText(res.rows[0][0]);
+    let section = "general";
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith("#")) {
+        section = trimmed.slice(1).trim() || "general";
+        continue;
+      }
+      const idx = trimmed.indexOf(":");
+      if (idx > 0) {
+        const key = trimmed.slice(0, idx).trim();
+        const value = trimmed.slice(idx + 1).trim();
+        entries.push({ section, key, value });
+        flat[key] = value;
+      }
+    }
+    return { entries, flat };
+  }
+  for (const row of res.rows) {
+    if (row.length < 3) continue;
+    const section = asText(row[0]) || "general";
+    const key = asText(row[1]);
+    const value = asText(row[2]);
+    if (!key) continue;
+    entries.push({ section, key, value });
+    flat[key] = value;
+  }
+  return { entries, flat };
+}
+
+export interface RedisSlowlogEntry {
+  id: number;
+  timestampSec: number;
+  durationUs: number;
+  command: string;
+  client: string;
+}
+
+/** Parses `SLOWLOG GET N` rows (each row holds `[index, jsonArray]` from `docklet-ext-redis`). */
+export function parseRedisSlowlogRows(res: QueryResult): RedisSlowlogEntry[] {
+  const out: RedisSlowlogEntry[] = [];
+  for (const row of res.rows) {
+    const raw = asText(row.length >= 2 ? row[1] : row[0]).trim();
+    if (!raw) continue;
+    try {
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr) || arr.length < 4) continue;
+      const id = Number(arr[0]) || 0;
+      const timestampSec = Number(arr[1]) || 0;
+      const durationUs = Number(arr[2]) || 0;
+      const args = Array.isArray(arr[3]) ? arr[3].map((x) => String(x)).join(" ") : String(arr[3] ?? "");
+      const clientAddr = typeof arr[4] === "string" ? arr[4] : "";
+      const clientName = typeof arr[5] === "string" && arr[5] ? ` (${arr[5]})` : "";
+      out.push({ id, timestampSec, durationUs, command: args, client: `${clientAddr}${clientName}`.trim() });
+    } catch {
+      // Ignore non-JSON fallback rows cleanly.
+    }
+  }
+  return out;
+}
+
+export function formatDurationUs(us: number): string {
+  if (us < 1000) return `${us} µs`;
+  if (us < 1_000_000) return `${(us / 1000).toFixed(2)} ms`;
+  return `${(us / 1_000_000).toFixed(2)} s`;
+}
+
+export function formatHitRate(hitsRaw?: string, missesRaw?: string): string {
+  const hits = Number(hitsRaw ?? 0);
+  const misses = Number(missesRaw ?? 0);
+  if (!Number.isFinite(hits) || !Number.isFinite(misses) || hits + misses <= 0) return "—";
+  return `${((hits / (hits + misses)) * 100).toFixed(1)}%`;
+}
+
 /** Splits a multi-line Redis command editor buffer into individual commands with offsets. */
 export function splitRedisCommands(input: string): RedisCommandSlice[] {
   const out: RedisCommandSlice[] = [];

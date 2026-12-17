@@ -9,15 +9,21 @@ import {
   buildPrefixTree,
   chunkKeys,
   formatBytes,
+  formatDurationUs,
+  formatHitRate,
   formatTtl,
   parseInspectRows,
+  parseRedisInfoRows,
   parseRedisIntReply,
+  parseRedisSlowlogRows,
   parseScanRows,
   quoteRedisArg,
   REDIS_TYPE_META,
   type RedisKeyDetail,
   type RedisKeyMeta,
   type RedisPrefixNode,
+  type RedisServerInfo,
+  type RedisSlowlogEntry,
 } from "../redis/commands";
 import { appearance, editorLineHeightPx } from "../state/appearance";
 import { confirmMutation, copyText } from "../state/commands";
@@ -510,6 +516,445 @@ function BatchDeleteModal(props: {
   );
 }
 
+/** Modal for inspecting and editing a full multi-line / JSON value inside a Hash, List, Set, ZSet, or Stream item. */
+function CollectionItemModal(props: {
+  keyName: string;
+  keyType: string;
+  item: { field: string; value: string; score: string; binary: boolean };
+  readOnly: boolean;
+  onSave?: (nextValue: string) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const editable = Boolean(props.onSave) && !props.readOnly && !props.item.binary;
+  const draft = signal(props.item.value);
+  const saving = signal(false);
+  const error = signal<string | null>(null);
+  let editorRef: EditorRef | undefined;
+
+  const jsonInfo = computed(() => inspectJson(draft()));
+  const dirty = computed(() => draft() !== props.item.value);
+
+  async function submit() {
+    if (!editable || !props.onSave || saving() || !dirty()) return;
+    saving.set(true);
+    error.set(null);
+    const err = await props.onSave(draft());
+    saving.set(false);
+    if (err) error.set(err);
+    else props.onClose();
+  }
+
+  keymap.bind({ escape: props.onClose, "mod+enter": () => void submit() }, { when: "always" });
+
+  const itemSubtitle =
+    props.keyType === "hash"
+      ? `${props.keyName} · 字段 ${props.item.field}`
+      : props.keyType === "list"
+        ? `${props.keyName} · 索引 [${props.item.field}]`
+        : props.keyType === "zset"
+          ? `${props.keyName} · 分数 ${props.item.score}`
+          : props.keyType === "stream"
+            ? `${props.keyName} · 消息 ${props.item.field}`
+            : props.keyName;
+
+  return (
+    <Panel
+      label="查看集合项完整值"
+      icon="view"
+      title={editable ? "查看并编辑完整值" : "查看完整值"}
+      subtitle={`${itemSubtitle} · ${draft().length} 个字符`}
+      width="lg"
+      height="h-[480px]"
+      onClose={props.onClose}
+      footerStart={
+        <View class="flex-row items-center gap-1.5">
+          {jsonInfo().looksJson ? (
+            <Badge tone={jsonInfo().valid ? "success" : "danger"} label={jsonInfo().valid ? "JSON 有效" : "JSON 语法有误"} />
+          ) : null}
+          {!editable ? <Text class="text-ui-xs text-muted-foreground">只读预览</Text> : null}
+        </View>
+      }
+      footer={
+        <>
+          {jsonInfo().valid ? (
+            <>
+              <Button
+                label="格式化 JSON"
+                variant="ghost"
+                onPress={() => {
+                  const pretty = jsonInfo().pretty;
+                  if (pretty) {
+                    draft.set(pretty);
+                    editorRef?.setValue(pretty);
+                  }
+                }}
+              />
+              <Button
+                label="压缩 JSON"
+                variant="ghost"
+                onPress={() => {
+                  const compact = jsonInfo().compact;
+                  if (compact) {
+                    draft.set(compact);
+                    editorRef?.setValue(compact);
+                  }
+                }}
+              />
+            </>
+          ) : null}
+          <Button label="复制值" icon="copy" onPress={() => void copyText(draft(), "值")} />
+          {editable ? (
+            <>
+              <Button label="取消" onPress={props.onClose} />
+              <Button
+                label={saving() ? "写入中…" : "保存修改"}
+                variant="primary"
+                loading={saving()}
+                disabled={!dirty()}
+                onPress={() => void submit()}
+              />
+            </>
+          ) : (
+            <Button label="关闭" variant="primary" onPress={props.onClose} />
+          )}
+        </>
+      }
+    >
+      <View class="flex-1 min-h-0">
+        {error() ? (
+          <View class="px-4 py-2 border-t border-border">
+            <Notice tone="danger" text={error()!} />
+          </View>
+        ) : null}
+        <Editor
+          ref={(ref) => (editorRef = ref)}
+          class="flex-1 bg-background border-t border-border"
+          accessibilityLabel="集合项完整值编辑器"
+          softWrap
+          readOnly={!editable}
+          highlighting={false}
+          fontFamily={appearance().editorFont}
+          fontSize={appearance().editorFontSize}
+          lineHeight={editorLineHeightPx()}
+          classes={{ content: "px-4 pt-2.5 font-mono", selection: "bg-signal/25" }}
+          defaultValue={untracked(draft)}
+          onChange={({ value }) => draft.set(value)}
+        />
+      </View>
+    </Panel>
+  );
+}
+
+/** Modal for setting EXPIRE or PERSIST across a batch of selected Redis keys. */
+function BatchTtlModal(props: {
+  db: number;
+  connectionName: string;
+  isProd: boolean;
+  keys: string[];
+  onApply: (
+    seconds: number | null,
+    onProgress: (done: number, total: number) => void,
+    isCancelled: () => boolean,
+  ) => Promise<{ updated: number; cancelled: boolean; error: string | null }>;
+  onClose: () => void;
+}) {
+  const draft = signal("");
+  const busy = signal(false);
+  const progress = signal({ done: 0, total: props.keys.length });
+  const error = signal<string | null>(null);
+  let alive = true;
+  let cancelFlag = false;
+  cleanup(() => {
+    alive = false;
+    cancelFlag = true;
+  });
+
+  async function apply(persist: boolean) {
+    if (busy()) return;
+    let seconds: number | null = null;
+    if (!persist) {
+      const trimmed = draft().trim();
+      if (!trimmed) {
+        error.set("请输入正整数秒数，或点击「全部设为永不过期」");
+        return;
+      }
+      const n = Number(trimmed);
+      if (!Number.isInteger(n) || n <= 0) {
+        error.set("过期时间（秒）必须是大于 0 的整数");
+        return;
+      }
+      seconds = n;
+    }
+
+    if (props.isProd) {
+      const actionDesc = seconds == null ? "移除过期时间（PERSIST）" : `设置过期时间为 ${seconds} 秒（EXPIRE）`;
+      const { action } = await AlertDialog.show({
+        title: `【生产环境】批量修改 ${props.keys.length} 个键的过期时间？`,
+        description: `连接「${props.connectionName}」· db${props.db}\n将对已选的 ${props.keys.length} 个键执行：${actionDesc}`,
+        actions: [
+          { id: "cancel", label: "取消", role: "cancel" },
+          { id: "ok", label: "确认在生产环境执行", role: "destructive" },
+        ],
+        closeOnEscape: true,
+      });
+      if (action !== "ok" || !alive) return;
+    }
+
+    cancelFlag = false;
+    busy.set(true);
+    error.set(null);
+    progress.set({ done: 0, total: props.keys.length });
+    const res = await props.onApply(
+      seconds,
+      (done, total) => {
+        if (alive) progress.set({ done, total });
+      },
+      () => cancelFlag || !alive,
+    );
+    if (!alive) return;
+    busy.set(false);
+    if (res.error) error.set(res.error);
+    else props.onClose();
+  }
+
+  const close = () => {
+    if (busy()) {
+      cancelFlag = true;
+      return;
+    }
+    props.onClose();
+  };
+
+  keymap.bind({ escape: close }, { when: "always" });
+
+  return (
+    <Panel
+      label="批量修改键过期时间"
+      icon="pencil"
+      title={`批量修改 ${props.keys.length} 个键的过期时间（TTL）`}
+      subtitle={`${props.connectionName} · db${props.db} · 立即写入 Redis`}
+      width="sm"
+      onClose={close}
+      footerStart={
+        busy() ? (
+          <Button label="停止" variant="ghost" onPress={() => { cancelFlag = true; }} />
+        ) : (
+          <Button label="全部设为永不过期" variant="ghost" disabled={busy()} onPress={() => void apply(true)} />
+        )
+      }
+      footer={
+        <>
+          <Button label="取消" disabled={busy()} onPress={close} />
+          <Button
+            label={busy() ? `更新中 (${progress().done}/${progress().total})…` : "确认写入"}
+            variant="primary"
+            loading={busy()}
+            onPress={() => void apply(false)}
+          />
+        </>
+      }
+    >
+      <View class="gap-3 px-5 py-3">
+        <Row label="过期秒数" hint="对已选全部键统一执行 EXPIRE（例如 3600 = 1 小时）">
+          <TextField
+            label="批量 TTL 秒数"
+            mono
+            autoFocus
+            placeholder="例如 3600"
+            value={draft()}
+            onChange={(v) => draft.set(v)}
+            onSubmit={() => void apply(false)}
+          />
+        </Row>
+        {props.isProd ? (
+          <Notice tone="warning" text="当前连接标记为「生产」环境，确认写入前会再次弹出确认框。" />
+        ) : null}
+        {error() ? <Notice tone="danger" text={error()!} /> : null}
+      </View>
+    </Panel>
+  );
+}
+
+/** Modal displaying live Redis server INFO metrics and SLOWLOG GET 20 diagnostics. */
+function RedisServerInfoModal(props: {
+  connectionId: string;
+  connectionName: string;
+  onClose: () => void;
+}) {
+  type InfoTab = "overview" | "slowlog" | "raw";
+  const tab = signal<InfoTab>("overview");
+  const loading = signal(false);
+  const error = signal<string | null>(null);
+  const info = signal<RedisServerInfo>({ entries: [], flat: {} });
+  const slowlog = signal<RedisSlowlogEntry[]>([]);
+  const slowlogError = signal<string | null>(null);
+  const filterText = signal("");
+
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+
+  async function refresh() {
+    if (loading()) return;
+    loading.set(true);
+    error.set(null);
+    slowlogError.set(null);
+    try {
+      const [infoRes, slowRes] = await Promise.all([
+        execute(props.connectionId, "@DB 0 INFO", { maxRows: 1000 }),
+        execute(props.connectionId, "@DB 0 SLOWLOG GET 20", { maxRows: 50 }).catch((e) => {
+          if (alive) slowlogError.set(errorText(e));
+          return null;
+        }),
+      ]);
+      if (!alive) return;
+      info.set(parseRedisInfoRows(infoRes));
+      if (slowRes) slowlog.set(parseRedisSlowlogRows(slowRes));
+    } catch (err) {
+      if (alive) error.set(`读取服务状态失败：${errorText(err)}`);
+    } finally {
+      if (alive) loading.set(false);
+    }
+  }
+
+  void refresh();
+  keymap.bind({ escape: props.onClose }, { when: "always" });
+
+  const filteredEntries = computed(() => {
+    const q = filterText().trim().toLowerCase();
+    const list = info().entries;
+    if (!q) return list;
+    return list.filter(
+      (e) => e.section.toLowerCase().includes(q) || e.key.toLowerCase().includes(q) || e.value.toLowerCase().includes(q),
+    );
+  });
+
+  const statCard = (label: string, value: string, hint?: string) => (
+    <View class="flex-1 min-w-[140px] p-2.5 rounded-(--radius) border border-border bg-muted/25 gap-0.5">
+      <Text class="text-ui-xs text-muted-foreground">{label}</Text>
+      <Text class="text-title font-mono font-semibold text-foreground line-clamp-1">{value || "—"}</Text>
+      {hint ? <Text class="text-ui-xs text-muted-foreground line-clamp-1">{hint}</Text> : null}
+    </View>
+  );
+
+  const flat = () => info().flat;
+
+  return (
+    <Panel
+      label="Redis 服务状态与慢日志"
+      icon="history"
+      title="Redis 服务状态与慢日志"
+      subtitle={`${props.connectionName}${flat().redis_version ? ` · Redis ${flat().redis_version}` : ""}`}
+      width="xl"
+      height="h-[520px]"
+      onClose={props.onClose}
+      footerStart={
+        <Button label="刷新状态" icon="refresh" variant="ghost" loading={loading()} onPress={() => void refresh()} />
+      }
+      footer={<Button label="关闭" variant="primary" onPress={props.onClose} />}
+    >
+      <View class="flex-1 min-h-0">
+        <View class="flex-row items-center justify-between gap-2 px-5 py-2 border-y border-border bg-muted/25">
+          <Segmented<InfoTab>
+            label="服务状态页签"
+            bareLabels
+            size="sm"
+            inline
+            value={tab()}
+            options={[
+              { value: "overview", label: "服务概览" },
+              { value: "slowlog", label: `慢日志 (${slowlog().length})` },
+              { value: "raw", label: `全部 INFO (${info().entries.length})` },
+            ]}
+            onChange={(v) => tab.set(v)}
+          />
+          {tab() === "raw" ? (
+            <View class="w-56">
+              <SearchField
+                label="筛选 INFO 指标"
+                size="sm"
+                placeholder="搜索分组或指标名…"
+                clearLabel="清除 INFO 筛选"
+                value={filterText()}
+                onChange={(v) => filterText.set(v)}
+              />
+            </View>
+          ) : null}
+        </View>
+
+        {error() ? (
+          <View class="p-4">
+            <Notice tone="danger" text={error()!} />
+          </View>
+        ) : tab() === "overview" ? (
+          <Scroll class="flex-1">
+            <View class="p-4 gap-3">
+              <View class="flex-row flex-wrap gap-2">
+                {statCard("已用内存", flat().used_memory_human || "—", flat().used_memory_peak_human ? `峰值 ${flat().used_memory_peak_human}` : undefined)}
+                {statCard("实时 QPS", flat().instantaneous_ops_per_sec || "0", flat().total_commands_processed ? `累计命令 ${flat().total_commands_processed}` : undefined)}
+                {statCard("缓存命中率", formatHitRate(flat().keyspace_hits, flat().keyspace_misses), `命中 ${flat().keyspace_hits ?? 0} / 未命中 ${flat().keyspace_misses ?? 0}`)}
+                {statCard("当前连接数", flat().connected_clients || "—", flat().blocked_clients ? `阻塞连接 ${flat().blocked_clients}` : undefined)}
+              </View>
+              <View class="flex-row flex-wrap gap-2">
+                {statCard("运行模式", flat().redis_mode || "standalone", flat().role ? `角色：${flat().role}` : undefined)}
+                {statCard("运行时长", flat().uptime_in_days ? `${flat().uptime_in_days} 天` : flat().uptime_in_seconds ? `${flat().uptime_in_seconds} 秒` : "—", flat().os)}
+                {statCard("内存碎片率", flat().mem_fragmentation_ratio || "—", flat().maxmemory_policy ? `淘汰策略：${flat().maxmemory_policy}` : undefined)}
+                {statCard("过期 / 驱逐键", flat().expired_keys || "0", `已驱逐 ${flat().evicted_keys ?? 0}`)}
+              </View>
+            </View>
+          </Scroll>
+        ) : tab() === "slowlog" ? (
+          <View class="flex-1 min-h-0">
+            {slowlogError() ? (
+              <View class="p-4">
+                <Notice tone="warning" text={`无法读取慢日志（可能受 ACL 限制）：${slowlogError()!}`} />
+              </View>
+            ) : slowlog().length === 0 ? (
+              <Empty icon="history" title="暂无慢查询记录" detail="当前 SLOWLOG 为空，说明最近没有超过 slowlog-log-slower-than 阈值的慢命令" />
+            ) : (
+              <Scroll class="flex-1">
+                <View class="p-3 gap-1.5">
+                  {slowlog().map((entry) => (
+                    <View class="p-2.5 rounded-(--radius) border border-border bg-muted/20 gap-1">
+                      <View class="flex-row items-center gap-2">
+                        <Badge tone="warning" mono label={formatDurationUs(entry.durationUs)} />
+                        <Text class="text-ui-xs font-mono text-muted-foreground">{`#${entry.id}`}</Text>
+                        <Text class="text-ui-xs font-mono text-muted-foreground">
+                          {entry.timestampSec > 0 ? new Date(entry.timestampSec * 1000).toLocaleString() : ""}
+                        </Text>
+                        <View class="flex-1" />
+                        {entry.client ? <Text class="text-ui-xs font-mono text-muted-foreground">{entry.client}</Text> : null}
+                        <IconButton label="复制慢命令" icon="copy" size="sm" onPress={() => void copyText(entry.command, "慢命令")} />
+                      </View>
+                      <Text class="text-ui-sm font-mono text-foreground">{entry.command}</Text>
+                    </View>
+                  ))}
+                </View>
+              </Scroll>
+            )}
+          </View>
+        ) : (
+          <Scroll class="flex-1">
+            <View class="p-3 gap-0.5">
+              {filteredEntries().map((item) => (
+                <View class="flex-row items-center gap-2 px-2 py-1 rounded hover:bg-muted/35 border-b border-border/35">
+                  <Text class="w-28 shrink-0 text-ui-xs text-muted-foreground line-clamp-1">{item.section}</Text>
+                  <Text class="w-56 shrink-0 text-ui-sm font-mono text-signal line-clamp-1">{item.key}</Text>
+                  <Text class="flex-1 min-w-0 text-ui-sm font-mono text-foreground line-clamp-1">{item.value}</Text>
+                </View>
+              ))}
+              {filteredEntries().length === 0 ? (
+                <Empty icon="search" title="没有匹配的 INFO 指标" detail="可清空右侧筛选条件查看全部服务指标" />
+              ) : null}
+            </View>
+          </Scroll>
+        )}
+      </View>
+    </Panel>
+  );
+}
+
 export function RedisBrowser(props: { tabId: string }) {
   const tab = computed(() => tabs().find((t) => t.id === props.tabId) ?? null);
   const connectionId = computed(() => tab()?.connectionId ?? null);
@@ -555,6 +1000,9 @@ export function RedisBrowser(props: { tabId: string }) {
   // Sub-modals
   const newKeyOpen = signal(false);
   const metaModal = signal<"ttl" | "rename" | null>(null);
+  const batchTtlOpen = signal(false);
+  const serverInfoOpen = signal(false);
+  const viewingItem = signal<{ field: string; value: string; score: string; binary: boolean } | null>(null);
 
   const dbStats = computed(() => {
     const cid = connectionId();
@@ -861,6 +1309,77 @@ export function RedisBrowser(props: { tabId: string }) {
     }
   }
 
+  async function applyBatchTtl(
+    seconds: number | null,
+    onProgress: (done: number, total: number) => void,
+    isCancelled: () => boolean,
+  ): Promise<{ updated: number; cancelled: boolean; error: string | null }> {
+    const cid = connectionId();
+    const targetKeys = checkedKeys();
+    if (!cid || !openNativeId(cid)) return { updated: 0, cancelled: false, error: "Redis 尚未连接" };
+    if (readOnly()) return { updated: 0, cancelled: false, error: "当前连接已开启「只读保护」，禁止修改数据" };
+    if (!targetKeys.length) return { updated: 0, cancelled: false, error: null };
+
+    batchDeleting.set(true);
+    actionError.set(null);
+    let updated = 0;
+    let cancelled = false;
+    let errMsg: string | null = null;
+    const updatedSet = new Set<string>();
+    try {
+      for (let i = 0; i < targetKeys.length; i++) {
+        if (isCancelled()) {
+          cancelled = true;
+          break;
+        }
+        const k = targetKeys[i];
+        const cmd = seconds == null ? `PERSIST ${quoteRedisArg(k)}` : `EXPIRE ${quoteRedisArg(k)} ${seconds}`;
+        await execute(cid, `@DB ${db()} ${cmd}`, { allowMutation: true, maxRows: 5 });
+        updatedSet.add(k);
+        updated++;
+        onProgress(updated, targetKeys.length);
+      }
+    } catch (err) {
+      errMsg = `批量修改 TTL 中断（已更新 ${updated} 个）：${errorText(err)}`;
+    } finally {
+      batchDeleting.set(false);
+    }
+
+    if (updatedSet.size > 0) {
+      const nextPttl = seconds == null ? -1 : seconds * 1000;
+      keys.set(keys().map((k) => (updatedSet.has(k.key) ? { ...k, pttl: nextPttl } : k)));
+      const cur = selectedKey();
+      if (cur && updatedSet.has(cur)) void inspectKey(cur);
+      status.set(
+        seconds == null
+          ? `已将 ${updated} 个键设为永不过期`
+          : `已将 ${updated} 个键过期时间设为 ${seconds} 秒`,
+      );
+      if (!errMsg) {
+        selectMode.set(false);
+        checkedKeys.set([]);
+      }
+    }
+    if (errMsg) actionError.set(errMsg);
+    return { updated, cancelled, error: errMsg };
+  }
+
+  async function saveViewedCollectionItem(item: { field: string; value: string; score: string; binary: boolean }, nextValue: string): Promise<string | null> {
+    const keyName = selectedKey();
+    const d = detail();
+    if (!keyName || !d) return "未选中键";
+    const qk = quoteRedisArg(keyName);
+    let cmd = "";
+    if (d.type === "hash") cmd = `HSET ${qk} ${quoteRedisArg(item.field)} ${quoteRedisArg(nextValue)}`;
+    else if (d.type === "list") cmd = `LSET ${qk} ${Number(item.field)} ${quoteRedisArg(nextValue)}`;
+    else return "该类型暂不支持原地编辑";
+    const ok = await runWrite(cmd);
+    if (!ok) return actionError() ?? "保存失败";
+    status.set(`已更新键「${keyName}」`);
+    await inspectKey(keyName);
+    return null;
+  }
+
   function toggleKeyChecked(keyName: string) {
     const cur = checkedKeys();
     checkedKeys.set(cur.includes(keyName) ? cur.filter((k) => k !== keyName) : [...cur, keyName]);
@@ -1115,6 +1634,13 @@ export function RedisBrowser(props: { tabId: string }) {
           onPress={() => newQueryTab("", `Redis db${db()}`, connectionId(), db())}
         />
         <IconButton
+          label="服务状态与慢日志"
+          icon="history"
+          size="sm"
+          disabled={!openNativeId(connectionId() ?? "")}
+          onPress={() => serverInfoOpen.set(true)}
+        />
+        <IconButton
           label="刷新键列表与库统计"
           icon="refresh"
           size="sm"
@@ -1132,38 +1658,52 @@ export function RedisBrowser(props: { tabId: string }) {
           <View class="flex-1 bg-card/40">
             {/* Batch selection / pattern-delete sub-bar */}
             {selectMode() ? (
-              <View class="flex-row items-center gap-1 px-2 h-8 border-b border-signal/30 bg-signal/8">
-                <Button
-                  label={allVisibleChecked() ? "取消全选" : "全选"}
-                  variant="ghost"
-                  size="sm"
-                  disabled={batchDeleting() || visibleKeys().length === 0}
-                  onPress={() => {
-                    if (allVisibleChecked()) checkedKeys.set([]);
-                    else checkedKeys.set(visibleKeys().map((k) => k.key));
-                  }}
-                />
-                <View class="flex-1" />
-                <Button
-                  label={batchDeleting() ? "删除中…" : `删除已选 (${checkedKeys().length})`}
-                  icon="trash"
-                  variant="danger"
-                  size="sm"
-                  loading={batchDeleting()}
-                  disabled={readOnly() || checkedKeys().length === 0 || batchDeleting()}
-                  onPress={() => void deleteCheckedKeys()}
-                />
-                <Button
-                  label="完成"
-                  accessibilityLabel="退出多选模式"
-                  variant="ghost"
-                  size="sm"
-                  disabled={batchDeleting()}
-                  onPress={() => {
-                    selectMode.set(false);
-                    checkedKeys.set([]);
-                  }}
-                />
+              <View class="px-2 py-1.5 gap-1.5 border-b border-signal/30 bg-signal/8">
+                <View class="flex-row items-center gap-1">
+                  <Button
+                    label={allVisibleChecked() ? "取消全选" : "全选"}
+                    variant="ghost"
+                    size="sm"
+                    disabled={batchDeleting() || visibleKeys().length === 0}
+                    onPress={() => {
+                      if (allVisibleChecked()) checkedKeys.set([]);
+                      else checkedKeys.set(visibleKeys().map((k) => k.key));
+                    }}
+                  />
+                  <Text class="flex-1 text-center text-ui-xs font-mono text-muted-foreground">{`已选 ${checkedKeys().length} 个`}</Text>
+                  <Button
+                    label="完成"
+                    accessibilityLabel="退出多选模式"
+                    variant="ghost"
+                    size="sm"
+                    disabled={batchDeleting()}
+                    onPress={() => {
+                      selectMode.set(false);
+                      checkedKeys.set([]);
+                    }}
+                  />
+                </View>
+                <View class="flex-row items-center gap-1.5">
+                  <Button
+                    label="批量改 TTL"
+                    accessibilityLabel="批量修改已选键的 TTL"
+                    variant="secondary"
+                    size="sm"
+                    class="flex-1"
+                    disabled={readOnly() || checkedKeys().length === 0 || batchDeleting()}
+                    onPress={() => batchTtlOpen.set(true)}
+                  />
+                  <Button
+                    label={batchDeleting() ? "删除中…" : `删除已选 (${checkedKeys().length})`}
+                    icon="trash"
+                    variant="danger"
+                    size="sm"
+                    class="flex-1"
+                    loading={batchDeleting()}
+                    disabled={readOnly() || checkedKeys().length === 0 || batchDeleting()}
+                    onPress={() => void deleteCheckedKeys()}
+                  />
+                </View>
               </View>
             ) : (
               <View class="flex-row items-center justify-between gap-1 px-2 h-8 border-b border-border bg-muted/20">
@@ -1513,7 +2053,7 @@ export function RedisBrowser(props: { tabId: string }) {
                       <Text class="flex-1 min-w-0 text-ui-xs font-medium text-muted-foreground">
                         {detail()!.type === "set" || detail()!.type === "zset" ? "成员 (Member)" : detail()!.type === "stream" ? "字段内容 (JSON)" : "值 (Value)"}
                       </Text>
-                      <Text class="w-24 pr-1 shrink-0 text-right text-ui-xs font-medium text-muted-foreground">操作</Text>
+                      <Text class="w-28 pr-1 shrink-0 text-right text-ui-xs font-medium text-muted-foreground">操作</Text>
                     </View>
 
                     <Scroll class="flex-1">
@@ -1538,7 +2078,8 @@ export function RedisBrowser(props: { tabId: string }) {
                               ) : (
                                 <Text class="flex-1 min-w-0 text-ui-sm italic text-muted-foreground/60">（空）</Text>
                               )}
-                              <View class="flex-row items-center justify-end gap-1 w-24 shrink-0">
+                              <View class="flex-row items-center justify-end gap-0.5 w-28 shrink-0">
+                                <IconButton label="查看完整值" icon="view" size="sm" onPress={() => viewingItem.set(item)} />
                                 <IconButton label="复制该项值" icon="copy" size="sm" onPress={() => void copyText(item.value, "值")} />
                                 {!readOnly() && (detail()!.type === "hash" || detail()!.type === "list" || detail()!.type === "zset") ? (
                                   <IconButton
@@ -1605,6 +2146,40 @@ export function RedisBrowser(props: { tabId: string }) {
           initialPattern={batchDeletePattern()!}
           onDeleteKeys={(targetKeys, onProgress, isCancelled) => deleteKeysBatch(targetKeys, onProgress, isCancelled)}
           onClose={() => batchDeletePattern.set(null)}
+        />
+      ) : null}
+
+      {batchTtlOpen() && checkedKeys().length > 0 ? (
+        <BatchTtlModal
+          db={db()}
+          connectionName={connection()?.name ?? ""}
+          isProd={isProd()}
+          keys={checkedKeys()}
+          onApply={applyBatchTtl}
+          onClose={() => batchTtlOpen.set(false)}
+        />
+      ) : null}
+
+      {serverInfoOpen() && connectionId() ? (
+        <RedisServerInfoModal
+          connectionId={connectionId()!}
+          connectionName={connection()?.name ?? ""}
+          onClose={() => serverInfoOpen.set(false)}
+        />
+      ) : null}
+
+      {viewingItem() && selectedKey() && detail() ? (
+        <CollectionItemModal
+          keyName={selectedKey()!}
+          keyType={detail()!.type}
+          item={viewingItem()!}
+          readOnly={readOnly()}
+          onSave={
+            detail()!.type === "hash" || detail()!.type === "list"
+              ? (nextValue) => saveViewedCollectionItem(viewingItem()!, nextValue)
+              : undefined
+          }
+          onClose={() => viewingItem.set(null)}
         />
       ) : null}
     </View>

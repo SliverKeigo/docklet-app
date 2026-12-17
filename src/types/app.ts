@@ -12,13 +12,23 @@ export const ENVIRONMENT_META: Record<
   prod: { label: "生产", tone: "danger" },
 };
 
+export type TunnelKind = "ssh" | "cloudflared";
+
 export interface SshTunnelConfig {
   enabled: boolean;
+  /** `"ssh"` (default for existing saved connections) or `"cloudflared"` (Cloudflare Access TCP). */
+  kind?: TunnelKind;
   host: string;
   port: number;
   user: string;
   auth: "key" | "password";
   keyPath?: string;
+  /** Cloudflare Access TCP hostname (e.g. `redis.sliverkeigo.fun`). */
+  cfHostname?: string;
+  /** Optional Cloudflare Access Service Token Client ID (`CF-Access-Client-Id`). */
+  cfServiceTokenId?: string;
+  /** Optional custom path to the `cloudflared` binary. */
+  cfBinPath?: string;
 }
 
 /** A saved connection as the UI lists it. Holds no password. */
@@ -85,6 +95,8 @@ export interface ScriptStep {
   message: string;
   /** How long it ran, in milliseconds; absent when it did not run. */
   ms?: number;
+  /** Index into `QueryRun.results` when this statement produced a tabular result set. */
+  resultIndex?: number;
 }
 
 export interface PinnedQueryResult {

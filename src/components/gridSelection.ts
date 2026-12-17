@@ -144,7 +144,11 @@ export function gridSelection(data: () => GridData, lead = 0, enabled?: () => bo
   /** 复制选中为 / 复制此行为 and 复制<all>为, each with CSV, JSON, INSERT…; `all` names every row (全部 n 行, 本页 n 行). */
   function copyMenu(all: string): MenuItem[] {
     const r = range();
+    const isMultiRow = !!r && r.bottom > r.top;
     return [
+      ...(isMultiRow
+        ? [{ label: "复制为 IN (...) 条件", onSelect: () => void copyAs("where-in", r) }]
+        : []),
       ...(r
         ? [{ label: r.top === r.bottom && r.left === r.right ? "复制此行为" : `复制选中（${r.bottom - r.top + 1} 行 × ${r.right - r.left + 1} 列）为`, submenu: formatItems(copyScope, range) }]
         : []),

@@ -473,14 +473,16 @@ async function runScript(tabId: string, connectionId: string, statements: string
       if (result.totalRows != null && result.totalRows > result.rows.length) kept.push(result);
       const rows = result.totalRows ?? result.rows.length;
       const message = result.columns.length ? `返回 ${rows} 行` : result.rowsAffected != null ? `影响 ${result.rowsAffected} 行` : "执行成功";
-      steps[index] = { sql, status: "done", message, ms };
-      void recordHistory(connectionId, sql, { ms, rows: result.columns.length ? rows : result.rowsAffected ?? null });
+      let resultIndex: number | undefined;
       if (result.columns.length) {
+        resultIndex = tabularResults.length;
         tabularResults.push({ sql, result });
         shown = { sql, result };
       } else if (!shown?.result.columns.length) {
         shown = { sql, result };
       }
+      steps[index] = { sql, status: "done", message, ms, ...(resultIndex != null ? { resultIndex } : {}) };
+      void recordHistory(connectionId, sql, { ms, rows: result.columns.length ? rows : result.rowsAffected ?? null });
     } catch (error) {
       if (!isStillRunning(tabId, queryId)) {
         aborted = true;
@@ -499,9 +501,9 @@ async function runScript(tabId: string, connectionId: string, statements: string
     return;
   }
   if (failed != null) for (let i = failed + 1; i < steps.length; i++) steps[i].message = `未执行：第 ${failed + 1} 条失败后停止`;
-  // Keep rows in native memory for all shown tabular results; release any others.
+  // Keep rows in native memory for all retained tabular results; release any others.
   const retainedIds = new Set<string>(
-    failed != null ? [] : [shown?.result.queryId ?? "", ...tabularResults.map((r) => r.result.queryId)].filter(Boolean),
+    [shown?.result.queryId ?? "", ...tabularResults.map((r) => r.result.queryId)].filter(Boolean),
   );
   for (const result of kept) if (!retainedIds.has(result.queryId)) native.releaseResult(result.queryId);
   releaseRun(tabId);
@@ -512,8 +514,8 @@ async function runScript(tabId: string, connectionId: string, statements: string
     run: {
       sql: failed != null ? statements[failed] : (shown?.sql ?? statements.at(-1)!),
       steps,
-      ...(failed == null && tabularResults.length > 1 ? { results: tabularResults } : {}),
-      result: failed != null ? null : (shown?.result ?? null),
+      ...(tabularResults.length > 1 ? { results: tabularResults } : {}),
+      result: shown?.result ?? null,
       error,
       total: shown ? (shown.result.totalRows ?? shown.result.rows.length) : null,
     },

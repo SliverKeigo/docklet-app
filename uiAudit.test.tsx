@@ -718,3 +718,24 @@ test("UI polish regressions: GlobalSearchDialog long connection name stays singl
   expect(extSearch!.y + extSearch!.height).toBeLessThanOrEqual(extAll!.y + 1);
   await app.keyboard.press("escape");
 });
+
+test("TableDataView PasteRowsModal parses Excel TSV with auto-detected headers into staged inserts", async () => {
+  const app = await open();
+  await app.press("HR");
+  await app.press("EMPLOYEES");
+  await app.keyboard.press("mod+d");
+  await app.press("数据");
+  expect(app.texts()).toContain("Steven");
+
+  await app.press("粘贴多行数据");
+  expect(app.texts()).toContain("粘贴多行数据到「EMPLOYEES」");
+  await app.type("粘贴多行数据文本框", "EMPLOYEE_ID\tFIRST_NAME\tLAST_NAME\tSALARY\n901\tAda\tLovelace\t18000\n902\tGrace\tHopper\t19500");
+  expect(app.texts()).toContain("已识别 TSV (Excel) · 2 行 · 4 列");
+  await app.press("加入待写入列表 (2 行)");
+  expect(app.texts()).toContain("新增 2 行");
+  expect(app.texts()).toContain("第 1–22 行，共 22 行");
+  await app.press("查看将执行的 SQL");
+  expect(app.texts().some((t) => t.includes("901") && t.includes("Ada") && t.includes("Lovelace"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("902") && t.includes("Grace") && t.includes("Hopper"))).toBe(true);
+  await app.press("关闭");
+});

@@ -314,6 +314,76 @@
           "size": 163057
         }
       }
+    },
+    {
+      "repository": "docklet-db/docklet-ext-ddl-convert",
+      "id": "ddl-convert",
+      "name": "跨方言 DDL 转换器 (DDL Converter)",
+      "description": "将单表或整个模式的表结构、索引、约束与注释转换为 Oracle / PostgreSQL / MySQL / SQL Server / SQLite 目标方言 DDL，并标出需人工确认的类型差异",
+      "version": "0.1.0",
+      "apiVersion": "0.1.0",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-ddl-convert/releases/download/v0.1.0/docklet-ext-ddl-convert-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "6d2c55e2c75c02b1c160e3008136f9d228b085b2c3584308a01e6512274e7691",
+          "size": 224866
+        },
+        "darwin-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-ddl-convert/releases/download/v0.1.0/docklet-ext-ddl-convert-0.1.0-darwin-x64.tar.gz",
+          "sha256": "f0858d4a522cebaf3099d2eb72427c7aa1da6b43da0582cf87f266b37a42c76e",
+          "size": 236415
+        },
+        "linux-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-ddl-convert/releases/download/v0.1.0/docklet-ext-ddl-convert-0.1.0-linux-x64.tar.gz",
+          "sha256": "5a31e98828f64367989219a97d6fea69f97a73b37a980b1a50c9ba1129802335",
+          "size": 246539
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-ddl-convert/releases/download/v0.1.0/docklet-ext-ddl-convert-0.1.0-windows-arm64.tar.gz",
+          "sha256": "b94f3d9ea608a307a9a3057ddcef246850785c02d8cbc1e938d5f5655a476e77",
+          "size": 138203
+        },
+        "windows-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-ddl-convert/releases/download/v0.1.0/docklet-ext-ddl-convert-0.1.0-windows-x64.tar.gz",
+          "sha256": "c07416f49d63b444bebe2bce28c1f5938834f2c77a4b8b2293a8e43888b97b47",
+          "size": 146071
+        }
+      }
+    },
+    {
+      "repository": "docklet-db/docklet-ext-session",
+      "id": "session-monitor",
+      "name": "活跃会话与阻塞锁诊断 (Session Monitor)",
+      "description": "跨 Oracle / PostgreSQL / MySQL / SQL Server / Redis 实时查看活跃连接、慢查询耗时分布与阻塞锁链，自动定位根阻塞源并生成安全的会话终止语句",
+      "version": "0.1.0",
+      "apiVersion": "0.1.0",
+      "packages": {
+        "darwin-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-session/releases/download/v0.1.0/docklet-ext-session-0.1.0-darwin-arm64.tar.gz",
+          "sha256": "6d79013543ac145e2f2d264446c8cdb3cc630a9c616767bf71cf0da94d27a86b",
+          "size": 236730
+        },
+        "darwin-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-session/releases/download/v0.1.0/docklet-ext-session-0.1.0-darwin-x64.tar.gz",
+          "sha256": "445c0da1889779408e390bdd5c958031c18f067bf5ce7bc35eed470cbd062273",
+          "size": 247947
+        },
+        "linux-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-session/releases/download/v0.1.0/docklet-ext-session-0.1.0-linux-x64.tar.gz",
+          "sha256": "1b98b2a18bc9789f82413f6946321f6aef9c93b4e123bbf78b970d9f9311b837",
+          "size": 258595
+        },
+        "windows-arm64": {
+          "url": "https://github.com/docklet-db/docklet-ext-session/releases/download/v0.1.0/docklet-ext-session-0.1.0-windows-arm64.tar.gz",
+          "sha256": "40a4a698d3167a0fbee167cc32f8dd5bbcf12e5e5ba783f32f2e045f3769a39f",
+          "size": 149504
+        },
+        "windows-x64": {
+          "url": "https://github.com/docklet-db/docklet-ext-session/releases/download/v0.1.0/docklet-ext-session-0.1.0-windows-x64.tar.gz",
+          "sha256": "3a14b879f0c1dd4f4167d8ca858a6db1a9e512acf492d5e48d7aba00bac81fc1",
+          "size": 157290
+        }
+      }
     }
   ]
 }

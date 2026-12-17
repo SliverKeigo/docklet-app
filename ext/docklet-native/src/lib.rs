@@ -1124,7 +1124,7 @@ mod property_tests {
                 port: 22,
                 user: "ubuntu".into(),
                 auth: "key".into(),
-                key_path: None,
+                ..Default::default()
             };
             assert!(tunnel::validate_tunnel_endpoint(&bad_h).is_err(), "accepted bad host: {}", bad_h.host);
             let bad_u = vault::SshTunnelConfig {
@@ -1133,7 +1133,7 @@ mod property_tests {
                 port: 22,
                 user: (*rng.pick(&bad_users)).into(),
                 auth: "key".into(),
-                key_path: None,
+                ..Default::default()
             };
             assert!(tunnel::validate_tunnel_endpoint(&bad_u).is_err(), "accepted bad user: {}", bad_u.user);
         }

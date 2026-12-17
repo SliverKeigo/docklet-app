@@ -25,19 +25,42 @@ static VAULT: LazyLock<Mutex<Option<VaultConn>>> = LazyLock::new(|| Mutex::new(N
 #[cfg(test)]
 pub(crate) static TEST_GUARD: Mutex<()> = Mutex::new(());
 
-/// Optional SSH bastion tunnel config (secrets stored under `ssh:<id>`).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Optional network tunnel config (SSH bastion or Cloudflare Access TCP).
+/// Secrets (SSH password/passphrase or Cloudflare Service Token secret) are stored under `ssh:<id>`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SshTunnelConfig {
     #[serde(default)]
     pub enabled: bool,
+    /// `"ssh"` (default for backward compatibility) or `"cloudflared"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default)]
     pub host: String,
+    #[serde(default)]
     pub port: u16,
+    #[serde(default)]
     pub user: String,
-    /// `"key"` or `"password"`.
+    /// `"key"` or `"password"` (for SSH).
+    #[serde(default)]
     pub auth: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_path: Option<String>,
+    /// Cloudflare Access TCP hostname (e.g. `redis.sliverkeigo.fun`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cf_hostname: Option<String>,
+    /// Optional Cloudflare Access Service Token ID (`CF-Access-Client-Id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cf_service_token_id: Option<String>,
+    /// Optional custom path to the `cloudflared` executable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cf_bin_path: Option<String>,
+}
+
+impl SshTunnelConfig {
+    pub fn is_cloudflared(&self) -> bool {
+        self.kind.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("cloudflared"))
+    }
 }
 
 /// A saved connection as TSX sees it: never with its password.

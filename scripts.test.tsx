@@ -18,12 +18,21 @@ test("运行全部 runs every statement in order and lists what each did", async
   await app.press("运行全部");
   expect(app.dialogs().length).toBe(0);
   expect(app.texts()).toContain("脚本执行完毕：3 条语句全部成功");
-  // The last result with rows is shown.
-  expect(app.texts()).toContain("AD_PRES");
+  // The last result with rows is shown initially, with named sub-tabs for both SELECTs.
+  expect(app.texts()).toContain("JOB_TITLE");
+  expect(app.texts()).toContain("结果 1 · employees (1 行)");
+  // Switching to Result 1 must actually remount the grid to employees' columns/rows (not stay stuck on jobs).
+  await app.press("结果集 1");
+  expect(app.texts()).toContain("Steven");
+  expect(app.texts()).not.toContain("JOB_TITLE");
+  // Steps in 消息 tab jump straight back to any SELECT's result set.
   await app.press("消息 · 3 条语句");
   expect(app.texts()).toContain("共 3 条语句，成功 3 条");
   expect(has(app.texts(), "影响 1 行 · ")).toBe(true);
   expect(has(app.texts(), "返回 1 行 · ")).toBe(true);
+  await app.press("查看第 3 条语句结果");
+  expect(app.texts()).toContain("JOB_TITLE");
+  expect(app.texts()).not.toContain("Steven");
 });
 
 test("a script stops at the statement that fails", async () => {

@@ -37,6 +37,7 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
   const needsTableMeta = command.inputs.includes("tableMetadata");
   const needsTableRows = command.inputs.includes("tableRows");
   const needsQueryContext = command.inputs.includes("queryContext");
+  const needsSessionSnapshot = command.inputs.includes("sessionSnapshot");
 
   const options = signal<Record<string, unknown>>(defaultOptions(command.options));
   const setOpt = (key: string, val: unknown) => options.set({ ...options(), [key]: val });
@@ -265,8 +266,60 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
           };
         }
 
-        cachedInputKey = inputKey;
-        cachedInputData = data;
+        if (needsSessionSnapshot && connectionId) {
+          const kind = connectionKindOf(connectionId);
+          const runRead = async (sql: string) => {
+            const qid = newQueryId();
+            activeQueries.push({ cid: connectionId, qid });
+            const res = await execute(connectionId, sql, { queryId: qid, maxRows: 300, allowMutation: false });
+            return { columns: res.columns, rows: res.rows, truncated: res.truncated };
+          };
+          progress.set("正在读取当前活跃会话与阻塞锁状态…");
+          let sessionsRes: unknown = null;
+          let locksRes: unknown = null;
+          let snapError: string | null = null;
+          try {
+            if (kind === "postgres") {
+              sessionsRes = await runRead(
+                "SELECT pid, usename, datname, state, wait_event_type, wait_event, " +
+                  "COALESCE(array_to_string(pg_blocking_pids(pid), ','), '') AS blocking_pids, " +
+                  "ROUND(EXTRACT(EPOCH FROM (clock_timestamp() - COALESCE(query_start, xact_start, backend_start)))::numeric, 2) AS duration_sec, " +
+                  "COALESCE(client_addr::text, 'local') AS client_addr, COALESCE(application_name, '') AS app_name, query " +
+                  "FROM pg_stat_activity WHERE pid <> pg_backend_pid() ORDER BY (state = 'active') DESC, duration_sec DESC NULLS LAST LIMIT 200",
+              );
+            } else if (kind === "mysql") {
+              sessionsRes = await runRead(
+                "SELECT ID, USER, HOST, DB, COMMAND, TIME, STATE, INFO FROM information_schema.PROCESSLIST ORDER BY TIME DESC LIMIT 200",
+              );
+              locksRes = await runRead(
+                "SELECT waiting_pid, blocking_pid, locked_table, wait_age FROM sys.innodb_lock_waits LIMIT 100",
+              ).catch(() => null);
+            } else if (kind === "oracle") {
+              sessionsRes = await runRead(
+                "SELECT s.SID, s.SERIAL#, s.USERNAME, s.STATUS, s.MACHINE, s.PROGRAM, s.BLOCKING_SESSION, s.EVENT, s.WAIT_CLASS, s.LAST_CALL_ET AS DURATION_SEC, q.SQL_TEXT " +
+                  "FROM V$SESSION s LEFT JOIN V$SQL q ON s.SQL_ID = q.SQL_ID AND s.SQL_CHILD_NUMBER = q.CHILD_NUMBER " +
+                  "WHERE s.TYPE = 'USER' AND s.SID <> SYS_CONTEXT('USERENV','SID') ORDER BY s.LAST_CALL_ET DESC FETCH FIRST 200 ROWS ONLY",
+              );
+            } else if (kind === "mssql") {
+              sessionsRes = await runRead(
+                "SELECT TOP (200) s.session_id, s.login_name, DB_NAME(COALESCE(r.database_id, s.database_id)) AS db_name, " +
+                  "COALESCE(r.status, s.status) AS status, r.blocking_session_id, r.wait_type, " +
+                  "COALESCE(r.total_elapsed_time / 1000, 0) AS duration_sec, s.host_name, s.program_name, SUBSTRING(t.text, 1, 2000) AS sql_text " +
+                  "FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_requests r ON s.session_id = r.session_id " +
+                  "OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE s.is_user_process = 1 AND s.session_id <> @@SPID ORDER BY duration_sec DESC",
+              );
+            } else if (kind === "redis") {
+              sessionsRes = await runRead("@DB 0 CLIENT LIST");
+            }
+          } catch (err) {
+            snapError = errorText(err);
+          }
+          if (disposed || ticket !== runTicket) return;
+          data.sessionSnapshot = { dialect: kind, sessions: sessionsRes, locks: locksRes, error: snapError };
+        }
+
+        cachedInputKey = needsSessionSnapshot ? "" : inputKey;
+        cachedInputData = needsSessionSnapshot ? null : data;
       }
 
       progress.set(`正在运行扩展「${extension.name}」…`);
@@ -436,7 +489,18 @@ function ExtensionRunnerBody(props: { invocation: ExtensionInvocation; onDone?: 
                 }
               />
             ) : null}
-            <Button label="重新运行" icon="refresh" variant="ghost" size="sm" disabled={loading()} onPress={() => void gatherAndRun()} />
+            <Button
+              label="重新运行"
+              icon="refresh"
+              variant="ghost"
+              size="sm"
+              disabled={loading()}
+              onPress={() => {
+                cachedInputKey = "";
+                cachedInputData = null;
+                void gatherAndRun();
+              }}
+            />
           </View>
         ) : null}
 

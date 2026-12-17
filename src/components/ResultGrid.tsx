@@ -93,7 +93,6 @@ const WINDOW_MARGIN = 300;
 
 function ResultTable(props: { result: QueryResult; sql: string; dialect: DatabaseKind; connectionId?: string | null; paged?: boolean; footer?: JSX.Element }) {
   const initialResult = props.result;
-  const currentResult = () => props.result ?? initialResult;
   const total = initialResult.totalRows ?? initialResult.rows.length;
   // Resolve the query's primary FROM table against cached schema objects so FK jump works
   // seamlessly in both query result context menus and the Row Inspector drawer.
@@ -132,7 +131,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     const q = localFilter().trim();
     const s = localSort();
     if (!q && !s) return null;
-    const base = q ? filterResultIndices(currentResult().columns, initialResult.rows, q) : initialResult.rows.map((_, i) => i);
+    const base = q ? filterResultIndices(initialResult.columns, initialResult.rows, q) : initialResult.rows.map((_, i) => i);
     return s ? sortResultIndices(base, initialResult.rows, s.column, s.descending) : base;
   });
   const gridSort = computed(() => {
@@ -187,21 +186,21 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   const isResultFindEnabled = () => isActiveResult() && !sqlEditorFocused();
 
   // Wide-result column visibility, left-pinning & ordering (keyed by original column index string so duplicate JOIN names stay distinct).
-  const allColKeys = props.result.columns.map((_, i) => String(i));
+  const allColKeys = initialResult.columns.map((_, i) => String(i));
   const colLayout = signal<ColumnLayoutState>(EMPTY_COLUMN_LAYOUT);
   const pinnedCols = computed(() => colLayout().pinned);
   const hiddenCols = computed(() => colLayout().hidden);
   const colOrder = computed(() => colLayout().order);
   const visibleColIndices = computed(() => resolveVisibleIndices(allColKeys, colLayout()));
   const visibleCols = computed(() => {
-    const cols = currentResult().columns;
+    const cols = initialResult.columns;
     const idx = visibleColIndices();
-    return idx.map((i) => cols[i]);
+    return idx.map((i) => cols[i]).filter((c): c is QueryResult["columns"][number] => Boolean(c));
   });
   const visibleRows = computed(() => {
     const all = rows();
     const idx = visibleColIndices();
-    if (idx.length === currentResult().columns.length && idx.every((v, i) => v === i)) return all;
+    if (idx.length === initialResult.columns.length && idx.every((v, i) => v === i)) return all;
     const out: Value[][] = [];
     all.forEach((row, r) => {
       if (row) out[r] = idx.map((i) => row[i]);
@@ -210,7 +209,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   });
   const origColIndex = (visIdx: number) => visibleColIndices()[visIdx] ?? visIdx;
 
-  const colNameOf = (key: string) => currentResult().columns[Number(key)]?.name ?? `#${Number(key) + 1}`;
+  const colNameOf = (key: string) => initialResult.columns[Number(key)]?.name ?? `#${Number(key) + 1}`;
   function togglePinColumnKeyAction(key: string) {
     const name = colNameOf(key);
     const { next, pinnedNow } = togglePinColumnKey(colLayout(), key);
@@ -275,7 +274,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   }
   const emptyColSet = computed(() => new Set(emptyColumnKeys(allColKeys, rows())));
   const managedColumns = computed<ManagedColumn[]>(() => {
-    const cols = currentResult().columns;
+    const cols = initialResult.columns;
     const empty = emptyColSet();
     return resolveColumnOrder(allColKeys, colOrder()).map((key) => {
       const col = cols[Number(key)];
@@ -298,7 +297,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
           ? async (top, bottom) => {
               const fetched = await native.fetchRows(initialResult.queryId, top, bottom + 1);
               const idx = visibleColIndices();
-              return idx.length === currentResult().columns.length ? fetched : fetched.map((r) => idx.map((i) => r[i]));
+              return idx.length === initialResult.columns.length ? fetched : fetched.map((r) => idx.map((i) => r[i]));
             }
           : undefined,
       table: sourceTable(props.sql),
@@ -313,7 +312,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     return (idx ? idx[displayRow] ?? displayRow : displayRow) + 1;
   }
   function viewOrigCell(row: number | null | undefined, index: number) {
-    const column = props.result.columns[index];
+    const column = initialResult.columns[index];
     const value = row != null ? rows()[row]?.[index] : undefined;
     if (column && value) viewed.set({ column, value, row: originalRowNumber(row!) });
   }
@@ -430,11 +429,11 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   // Widths and numeric alignment computed once per ResultTable mount so toggling
   // pin/hide or moving selection never re-measures columns.
   const initialNull = nullDisplayText();
-  const widthSample = props.result.rows.slice(0, SAMPLE_ROWS).map((row) => row.map((v) => formatValue(v, initialNull)));
-  const measuredWidths = props.result.columns.map((column, index) =>
+  const widthSample = initialResult.rows.slice(0, SAMPLE_ROWS).map((row) => row.map((v) => formatValue(v, initialNull)));
+  const measuredWidths = initialResult.columns.map((column, index) =>
     columnWidth(column.name, columnKind(column.dataType) === "date" ? 170 : 90, widthSample, index),
   );
-  const numericFlags = props.result.columns.map((column, index) => isNumericColumn(column.dataType, props.result.rows, index));
+  const numericFlags = initialResult.columns.map((column, index) => isNumericColumn(column.dataType, initialResult.rows, index));
   const rowHeaderWidth = Math.max(40, String(total).length * 8 + 18);
   const gridColumns = computed(() => {
     const vis = visibleColIndices();
@@ -450,19 +449,22 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
         movable: false,
         cellClass: GRID_CLASSES.rowHeader,
       },
-      ...vis.map((origIdx) => {
-        const column = props.result.columns[origIdx];
+      ...vis.flatMap((origIdx) => {
+        const column = initialResult.columns[origIdx];
+        if (!column) return [];
         const isPinned = pinned.has(String(origIdx));
-        return {
-          key: String(origIdx),
-          title: isPinned ? `📌 ${column.name}` : column.name,
-          sortable: canLocalTransform,
-          fixed: isPinned ? ("left" as const) : undefined,
-          align: "start" as const,
-          cellClass: numericFlags[origIdx] ? NUMERIC_CELL : null,
-          width: measuredWidths[origIdx],
-          minWidth: 60,
-        };
+        return [
+          {
+            key: String(origIdx),
+            title: isPinned ? `📌 ${column.name}` : column.name,
+            sortable: canLocalTransform,
+            fixed: isPinned ? ("left" as const) : undefined,
+            align: "start" as const,
+            cellClass: numericFlags[origIdx] ? NUMERIC_CELL : null,
+            width: measuredWidths[origIdx],
+            minWidth: 60,
+          },
+        ];
       }),
       { key: "__fill", title: "", width: 0, minWidth: 0, grow: 1, resizable: false, movable: false, selectable: false },
     ];
@@ -479,7 +481,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
     const visIndex = cells.selectAt(event);
     if (visIndex == null) return;
     const index = origColIndex(visIndex);
-    const column = props.result.columns[index];
+    const column = initialResult.columns[index];
     const value = column && event.row != null ? rows()[event.row]?.[index] : undefined;
     const isPinned = pinnedCols().includes(String(index));
     const fkItems: MenuItem[] =
@@ -540,7 +542,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
               ) : null}
               {localSort() ? (
                 <Button
-                  label={`已按 ${props.result.columns[localSort()!.column]?.name ?? ""} ${localSort()!.descending ? "降序" : "升序"}`}
+                  label={`已按 ${initialResult.columns[localSort()!.column]?.name ?? ""} ${localSort()!.descending ? "降序" : "升序"}`}
                   accessibilityLabel="清除本地排序"
                   icon="close"
                   variant="ghost"
@@ -557,13 +559,13 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
           ) : (
             <Text class="flex-1 min-w-0 text-ui-xs text-muted-foreground line-clamp-1">当前为「全部行」模式，暂不支持本地筛选与排序（切回分页模式即可启用）</Text>
           )}
-          {props.result.columns.length > 0 ? (
+          {initialResult.columns.length > 0 ? (
             <ColumnManager
               columns={managedColumns}
               hiddenKeys={hiddenCols}
               pinnedKeys={pinnedCols}
               hasCustomOrder={() => colOrder().length > 0}
-              triggerLabel={() => columnLayoutBadge(props.result.columns.length, visibleColIndices().length, colLayout())}
+              triggerLabel={() => columnLayoutBadge(initialResult.columns.length, visibleColIndices().length, colLayout())}
               accessibilityLabel="管理查询结果显示的列"
               onToggleHide={toggleHideColumnKeyAction}
               onTogglePin={togglePinColumnKeyAction}
@@ -622,7 +624,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
                     void exportQueryResult(
                       format,
                       (sourceTable(props.sql) ?? queryTab()?.title ?? "查询结果").replace(/"/g, ""),
-                      { sql: props.sql, result: props.result, paged: !!props.paged },
+                      { sql: props.sql, result: initialResult, paged: !!props.paged },
                       queryTab()?.connectionId ?? null,
                     ),
                 })),
@@ -687,7 +689,7 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
               rowNumber={inspectedRowNumber}
               rowIndex={inspectedRowIndex}
               totalRows={displayTotal}
-              columns={() => currentResult().columns}
+              columns={() => initialResult.columns}
               row={inspectedRow}
               focusedColumn={inspectedFocusedColumn}
               modeHint={() => "查询结果为只读预览，支持一键复制字段值或整行 JSON"}
@@ -721,16 +723,30 @@ function ResultTable(props: { result: QueryResult; sql: string; dialect: Databas
   );
 }
 
+/** Active result-set index when a script produced multiple tabular SELECT results. */
+const selectedResultSet = signal(0);
+
+function activeRunEntry(run: NonNullable<ReturnType<typeof queryTab>>["run"]): { sql: string; result: QueryResult } | null {
+  if (!run) return null;
+  const sets = run.results;
+  if (sets && sets.length > 0) {
+    return sets[Math.min(selectedResultSet(), sets.length - 1)] ?? sets[0];
+  }
+  return run.result ? { sql: run.sql, result: run.result } : null;
+}
+
 /** The row count and time of the shown result. */
 function RunSummary() {
   const tab = queryTab()!;
   const run = tab.run!;
-  const result = run.result!;
+  const entry = activeRunEntry(run);
+  const result = entry?.result ?? run.result!;
   const rows = result.totalRows ?? result.rows.length;
+  const isMulti = Boolean(run.results && run.results.length > 1);
   const text =
     result.columns.length === 0 && result.rowsAffected != null
       ? `影响 ${result.rowsAffected} 行`
-      : run.page
+      : !isMulti && run.page
         ? `${run.total != null ? `共 ${run.total} 行` : run.page.hasMore ? "正在统计总行数…" : `共 ${run.page.index * run.page.size + rows} 行`}`
         : `${rows} 行${result.truncated ? "（未取完）" : ""}`;
   return <Text class="min-w-0 shrink text-ui-xs text-muted-foreground line-clamp-1">{`${text} · ${result.elapsedMs} ms`}</Text>;
@@ -1018,17 +1034,20 @@ export function ResultHeader() {
           </>
         ) : queryTab()?.running ? (
           <RunningClock />
-        ) : run()?.result ? (
+        ) : activeRunEntry(run()) ? (
           <>
             <RunSummary />
-            {run()!.result!.columns.length > 0 ? (
+            {activeRunEntry(run())!.result.columns.length > 0 ? (
               <Button
                 label="固定结果"
                 accessibilityLabel="固定当前查询结果用于对比"
                 variant="ghost"
                 size="sm"
                 hint="保存当前结果快照，重跑 SQL 后可切换标签对比前后差异"
-                onPress={() => tab() && pinQueryResult(tab()!.id, run()!.sql, run()!.result!)}
+                onPress={() => {
+                  const entry = activeRunEntry(run());
+                  if (tab() && entry) pinQueryResult(tab()!.id, entry.sql, entry.result);
+                }}
               />
             ) : null}
           </>
@@ -1048,7 +1067,8 @@ export function ResultHeader() {
             onPress={() => {
               const qt = queryTab();
               const cid = qt?.connectionId ?? null;
-              const sql = qt?.run?.sql || activeQuerySql();
+              const entry = activeRunEntry(qt?.run ?? null);
+              const sql = entry?.sql || qt?.run?.sql || activeQuerySql();
               openExtension({
                 extension,
                 command,
@@ -1057,7 +1077,7 @@ export function ResultHeader() {
                 queryContext: {
                   sql,
                   dialect: connectionKindOf(cid),
-                  result: qt?.run?.result ?? null,
+                  result: entry?.result ?? qt?.run?.result ?? null,
                 },
               });
             }}
@@ -1102,19 +1122,14 @@ export function ResultGrid() {
   // not rebuild the grid.
   const run = computed(() => queryTab()?.run ?? null);
   const multiResults = computed(() => run()?.results ?? null);
-  const selectedSet = signal(0);
   effect(() => {
     const sets = multiResults();
-    selectedSet.set(sets ? sets.length - 1 : 0);
+    selectedResultSet.set(sets ? sets.length - 1 : 0);
   });
-  const activeEntry = computed(() => {
-    const sets = multiResults();
-    if (!sets?.length) return null;
-    return sets[Math.min(selectedSet(), sets.length - 1)] ?? sets[0];
-  });
+  const activeEntry = computed(() => activeRunEntry(run()));
   // What the body shows; a count arriving changes the run, not these, and
   // must not rebuild the grid (and drop its selection).
-  const result = computed(() => activeEntry()?.result ?? run()?.result ?? null);
+  const result = computed(() => activeEntry()?.result ?? null);
   const error = computed(() => run()?.error ?? null);
   const sql = computed(() => activeEntry()?.sql ?? run()?.sql ?? "");
   const errorLoc = computed(() => {
@@ -1128,7 +1143,7 @@ export function ResultGrid() {
     return queryTab()?.pinnedResults.find((p) => p.id === id) ?? null;
   });
   const hasRun = computed(() => run() != null);
-  const paged = computed(() => !activeEntry() && run()?.page != null);
+  const paged = computed(() => !multiResults() && run()?.page != null);
 
   return (
     <View class="flex-1 bg-background">
@@ -1136,8 +1151,10 @@ export function ResultGrid() {
       {!activePinned() && resultPane() !== "message" && multiResults() ? (
         <Scroll horizontal scrollbar={false} smoothWheel class="h-7 border-b border-border bg-muted/40" contentClass="flex-row items-center gap-1 px-2 h-7">
           {multiResults()!.map((entry, idx) => {
-            const active = () => selectedSet() === idx;
+            const active = () => selectedResultSet() === idx;
             const rows = entry.result.totalRows ?? entry.result.rows.length;
+            const rawTbl = sourceTable(entry.sql);
+            const tbl = rawTbl && rawTbl.toUpperCase() !== "DUAL" ? rawTbl : null;
             return (
               <BaseButton
                 accessibilityLabel={`结果集 ${idx + 1}`}
@@ -1147,10 +1164,10 @@ export function ResultGrid() {
                     ? "bg-background border border-border shadow-2xs"
                     : "hover:bg-background/60"
                 }`}
-                onPress={() => selectedSet.set(idx)}
+                onPress={() => selectedResultSet.set(idx)}
               >
                 <Text class={`line-clamp-1 ${active() ? "text-ui-xs font-medium text-foreground" : "text-ui-xs text-muted-foreground"}`}>
-                  {`结果 ${idx + 1} (${rows} 行)`}
+                  {tbl ? `结果 ${idx + 1} · ${tbl} (${rows} 行)` : `结果 ${idx + 1} (${rows} 行)`}
                 </Text>
               </BaseButton>
             );
@@ -1176,7 +1193,13 @@ export function ResultGrid() {
       ) : resultPane() === "message" ? (
         <View class="flex-1 p-4 gap-3">
           {run()?.steps ? (
-            <ScriptSteps steps={run()!.steps!} />
+            <ScriptSteps
+              steps={run()!.steps!}
+              onInspectResult={(idx) => {
+                selectedResultSet.set(idx);
+                resultPane.set("result");
+              }}
+            />
           ) : run() ? (
             <>
               <Text class={run()!.error ? "text-ui-sm text-destructive" : "text-ui-sm text-foreground"}>
@@ -1199,7 +1222,7 @@ export function ResultGrid() {
         ) : (
           <NotRun />
         )
-      ) : error() ? (
+      ) : error() && !result() ? (
         <Scroll class="flex-1">
           <View class="p-4 gap-3">
             <Notice tone="danger" text={error()!} />
@@ -1228,7 +1251,9 @@ export function ResultGrid() {
           detail={sql().length > 120 ? `${sql().slice(0, 120)}…` : sql()}
         />
       ) : (
-        <ResultTable result={result()!} sql={sql()} dialect={connectionKindOf(queryTab()?.connectionId)} connectionId={queryTab()?.connectionId} paged={paged()} footer={<Pager />} />
+        [`${result()!.queryId}:${selectedResultSet()}`].map(() => (
+          <ResultTable result={result()!} sql={sql()} dialect={connectionKindOf(queryTab()?.connectionId)} connectionId={queryTab()?.connectionId} paged={paged()} footer={<Pager />} />
+        ))
       )}
     </View>
   );
@@ -1242,7 +1267,7 @@ function affectedText(result: QueryResult): string {
 const STEP_TONE = { done: "success", failed: "danger", skipped: "neutral" } as const;
 
 /** What each statement of a script run did, in order. */
-function ScriptSteps(props: { steps: ScriptStep[] }) {
+function ScriptSteps(props: { steps: ScriptStep[]; onInspectResult?: (resultIndex: number) => void }) {
   const count = (status: ScriptStep["status"]) => props.steps.filter((s) => s.status === status).length;
   const summary = [
     `共 ${props.steps.length} 条语句`,
@@ -1269,6 +1294,15 @@ function ScriptSteps(props: { steps: ScriptStep[] }) {
                   {step.ms != null ? `${step.message} · ${step.ms} ms` : step.message}
                 </Text>
               </View>
+              {step.resultIndex != null && props.onInspectResult ? (
+                <Button
+                  label="查看结果"
+                  accessibilityLabel={`查看第 ${index + 1} 条语句结果`}
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => props.onInspectResult!(step.resultIndex!)}
+                />
+              ) : null}
             </View>
           ))}
         </View>
